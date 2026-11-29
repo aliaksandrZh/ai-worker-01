@@ -43,7 +43,7 @@ public sealed class PostgresOrchestrationState(
                     connection,
                     npgsqlTransaction,
                     causationEventId,
-                    context.SaveChangesAsync,
+                    async token => { await context.SaveChangesAsync(token); },
                     transaction.CommitAsync);
 
                 logger.LogDebug("orchestration unit of work started");
