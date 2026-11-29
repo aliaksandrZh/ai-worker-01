@@ -46,9 +46,8 @@ public sealed class PostgresFixture : IAsyncLifetime
         await context.Database.MigrateAsync();
     }
 
-    /// <summary>Clean slate for the next test: the log and, when its schema exists, the
-    /// publisher markers. Orchestration tables are the orchestration tests' own business
-    /// (their schema, their reset).</summary>
+    /// <summary>Reset event and publisher rows between tests. Orchestration tests reset
+    /// their workflow, task, run, and run-container rows separately.</summary>
     public async Task ResetCoreAsync(CancellationToken ct = default)
     {
         await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter RESTART IDENTITY");
