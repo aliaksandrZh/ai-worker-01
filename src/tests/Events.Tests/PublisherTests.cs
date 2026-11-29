@@ -76,6 +76,7 @@ public sealed class PublisherTests : IAsyncLifetime
             "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY"))
             await reset.ExecuteNonQueryAsync();
         await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 3, 1);
         await _markers.EnsureSchemaAsync(CancellationToken.None);
     }
 
