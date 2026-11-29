@@ -63,6 +63,9 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 task_id     bigint REFERENCES orch_task(id) ON DELETE RESTRICT,
                 run_id      bigint REFERENCES orch_run(id) ON DELETE RESTRICT
             );
+            CREATE INDEX IF NOT EXISTS ix_dead_letter_workflow ON dead_letter (workflow_id);
+            CREATE INDEX IF NOT EXISTS ix_dead_letter_task     ON dead_letter (task_id);
+            CREATE INDEX IF NOT EXISTS ix_dead_letter_run      ON dead_letter (run_id);
             """;
         await using var cmd = _dataSource.CreateCommand(ddl);
         await cmd.ExecuteNonQueryAsync(ct);
