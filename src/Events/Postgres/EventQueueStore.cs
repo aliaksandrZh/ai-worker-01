@@ -44,7 +44,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
     {
         var conn = await _dataSource.OpenConnectionAsync(ct);
         var tx = await conn.BeginTransactionAsync(ct);
-        return new EventTransaction(conn, tx, causationEventId);
+        return new EventTransaction(conn, tx, causationEventId, beforeCommit: null, commit: null);
     }
 
     /// <summary>
