@@ -3,14 +3,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Npgsql;
 using PiAgent.Events;
-using PiAgent.Events.Delivery;
-using PiAgent.Events.Postgres;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Orchestration.State.Postgres;
 using PiAgent.Platform.Config;
+using PiAgent.Persistence;
 
 namespace PiAgent.Orchestration;
 
@@ -98,12 +96,8 @@ public static class OrchestrationServiceCollectionExtensions
 
     private static void AddOrchestrationState(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("DefaultDb")
-            ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
-
-        services.AddSingleton(new NpgsqlDataSourceBuilder(connectionString).Build());
         services.AddSingleton(sp => new PostgresOrchestrationState(
-            sp.GetRequiredService<NpgsqlDataSource>(),
+            sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
             sp.GetRequiredService<EventQueueStore>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresOrchestrationState>()));
         services.AddSingleton<IOrchestrationState>(sp => sp.GetRequiredService<PostgresOrchestrationState>());
