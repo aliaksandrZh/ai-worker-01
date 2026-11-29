@@ -77,6 +77,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Status).IsRequired();
             entity.Property(x => x.Input).HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
+            entity.HasIndex(x => x.TaskId).HasDatabaseName("ix_orch_run_task_id");
             entity.HasOne<TaskEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.TaskId)
@@ -174,7 +175,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<RunContainerEntity>(entity =>
         {
             entity.ToTable("run_container");
-            entity.Property(x => x.RunId).HasColumnName("run_id");
+            entity.Property(x => x.RunId).HasColumnName("run_id").ValueGeneratedNever();
             entity.Property(x => x.ContainerId).HasColumnName("container_id");
             entity.Property(x => x.CallbackToken).HasColumnName("callback_token");
             entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
