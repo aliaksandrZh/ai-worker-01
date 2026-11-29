@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
 using PiAgent.Persistence;
 
@@ -125,6 +126,14 @@ public sealed class InitialCreate : Migration
                 CONSTRAINT pk_publish_marker PRIMARY KEY (key)
             );
             """);
+    }
+
+    protected override void BuildTargetModel(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+        modelBuilder.HasAnnotation("Relational:MaxIdentifierLength", 63);
+        Npgsql.EntityFrameworkCore.PostgreSQL.Metadata.NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+        AppDbContext.ConfigureModel(modelBuilder);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
