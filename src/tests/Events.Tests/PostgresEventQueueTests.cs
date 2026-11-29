@@ -104,6 +104,8 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Correlation_columns_reject_unknown_orchestration_ids()
     {
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+
         await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
             new RunFailed
             {
@@ -111,10 +113,24 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
                 WorkflowId = 999, Cause = "unknown workflow",
             },
             CancellationToken.None));
+        await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
+            new RunFailed
+            {
+                Owner = "o", Repo = "r", ItemNumber = 1,
+                WorkflowId = 2, TaskId = 999, Cause = "unknown task",
+            },
+            CancellationToken.None));
+        await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
+            new RunFailed
+            {
+                Owner = "o", Repo = "r", ItemNumber = 1,
+                WorkflowId = 2, TaskId = 3, RunId = 999, Cause = "unknown run",
+            },
+            CancellationToken.None));
     }
 
     [Fact]
-    public async Task Dead_letter_keeps_the_run_foreign_key()
+    public async Task Event_and_dead_letter_rows_restrict_run_deletion()
     {
         await _fx.SeedCorrelationAsync(2, 3, 7);
         var id = await _store.AppendAsync(new RunFailed
@@ -123,10 +139,13 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "permanent",
         }, CancellationToken.None);
 
+        await using (var eventParent = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7"))
+            await Assert.ThrowsAsync<PostgresException>(() => eventParent.ExecuteNonQueryAsync());
+
         await _store.PoisonAsync(id, "permanent", CancellationToken.None);
 
-        await using var cmd = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7");
-        await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+        await using var deadLetterParent = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7");
+        await Assert.ThrowsAsync<PostgresException>(() => deadLetterParent.ExecuteNonQueryAsync());
     }
 
     [Fact]
