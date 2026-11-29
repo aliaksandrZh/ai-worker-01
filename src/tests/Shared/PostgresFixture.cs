@@ -1,10 +1,12 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
-using PiAgent.Orchestration.State.Postgres;
+using PiAgent.Persistence;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -22,6 +24,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public EventQueueStore Log { get; private set; } = null!;
     public NpgsqlDataSource DataSource { get; private set; } = null!;
+    public IDbContextFactory<AppDbContext> ContextFactory { get; private set; } = null!;
 
     /// <summary>The container's real connection string — NpgsqlDataSource.ConnectionString
     /// masks the password, so stores building their own data source take this one.</summary>
@@ -35,10 +38,13 @@ public sealed class PostgresFixture : IAsyncLifetime
         Log = new EventQueueStore(
             Options.Create(new EventLogOptions { ConnectionString = _container.GetConnectionString() }),
             NullLogger<EventQueueStore>.Instance);
-        var orchestration = new PostgresOrchestrationState(
-            DataSource, Log, NullLogger<PostgresOrchestrationState>.Instance);
-        await orchestration.EnsureSchemaAsync(CancellationToken.None);
-        await Log.EnsureSchemaAsync(CancellationToken.None);
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(ConnectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+            .UseSnakeCaseNamingConvention()
+            .Options;
+        ContextFactory = new PooledDbContextFactory<AppDbContext>(options);
+        await using var context = await ContextFactory.CreateDbContextAsync();
+        await context.Database.MigrateAsync();
     }
 
     /// <summary>Clean slate for the next test: the log and, when its schema exists, the
