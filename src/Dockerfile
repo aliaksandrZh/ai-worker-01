@@ -6,6 +6,7 @@ ARG SERVICE
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Packages.props PiAgent.slnx ./
 COPY Platform/ ./Platform/
+COPY Persistence/ ./Persistence/
 COPY Events/ ./Events/
 COPY Orchestration/ ./Orchestration/
 COPY GithubSync/ ./GithubSync/

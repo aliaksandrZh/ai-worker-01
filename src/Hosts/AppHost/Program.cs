@@ -21,7 +21,6 @@ builder.Services.AddOrchestrator(builder.Configuration);
 builder.Services.AddPublisher(builder.Configuration);
 builder.Services.AddGithubSync(builder.Configuration);
 
-// Persistence migrations are registered before module services so the schema exists before workers start.
 builder.Services.AddRunWorker(builder.Configuration);
 
 var app = builder.Build();
