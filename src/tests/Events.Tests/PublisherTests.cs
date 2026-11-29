@@ -21,7 +21,6 @@ public sealed class PublisherTests : IAsyncLifetime
         public List<PublishComment> Comments { get; } = [];
         public List<PublishPr> Prs { get; } = [];
         public List<PublishReview> Reviews { get; } = [];
-        public List<PublishBoardMove> BoardMoves { get; } = [];
         public GithubExceptionKind FailWith { get; set; } = GithubExceptionKind.None;
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
@@ -44,8 +43,7 @@ public sealed class PublisherTests : IAsyncLifetime
 
         public Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct)
         {
-            BoardMoves.Add(evt);
-            return FailOrReturnAsync();
+            throw new NotImplementedException();
         }
 
         private Task<long> FailOrReturnAsync() => FailWith switch
@@ -149,16 +147,6 @@ public sealed class PublisherTests : IAsyncLifetime
         var dead = await queue.ListDeadLettersAsync(10, CancellationToken.None);
         Assert.Single(dead);
         Assert.Equal(0, await _fx.PendingCountAsync()); // no retries scheduled
-    }
-
-    [Fact]
-    public async Task Board_move_without_a_synced_card_is_skipped()
-    {
-        await _publisher.HandleAsync(
-            new PublishBoardMove { Owner = "o", ProjectNumber = 0, ItemNodeId = "", Status = "review", RunId = 1, IdempotencyKey = "board:1" }, 1, 0, CancellationToken.None);
-
-        Assert.Empty(_github.BoardMoves);
-        Assert.Empty(await MarkerKeysAsync());
     }
 
     [Fact]

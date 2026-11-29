@@ -146,7 +146,6 @@ public sealed class Orchestrator(
 
         await state.SetRunStatusAsync(runId, RunStatuses.Processing, uow, ct);
         await state.SetTaskStatusAsync(task.Id, TaskStatuses.Processing, uow, ct);
-        await MoveBoardAsync(workflow, "processing", runId, uow, ct);
 
         await uow.Events.CommitAsync(ct);
     }
@@ -211,7 +210,6 @@ public sealed class Orchestrator(
                     Body = $"Workflow {workflow.Id}, task {task.Id}",
                     PrNumber = null,
                 }, uow.Events, ct);
-                await MoveBoardAsync(workflow, "review", runId, uow, ct);
                 break;
 
             case TaskTypes.Review:
@@ -247,7 +245,6 @@ public sealed class Orchestrator(
                         IdempotencyKey = $"review:{runId}",
                         HeadBranch = workflow.AgentBranch,
                     }, uow.Events, ct);
-                    await MoveBoardAsync(workflow, "testing", runId, uow, ct);
                     await CreateNextTaskAsync(workflow, task, TaskTypes.TestDesign, uow, ct);
                 }
                 break;
@@ -688,23 +685,6 @@ public sealed class Orchestrator(
         var task = await state.GetTaskAsync(run.TaskId, uow, ct);
         var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, ct);
         await log.AppendAsync(new RunStopRequested { RunId = runId, Owner = workflow.Owner, Repo = workflow.Repo, ItemNumber = workflow.ItemNumber, WorkflowId = workflow.Id, TaskId = task.Id, Reason = "cancelled" }, uow.Events, ct);
-    }
-
-    private async Task MoveBoardAsync(WorkflowRow workflow, string column, long runId, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        if (workflow.NodeId is null)
-            return; // best effort: no synced card node id — the AI labels remain the lifecycle signal
-
-        await log.AppendAsync(new PublishBoardMove
-        {
-            Owner = workflow.Owner,
-            ProjectNumber = 0,
-            ItemNodeId = workflow.NodeId,
-            Status = column,
-            RunId = runId,
-            WorkflowId = workflow.Id,
-            IdempotencyKey = $"board:{runId}:{column}",
-        }, uow.Events, ct);
     }
 
     /// <summary>
