@@ -11,8 +11,7 @@ public static class PersistenceServiceCollectionExtensions
         var connectionString = configuration.GetConnectionString("DefaultDb")
             ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
         services.AddDbContextFactory<AppDbContext>(options =>
-            options.UseNpgsql(connectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
-                .UseSnakeCaseNamingConvention());
+            options.UseNpgsql(connectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
         services.AddHostedService<DatabaseMigrationService>();
 
         return services;
