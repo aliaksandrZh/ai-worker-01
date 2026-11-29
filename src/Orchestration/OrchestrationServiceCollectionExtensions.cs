@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events;
+using PiAgent.Events.Delivery;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Orchestration.State.Postgres;
