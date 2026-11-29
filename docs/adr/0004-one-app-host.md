@@ -2,8 +2,9 @@
 
 > **Amendment (persistence).** The database schema is owned centrally by
 > `PiAgent.Persistence`: EF Core entities and Fluent configuration define the model,
-> and versioned EF Core migrations create and evolve the PostgreSQL schema. The AppHost
-> applies pending migrations before consumers start. Orchestration state, run registry,
+> and versioned EF Core migrations create and evolve the PostgreSQL schema. A dedicated
+> one-shot `Migrator` container applies pending migrations before AppHost starts; AppHost
+> does not own the database migration lifecycle. Orchestration state, run registry,
 > and publish markers use EF Core for ordinary CRUD; the EventLog keeps PostgreSQL-specific
 > SQL for atomic queue operations, deduplication, and dead-letter transitions. The
 > Orchestrator shares its EF transaction with event appends through the same Npgsql

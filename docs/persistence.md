@@ -9,9 +9,7 @@ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persisten
 - `run_container`
 - `publish_marker`
 
-The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The AppHost registers
-`DatabaseMigrationService` before the worker services; it applies pending migrations with
-`Database.MigrateAsync()` before consumers start.
+The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The `Migrator` executable applies pending migrations with `Database.MigrateAsync()` as a separate one-shot container before AppHost starts. AppHost only registers the context factory; it does not own database migration lifecycle.
 
 ## Adding a migration
 
@@ -32,7 +30,7 @@ Create and apply a migration from the repository root:
 ```sh
 dotnet ef migrations add <MigrationName> \
   --project src/Persistence \
-  --startup-project src/Hosts/AppHost
+  --startup-project src/Hosts/Migrator
 
 dotnet ef database update \
   --project src/Persistence \
