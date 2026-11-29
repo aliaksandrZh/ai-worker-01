@@ -33,7 +33,6 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     private async Task ResetAsync()
     {
         await _fx.ResetCoreAsync();
-        await RunContainerSchema.EnsureAsync(_fx);
         await RunContainerSchema.ResetAsync(_fx);
     }
 
