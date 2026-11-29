@@ -1,0 +1,58 @@
+# Persistence
+
+PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persistence.csproj`.
+
+`AppDbContext` defines the seven application tables and their relationships:
+
+- `orch_workflow`, `orch_task`, `orch_run`
+- `events`, `dead_letter`
+- `run_container`
+- `publish_marker`
+
+The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The AppHost registers
+`DatabaseMigrationService` before the worker services; it applies pending migrations with
+`Database.MigrateAsync()` before consumers start.
+
+## Adding a migration
+
+Set the database connection string in the environment used by EF tooling:
+
+```sh
+export ConnectionStrings__DefaultDb='Host=127.0.0.1;Database=pi_agent;Username=pi_agent;Password=change-me'
+```
+
+Create and apply a migration from the repository root:
+
+```sh
+dotnet ef migrations add <MigrationName> \
+  --project src/Persistence \
+  --startup-project src/Hosts/AppHost
+
+dotnet ef database update \
+  --project src/Persistence \
+  --startup-project src/Hosts/AppHost
+```
+
+The design-time context factory reads `ConnectionStrings__DefaultDb`. Keep entity
+configuration in `AppDbContext`; commit both the generated migration and the updated
+`AppDbContextModelSnapshot`.
+
+During the current development stage, the existing database can be reset to apply the
+initial baseline. The initial migration is not a data migration from the old bootstrap DDL.
+
+## Query and transaction ownership
+
+Use EF Core for ordinary entity reads and writes in Orchestration, Run Worker, and Publisher.
+Keep PostgreSQL-specific SQL where its semantics are important:
+
+- EventLog append deduplication and correlation-column writes.
+- Queue claiming, acknowledgements, fail/poison transitions, and dead-letter replay.
+- Idempotent inserts using `ON CONFLICT DO NOTHING`.
+
+Orchestration state changes and events announcing those changes must stay atomic. The
+Orchestrator unit of work therefore uses one EF Core transaction and gives its underlying
+Npgsql connection/transaction to EventQueueStore. Before commit, EF Core saves any pending
+tracked changes; the same transaction then commits both the state and event rows.
+
+Foreign keys from `events` and `dead_letter` to workflow, task, and run use
+`ON DELETE RESTRICT`. Do not replace these with cascading deletes.
