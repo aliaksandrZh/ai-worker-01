@@ -1,6 +1,4 @@
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
-using PiAgent.Events.Delivery;
 using PiAgent.RunWorker;
 using PiAgent.Tests.Postgres;
 
@@ -13,14 +11,8 @@ namespace PiAgent.RunWorker.Tests;
 /// </summary>
 internal static class RunContainerSchema
 {
-    public static RunRegistryStore Store(PostgresFixture fx) => new(
-        Options.Create(new EventLogOptions { ConnectionString = fx.ConnectionString }),
-        NullLogger<RunRegistryStore>.Instance);
-
-    public static async Task EnsureAsync(PostgresFixture fx, CancellationToken ct = default)
-    {
-        await Store(fx).EnsureSchemaAsync(ct);
-    }
+    public static RunRegistryStore Store(PostgresFixture fx) =>
+        new(fx.ContextFactory, NullLogger<RunRegistryStore>.Instance);
 
     /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
@@ -36,9 +28,9 @@ internal static class RunContainerSchema
     {
         await fx.SeedCorrelationAsync(2, taskId, runId, ct);
         await using var cmd = fx.DataSource.CreateCommand("""
-            INSERT INTO orch_run (id, task_id, status, input)
-            VALUES (@id, @task, 'scheduled', @input::jsonb)
-            ON CONFLICT (id) DO UPDATE SET task_id = EXCLUDED.task_id, input = EXCLUDED.input
+            UPDATE orch_run
+            SET task_id = @task, status = 'scheduled', input = @input::jsonb
+            WHERE id = @id
             """);
         cmd.Parameters.AddWithValue("id", runId);
         cmd.Parameters.AddWithValue("task", taskId);
