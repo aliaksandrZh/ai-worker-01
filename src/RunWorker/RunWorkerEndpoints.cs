@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using PiAgent.Events;
 
 namespace PiAgent.RunWorker;
@@ -14,7 +15,7 @@ public static class RunWorkerEndpoints
 {
     public static WebApplication MapAgentEventsEndpoint(this WebApplication app, RunRegistryStore store, IEventLog log)
     {
-        app.MapPost("/events", async (HttpContext http, CancellationToken ct) =>
+        app.MapPost("/events", async (HttpContext http, ILogger logger, CancellationToken ct) =>
         {
             if (!http.Request.Headers.TryGetValue("X-Run-Token", out var token))
                 return Results.Unauthorized();
@@ -26,17 +27,27 @@ public static class RunWorkerEndpoints
             var payload = await http.Request.ReadFromJsonAsync<CallbackRequest>(ct);
             if (payload is null)
                 return Results.BadRequest(new { error = "body required" });
-
+            
             // the Bridge sends the callback body as a JSON object (the route's body of
             // docs/run-worker.md); the callback row carries its raw JSON text
-            await log.AppendAsync(
-                new AgentCallback
-                {
-                    RunId = entry.RunId,
-                    Route = payload.Route,
-                    Body = payload.Body?.GetRawText(),
-                    EventId = ParseEventId(payload.Body?.GetRawText()),
-                }, ct);
+            switch (payload.Route)
+            {
+                case "completed":
+                case "tool":
+                    await log.AppendAsync(
+                        new AgentCallback
+                        {
+                            RunId = entry.RunId,
+                            Route = payload.Route,
+                            Body = payload.Body?.GetRawText(),
+                            EventId = ParseEventId(payload.Body?.GetRawText()),
+                        }, ct);
+                    break;
+                default:
+                    logger.LogWarning("Unhandled route: {route}, runId: {RunId}", payload.Route, entry.RunId);
+                    break;
+                   
+            }
             return Results.Accepted();
         });
 
