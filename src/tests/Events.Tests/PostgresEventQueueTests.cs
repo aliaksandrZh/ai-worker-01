@@ -85,7 +85,9 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
 
         Assert.Equal(2, read.Count); // only run 7's events, other runs and types excluded
         Assert.Equal("first", read[0].Comments[0].Message);
+        Assert.Equal(7, read[0].RunId);
         Assert.Equal("second", read[1].Comments[0].Message); // appended order preserved
+        Assert.Equal(7, read[1].RunId);
     }
 
     [Fact]
