@@ -18,7 +18,7 @@ public sealed class PublisherConsumer(
 {
     public Type[] Consumes { get; } =
     [
-        typeof(PublishComment), typeof(PublishPr), typeof(PublishReview), typeof(PublishBoardMove),
+        typeof(PublishComment), typeof(PublishPr), typeof(PublishReview)
     ];
 
     public string Name => "Publisher";
@@ -50,17 +50,6 @@ public sealed class PublisherConsumer(
             case PublishReview review:
                 await PublishOnceAsync(review, review.IdempotencyKey,
                     () => github.SubmitReviewAsync(review, ct), causationId, ct);
-                break;
-
-            case PublishBoardMove board:
-                if (board.ItemNodeId.Length == 0 || board.ProjectNumber == 0)
-                    return; // best-effort: nothing synced for this item
-                await PublishOnceAsync(board, board.IdempotencyKey,
-                    async () =>
-                    {
-                        await github.MoveBoardItemAsync(board, ct);
-                        return 0L;
-                    }, causationId, ct);
                 break;
         }
     }
