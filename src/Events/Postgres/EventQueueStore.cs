@@ -7,8 +7,8 @@ namespace PiAgent.Events.Postgres;
 
 /// <summary>
 /// The Postgres event log: one store implementing the producer side (IEventLog), the
-/// delivery side (IEventQueue) and the read side (IEventReader). Idempotent DDL at
-/// startup — the formal baseline migration lands with the stage-3 schema reset (docs/adr/0004).
+/// delivery side (IEventQueue) and the read side (IEventReader). Table structure is owned
+/// by the central EF Core migrations; queue operations remain PostgreSQL-specific SQL.
 /// </summary>
 public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
 {
