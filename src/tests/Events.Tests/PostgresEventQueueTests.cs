@@ -51,6 +51,9 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Read_by_run_id_returns_only_that_runs_events_oldest_first()
     {
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 4, 8);
+
         // the read side (IEventReader, Block 3.3b): the aggregation source for one reviewer run
         await _store.AppendAsync(new ReviewCommentsSubmitted
         {
@@ -118,6 +121,8 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Replay_dead_letter_restores_correlation_columns()
     {
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
@@ -163,6 +168,8 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Poisoned_event_preserves_correlation_columns_in_dead_letter()
     {
+        await _fx.SeedCorrelationAsync(12, 13, 17);
+
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
@@ -186,6 +193,8 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Correlation_columns_follow_the_event_and_the_transaction()
     {
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+
         // the event carries what it knows at creation (like StreamKey) — the columns follow
         var rootId = await _store.AppendAsync(new RunScheduled
         {
