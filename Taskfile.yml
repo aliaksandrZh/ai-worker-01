@@ -7,7 +7,8 @@ tasks:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up migrator
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait app-host loki alloy grafana
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
 
   stack-rebuild:
     desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task stack` after)
