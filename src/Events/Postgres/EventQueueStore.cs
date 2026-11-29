@@ -36,9 +36,9 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 processed_at  timestamptz,
                 claimed_until timestamptz,
                 attempts      int         NOT NULL DEFAULT 0,
-                workflow_id   bigint,
-                task_id       bigint,
-                run_id        bigint,
+                workflow_id   bigint REFERENCES orch_workflow(id) ON DELETE RESTRICT,
+                task_id       bigint REFERENCES orch_task(id) ON DELETE RESTRICT,
+                run_id        bigint REFERENCES orch_run(id) ON DELETE RESTRICT,
                 causation_id  bigint
             );
             CREATE INDEX IF NOT EXISTS ix_events_claim
@@ -49,6 +49,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 ON events (type, (payload->>'eventId'));
             -- Correlation metadata is stored in dedicated columns, not in the JSON payload.
             CREATE INDEX IF NOT EXISTS ix_events_workflow ON events (workflow_id);
+            CREATE INDEX IF NOT EXISTS ix_events_task     ON events (task_id);
             CREATE INDEX IF NOT EXISTS ix_events_run      ON events (run_id);
             CREATE TABLE IF NOT EXISTS dead_letter (
                 id          bigserial PRIMARY KEY,
@@ -58,9 +59,9 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 attempts    int    NOT NULL,
                 last_error  text,
                 dead_at     timestamptz NOT NULL DEFAULT now(),
-                workflow_id bigint,
-                task_id     bigint,
-                run_id      bigint
+                workflow_id bigint REFERENCES orch_workflow(id) ON DELETE RESTRICT,
+                task_id     bigint REFERENCES orch_task(id) ON DELETE RESTRICT,
+                run_id      bigint REFERENCES orch_run(id) ON DELETE RESTRICT
             );
             """;
         await using var cmd = _dataSource.CreateCommand(ddl);
