@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using PiAgent.Persistence;
 
 namespace PiAgent.Persistence.Migrations;
@@ -132,7 +133,7 @@ public sealed class InitialCreate : Migration
     {
         modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
         modelBuilder.HasAnnotation("Relational:MaxIdentifierLength", 63);
-        Npgsql.EntityFrameworkCore.PostgreSQL.Metadata.NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
         InitialModelBuilder.Build(modelBuilder);
     }
 
