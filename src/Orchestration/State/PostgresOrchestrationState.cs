@@ -108,23 +108,15 @@ public sealed class PostgresOrchestrationState(
     public async Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         var context = GetContext(uow);
-        var workflow = await context.Workflows.FirstOrDefaultAsync(
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO orch_workflow (owner, repo, item_number, status)
+            VALUES ({item.Owner}, {item.Repo}, {item.Number}, 'active')
+            ON CONFLICT (owner, repo, item_number) DO UPDATE SET owner = EXCLUDED.owner
+            """, ct);
+
+        var workflow = await context.Workflows.AsNoTracking().SingleAsync(
             x => x.Owner == item.Owner && x.Repo == item.Repo && x.ItemNumber == item.Number,
             ct);
-
-        if (workflow is null)
-        {
-            workflow = new WorkflowEntity
-            {
-                Owner = item.Owner,
-                Repo = item.Repo,
-                ItemNumber = item.Number,
-                Status = WorkflowStatuses.Active,
-            };
-            context.Workflows.Add(workflow);
-            await context.SaveChangesAsync(ct);
-        }
-
         return ToRow(workflow);
     }
 
@@ -137,51 +129,42 @@ public sealed class PostgresOrchestrationState(
             : ToRow(workflow);
     }
 
-    public async Task SetWorkflowStatusAsync(long workflowId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.Status = status;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetWorkflowStatusAsync(long workflowId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, status), ct);
 
-    public async Task SetWorkflowPlanAsync(long workflowId, bool approved, long planCommentId, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.PlanApproved = approved;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetWorkflowPlanAsync(long workflowId, bool approved, long planCommentId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.PlanApproved, approved), ct);
 
-    public async Task SetWorkflowNodeAsync(long workflowId, string nodeId, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.NodeId = nodeId;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetWorkflowNodeAsync(long workflowId, string nodeId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.NodeId, nodeId), ct);
 
     public async Task SetWorkflowPointersAsync(long workflowId, string? agentBranch, string? headSha, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         if (agentBranch is null && headSha is null)
             return;
 
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.AgentBranch = agentBranch ?? workflow.AgentBranch;
-        workflow.HeadSha = headSha ?? workflow.HeadSha;
-        await GetContext(uow).SaveChangesAsync(ct);
+        await GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(x => x.AgentBranch, x => agentBranch ?? x.AgentBranch)
+                .SetProperty(x => x.HeadSha, x => headSha ?? x.HeadSha), ct);
     }
 
-    public async Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.HeadPrNumber = prNumber;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.HeadPrNumber, prNumber), ct);
 
-    public async Task IncrementReviewRoundsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
-        workflow.ReviewRounds++;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task IncrementReviewRoundsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Workflows
+            .Where(x => x.Id == workflowId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.ReviewRounds, x => x.ReviewRounds + 1), ct);
 
     public async Task<long> CreateTaskAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
@@ -224,12 +207,10 @@ public sealed class PostgresOrchestrationState(
             : ToRow(task);
     }
 
-    public async Task SetTaskStatusAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var task = await GetContext(uow).Tasks.SingleAsync(x => x.Id == taskId, ct);
-        task.Status = status;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetTaskStatusAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Tasks
+            .Where(x => x.Id == taskId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, status), ct);
 
     public Task<int> CountTasksAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
         GetContext(uow).Tasks.CountAsync(x => x.WorkflowId == workflowId && x.Type == type, ct);
@@ -257,12 +238,10 @@ public sealed class PostgresOrchestrationState(
             : ToRow(run);
     }
 
-    public async Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
-    {
-        var run = await GetContext(uow).Runs.SingleAsync(x => x.Id == runId, ct);
-        run.Status = status;
-        await GetContext(uow).SaveChangesAsync(ct);
-    }
+    public Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Runs
+            .Where(x => x.Id == runId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, status), ct);
 
     public async Task<IReadOnlyList<RunRow>> ListRunsAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
