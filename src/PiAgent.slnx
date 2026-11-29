@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="Events/PiAgent.Events.csproj" />
   <Project Path="Hosts/AppHost/PiAgent.AppHost.csproj" />
+  <Project Path="Hosts/Migrator/PiAgent.Migrator.csproj" />
   <Project Path="Orchestration/PiAgent.Orchestration.csproj" />
   <Project Path="Persistence/PiAgent.Persistence.csproj" />
   <Project Path="GithubSync/PiAgent.GithubSync.csproj" />
