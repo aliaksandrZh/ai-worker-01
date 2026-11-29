@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Events\PiAgent.Events.csproj" />
+    <ProjectReference Include="..\Persistence\PiAgent.Persistence.csproj" />
     <ProjectReference Include="..\Platform\PiAgent.Platform.csproj" />
   </ItemGroup>
 
