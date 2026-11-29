@@ -41,8 +41,8 @@ internal sealed class SchemaBootstrap(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        await eventStore.EnsureSchemaAsync(cancellationToken);
         await orchestration.EnsureSchemaAsync(cancellationToken);
+        await eventStore.EnsureSchemaAsync(cancellationToken);
         await markers.EnsureSchemaAsync(cancellationToken);
         await runRegistry.EnsureSchemaAsync(cancellationToken);
     }
