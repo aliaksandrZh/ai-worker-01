@@ -40,7 +40,6 @@ public sealed class PostgresFixture : IAsyncLifetime
             NullLogger<EventQueueStore>.Instance);
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(ConnectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
-            .UseSnakeCaseNamingConvention()
             .Options;
         ContextFactory = new PooledDbContextFactory<AppDbContext>(options);
         await using var context = await ContextFactory.CreateDbContextAsync();
