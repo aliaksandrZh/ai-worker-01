@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using System.Reflection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -43,6 +46,23 @@ public sealed class PostgresFixture : IAsyncLifetime
             .Options;
         ContextFactory = new PooledDbContextFactory<AppDbContext>(options);
         await using var context = await ContextFactory.CreateDbContextAsync();
+        var migrations = context.GetService<IMigrationsAssembly>();
+        var snapshot = migrations.ModelSnapshot?.Model
+            ?? throw new InvalidOperationException("EF Core model snapshot is missing");
+        var current = context.GetService<IDesignTimeModel>().Model;
+        var operations = context.GetService<IMigrationsModelDiffer>()
+            .GetDifferences(snapshot.GetRelationalModel(), current.GetRelationalModel());
+        if (operations.Count > 0)
+        {
+            var details = operations.Select(operation =>
+            {
+                var values = operation.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .Where(property => property.PropertyType.IsPrimitive || property.PropertyType == typeof(string))
+                    .Select(property => $"{property.Name}={property.GetValue(operation)}");
+                return $"{operation.GetType().Name}({string.Join(", ", values)})";
+            });
+            throw new InvalidOperationException("Unexpected EF model differences: " + string.Join("; ", details));
+        }
         await context.Database.MigrateAsync();
     }
 
