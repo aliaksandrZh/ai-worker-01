@@ -14,6 +14,6 @@ public sealed class AppDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
         modelBuilder.HasAnnotation("Relational:MaxIdentifierLength", 63);
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
-        AppDbContext.ConfigureModel(modelBuilder);
+        InitialModelBuilder.Build(modelBuilder);
     }
 }
