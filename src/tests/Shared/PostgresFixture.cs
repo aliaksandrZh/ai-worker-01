@@ -49,6 +49,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         var migrations = context.GetService<IMigrationsAssembly>();
         var snapshot = migrations.ModelSnapshot?.Model
             ?? throw new InvalidOperationException("EF Core model snapshot is missing");
+        snapshot = context.GetService<IModelRuntimeInitializer>().Initialize(snapshot);
         var current = context.GetService<IDesignTimeModel>().Model;
         var operations = context.GetService<IMigrationsModelDiffer>()
             .GetDifferences(snapshot.GetRelationalModel(), current.GetRelationalModel());
