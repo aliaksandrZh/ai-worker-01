@@ -72,8 +72,10 @@ public sealed class PublisherTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _fx.ResetCoreAsync();
+        await using (var reset = _fx.DataSource.CreateCommand(
+            "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY"))
+            await reset.ExecuteNonQueryAsync();
         await _fx.SeedCorrelationAsync(2, 3, 7);
-        await _fx.SeedCorrelationAsync(2, 3, 1);
         await _markers.EnsureSchemaAsync(CancellationToken.None);
     }
 
