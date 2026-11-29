@@ -64,7 +64,7 @@ public sealed class PostgresOrchestrationState(
         public IEventTransaction Events { get; } = events;
         public AppDbContext Context { get; } = context;
 
-        public ValueTask DisposeAsync() => context.DisposeAsync();
+        public ValueTask DisposeAsync() => Context.DisposeAsync();
     }
 
     private static AppDbContext GetContext(IOrchestrationUnitOfWork uow) => ((PgUnitOfWork)uow).Context;
