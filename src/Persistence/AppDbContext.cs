@@ -25,9 +25,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.PlanApproved).HasDefaultValue(false);
             entity.Property(x => x.ReviewRounds).HasDefaultValue(0);
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
-            entity.HasIndex(x => new { x.Owner, x.Repo, x.ItemNumber })
-                .IsUnique()
-                .HasDatabaseName("ix_orch_workflow_owner_repo_item_number");
+            entity.HasAlternateKey(x => new { x.Owner, x.Repo, x.ItemNumber })
+                .HasName("orch_workflow_owner_repo_item_number_key");
         });
 
         modelBuilder.Entity<TaskEntity>(entity =>
@@ -37,9 +36,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Type).IsRequired();
             entity.Property(x => x.Status).IsRequired();
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
-            entity.HasIndex(x => new { x.WorkflowId, x.Seq })
-                .IsUnique()
-                .HasDatabaseName("ix_orch_task_workflow_id_seq");
+            entity.HasAlternateKey(x => new { x.WorkflowId, x.Seq })
+                .HasName("orch_task_workflow_id_seq_key");
             entity.HasOne<WorkflowEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.WorkflowId)
