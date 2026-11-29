@@ -22,7 +22,7 @@ internal static class RunContainerSchema
         await Store(fx).EnsureSchemaAsync(ct);
     }
 
-    /// <summary>Clean slate between tests: registry rows and their parent runs.</summary>
+    /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
     {
         // one statement: Postgres blocks truncating the FK-referenced orch_run alone
