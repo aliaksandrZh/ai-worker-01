@@ -2,13 +2,14 @@
 
 The real implementation of the event-driven design (ADR-0002..0007): one app host runs
 the whole control plane as EventLog consumers. Repo overview + main flow: root `../README.md`;
-component contracts: `../docs/{orchestrator,eventlog,run-worker,publisher,github-sync}.md`;
+component contracts: `../docs/{orchestrator,eventlog,run-worker,publisher,github-sync,persistence}.md`;
 flows: `../docs/flows/`. The PoC lives in `../poc/` as frozen reference material.
 
 ## Stack (finalized)
 
-**.NET 10** (ASP.NET Core minimal APIs) · **PostgreSQL** via Npgsql with the modules'
-idempotent **bootstrap DDL** — no EF, no Migrator, the schema has no migration history
+**.NET 10** (ASP.NET Core minimal APIs) · **PostgreSQL** via Npgsql + EF Core. The
+central `Persistence/` project owns the EF model and migrations; standard CRUD uses EF
+Core, while the EventLog keeps PostgreSQL-specific SQL for queue operations
 (ADR-0004 amendment) · **xUnit** (some suites spin a Testcontainers postgres — Docker
 required for `dotnet test`) · single-host deployment: services speak on the private
 compose network; CI (`.github/workflows/ci.yml`) runs the .NET suites and the bridge
@@ -19,6 +20,7 @@ node test suite on every pull request.
 | path | what |
 |---|---|
 | `Platform/` | cross-module plumbing: JSON logging + correlation, `/healthz` `/readyz` `/metrics`, worker heartbeat loop, Docker-socket readiness |
+| `Persistence/` | central EF Core model, PostgreSQL mapping, and versioned schema migrations |
 | `Events/` | the EventLog module: typed event vocabulary (`Events/`), `IEventLog` + Postgres adapter (SKIP LOCKED claim, per-stream order, visibility timeout, dead-letter + replay), in-memory adapter, consumer runner (`Delivery/`) |
 | `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Task → Run state machines, admission, policies (plan approval, review rounds, run retries); Postgres + in-memory state adapters |
 | `GithubSync/` | the Poller — cursor-diff GitHub polling; trigger detection at the edge (commands, labels, board columns; author permission travels in the payload); emits sync events + `user_command` |
@@ -40,7 +42,7 @@ Outside `src/` (repo root):
 ## Quick start
 
 ```sh
-task stack                # postgres → app-host (bootstrap DDL at startup) + logging stack; --wait gates a green start
+task stack                # postgres → app-host (EF migrations before consumers) + logging stack; --wait gates a green start
                           # after any src/ change: task stack-rebuild first, then task stack
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 task stack-logs           # each service logs JSON lines
