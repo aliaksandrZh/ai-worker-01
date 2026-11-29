@@ -6,13 +6,14 @@ namespace PiAgent.Architecture.Tests;
 /// <summary>
 /// The event-driven contour (ADR-0002..0006): every module talks to the world through the
 /// EventLog seam — no module references another module's internals, and no module carries
-/// EF Core. The database is Postgres via raw SQL owned by each module's store.
+/// EF Core except for the central Persistence project, which owns the model and migrations.
 /// </summary>
 public class ProjectBoundaryTests
 {
     public static TheoryData<string> Modules => new()
     {
         "Events/PiAgent.Events.csproj",
+        "Persistence/PiAgent.Persistence.csproj",
         "Orchestration/PiAgent.Orchestration.csproj",
         "GithubSync/PiAgent.GithubSync.csproj",
         "Publisher/PiAgent.Publisher.csproj",
@@ -22,7 +23,7 @@ public class ProjectBoundaryTests
 
     [Theory]
     [MemberData(nameof(Modules))]
-    public void Modules_HaveNoEfCoreReferences(string projectPath)
+    public void Modules_UseEfCoreOnlyForCentralPersistence(string projectPath)
     {
         var project = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "../../../../../", projectPath));
 
@@ -30,6 +31,12 @@ public class ProjectBoundaryTests
             .Descendants(project.Root!.Name.Namespace + "PackageReference")
             .Select(r => (string?)r.Attribute("Include"))
             .ToList();
+
+        if (projectPath == "Persistence/PiAgent.Persistence.csproj")
+        {
+            Assert.Contains(packages, p => p!.Contains("EntityFrameworkCore"));
+            return;
+        }
 
         Assert.DoesNotContain(packages, p => p!.Contains("EntityFrameworkCore"));
     }
