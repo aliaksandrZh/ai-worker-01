@@ -1,10 +1,8 @@
 using System.Text.Json;
-using Microsoft.Extensions.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using Npgsql;
-using PiAgent.Events;
-using PiAgent.Events.Delivery;
+using PiAgent.Persistence;
+using PiAgent.Persistence.Entities;
 
 namespace PiAgent.RunWorker;
 
@@ -14,129 +12,92 @@ namespace PiAgent.RunWorker;
 /// lifetime. There is no in-memory copy: the callback surface, the consumer and the
 /// watchdog all read here; rows with a null finished_at are the in-flight set.
 /// </summary>
-public sealed class RunRegistryStore
+public sealed class RunRegistryStore(
+    IDbContextFactory<AppDbContext> contextFactory,
+    ILogger<RunRegistryStore> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly NpgsqlDataSource _dataSource;
-    private readonly ILogger<RunRegistryStore> _logger;
-
-    public RunRegistryStore(IOptions<EventLogOptions> options, ILogger<RunRegistryStore> logger)
-    {
-        _dataSource = NpgsqlDataSource.Create(options.Value.ConnectionString);
-        _logger = logger;
-    }
-
-    /// <summary>Idempotent bootstrap DDL. The FK target `orch_run` is the Orchestrator
-    /// module's table — its store bootstraps first (SchemaBootstrap order in the app host).
-    /// A row is never deleted: finished_at marks the run settled, null keeps it in flight.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct = default)
-    {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS run_container (
-                run_id         bigint PRIMARY KEY REFERENCES orch_run(id),
-                container_id   text   NOT NULL,
-                callback_token text   NOT NULL,
-                workflow_id    bigint NOT NULL,
-                started_at     timestamptz NOT NULL,
-                finished_at    timestamptz
-            );
-            """;
-        await using var cmd = _dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-        _logger.LogInformation("run container registry schema ensured");
-    }
-
     /// <summary>The provisioning fact: the run's container exists and carries the token.
-    /// Called once per provisioned Run, inside the provisioning flow — a Run without its
-    /// durable row cannot be recovered after a restart, so insert failures fail provisioning.</summary>
+    /// ON CONFLICT preserves the existing idempotent insert behavior.</summary>
     public async Task InsertAsync(RunEntry entry, string containerId, CancellationToken ct = default)
     {
-        const string sql = """
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO run_container (run_id, container_id, callback_token, workflow_id, started_at)
-            VALUES (@run, @container, @token, @workflow, @started)
+            VALUES ({entry.RunId}, {containerId}, {entry.Token}, {entry.WorkflowId}, {entry.StartedUtc})
             ON CONFLICT (run_id) DO NOTHING
-            """;
-        await using var cmd = _dataSource.CreateCommand(sql);
-        cmd.Parameters.AddWithValue("run", entry.RunId);
-        cmd.Parameters.AddWithValue("container", containerId);
-        cmd.Parameters.AddWithValue("token", entry.Token);
-        cmd.Parameters.AddWithValue("workflow", entry.WorkflowId);
-        cmd.Parameters.AddWithValue("started", entry.StartedUtc);
-        await cmd.ExecuteNonQueryAsync(ct);
+            """, ct);
+        logger.LogDebug("run container registry row ensured for run {RunId}", entry.RunId);
     }
 
     /// <summary>The Bridge egress auth fallback: when the in-memory cache misses (worker
     /// restart), the durable row re-admits the callback and re-warms the cache.</summary>
     public async Task<RunEntry?> GetByTokenAsync(string token, CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
-            FROM run_container rc
-            JOIN orch_run o ON o.id = rc.run_id
-            WHERE rc.callback_token = @token AND rc.finished_at IS NULL
-            """;
-        await using var cmd = _dataSource.CreateCommand(sql);
-        cmd.Parameters.AddWithValue("token", token);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? MapEntry(reader) : null;
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var row = await (
+            from container in context.RunContainers.AsNoTracking()
+            join run in context.Runs.AsNoTracking() on container.RunId equals run.Id
+            where container.CallbackToken == token && container.FinishedAt == null
+            select new { Container = container, Run = run })
+            .FirstOrDefaultAsync(ct);
+
+        return row is null ? null : MapEntry(row.Container, row.Run);
     }
 
     /// <summary>The in-flight rows — the recovery source for the worker's registry cache.</summary>
     public async Task<IReadOnlyList<RunEntry>> LoadUnfinishedAsync(CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
-            FROM run_container rc
-            JOIN orch_run o ON o.id = rc.run_id
-            WHERE rc.finished_at IS NULL
-            ORDER BY rc.run_id
-            """;
-        var entries = new List<RunEntry>();
-        await using var cmd = _dataSource.CreateCommand(sql);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            entries.Add(MapEntry(reader));
-        return entries;
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var rows = await (
+            from container in context.RunContainers.AsNoTracking()
+            join run in context.Runs.AsNoTracking() on container.RunId equals run.Id
+            where container.FinishedAt == null
+            orderby container.RunId
+            select new { Container = container, Run = run })
+            .ToListAsync(ct);
+
+        return rows.Select(row => MapEntry(row.Container, row.Run)).ToList();
     }
 
     /// <summary>The in-flight run by id — the callback/stop path's entry lookup.
     /// Null when the run is settled or was never provisioned.</summary>
     public async Task<RunEntry?> GetAsync(long runId, CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
-            FROM run_container rc
-            JOIN orch_run o ON o.id = rc.run_id
-            WHERE rc.run_id = @run AND rc.finished_at IS NULL
-            """;
-        await using var cmd = _dataSource.CreateCommand(sql);
-        cmd.Parameters.AddWithValue("run", runId);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? MapEntry(reader) : null;
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var row = await (
+            from container in context.RunContainers.AsNoTracking()
+            join run in context.Runs.AsNoTracking() on container.RunId equals run.Id
+            where container.RunId == runId && container.FinishedAt == null
+            select new { Container = container, Run = run })
+            .FirstOrDefaultAsync(ct);
+
+        return row is null ? null : MapEntry(row.Container, row.Run);
     }
 
     /// <summary>Idempotent settle fact; rows are kept for diagnosability, never deleted.</summary>
     public async Task MarkFinishedAsync(long runId, CancellationToken ct = default)
     {
-        const string sql = """
-            UPDATE run_container SET finished_at = now()
-            WHERE run_id = @run AND finished_at IS NULL
-            """;
-        await using var cmd = _dataSource.CreateCommand(sql);
-        cmd.Parameters.AddWithValue("run", runId);
-        await cmd.ExecuteNonQueryAsync(ct);
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var finishedAt = DateTime.UtcNow;
+        await context.RunContainers
+            .Where(x => x.RunId == runId && x.FinishedAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.FinishedAt, finishedAt), ct);
     }
 
-    private static RunEntry MapEntry(NpgsqlDataReader r)
+    private static RunEntry MapEntry(RunContainerEntity container, RunEntity run)
     {
-        var input = JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!;
+        var input = JsonSerializer.Deserialize<RunInput>(run.Input, JsonOptions)!;
         return new RunEntry(
-            r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), input,
+            run.Id,
+            run.TaskId,
+            container.WorkflowId,
+            input,
             // the container handle: the stored docker id addresses inspect/stop robustly
             // (the derived name would also work, the id is the stronger fact we hold)
-            ContainerName: r.GetString(4),
-            Token: r.GetString(5),
-            StartedUtc: r.GetDateTime(6));
+            ContainerName: container.ContainerId,
+            Token: container.CallbackToken,
+            StartedUtc: container.StartedAt);
     }
 }
