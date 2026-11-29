@@ -13,7 +13,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<RunContainerEntity> RunContainers => Set<RunContainerEntity>();
     public DbSet<PublishMarkerEntity> PublishMarkers => Set<PublishMarkerEntity>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
+
+    internal static void ConfigureModel(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<WorkflowEntity>(entity =>
         {
