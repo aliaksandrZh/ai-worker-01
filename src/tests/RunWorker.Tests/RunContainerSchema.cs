@@ -26,15 +26,15 @@ internal static class RunContainerSchema
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
     {
         // one statement: Postgres blocks truncating the FK-referenced orch_run alone
-        await Exec(fx, "TRUNCATE run_container, orch_run RESTART IDENTITY", ct);
+        await Exec(fx, "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY", ct);
         await SeedRunAsync(fx, runId: 7, taskId: 3, ct: ct);
     }
 
     /// <summary>The FK parent every provisioned run needs. `input` is the RunInput JSON
     /// the Orchestrator would have written — the registry reads it back on recovery.</summary>
-    public static Task SeedRunAsync(PostgresFixture fx, long runId, long taskId, string input = DefaultInput, CancellationToken ct = default)
+    public static async Task SeedRunAsync(PostgresFixture fx, long runId, long taskId, string input = DefaultInput, CancellationToken ct = default)
     {
-        await fx.SeedCorrelationAsync(workflowId: 2, taskId, runId, ct);
+        await fx.SeedCorrelationAsync(2, taskId, runId, ct);
         await using var cmd = fx.DataSource.CreateCommand("""
             INSERT INTO orch_run (id, task_id, status, input)
             VALUES (@id, @task, 'scheduled', @input::jsonb)
