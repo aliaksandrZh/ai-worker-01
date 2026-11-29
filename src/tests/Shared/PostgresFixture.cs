@@ -4,6 +4,7 @@ using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
+using PiAgent.Orchestration.State.Postgres;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -34,6 +35,9 @@ public sealed class PostgresFixture : IAsyncLifetime
         Log = new EventQueueStore(
             Options.Create(new EventLogOptions { ConnectionString = _container.GetConnectionString() }),
             NullLogger<EventQueueStore>.Instance);
+        var orchestration = new PostgresOrchestrationState(
+            DataSource, Log, NullLogger<PostgresOrchestrationState>.Instance);
+        await orchestration.EnsureSchemaAsync(CancellationToken.None);
         await Log.EnsureSchemaAsync(CancellationToken.None);
     }
 
@@ -51,6 +55,40 @@ public sealed class PostgresFixture : IAsyncLifetime
             await using var marker = DataSource.CreateCommand("TRUNCATE publish_marker RESTART IDENTITY");
             await marker.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    public async Task SeedCorrelationAsync(long workflowId, long taskId, long runId, CancellationToken ct = default)
+    {
+        await using (var workflow = DataSource.CreateCommand("""
+            INSERT INTO orch_workflow (id, owner, repo, item_number, status)
+            VALUES (@id, 'test', 'test', @id, 'active')
+            ON CONFLICT (id) DO NOTHING
+            """))
+        {
+            workflow.Parameters.AddWithValue("id", workflowId);
+            await workflow.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var task = DataSource.CreateCommand("""
+            INSERT INTO orch_task (id, workflow_id, seq, type, status)
+            VALUES (@id, @workflow, @seq, 'test', 'queued')
+            ON CONFLICT (id) DO NOTHING
+            """))
+        {
+            task.Parameters.AddWithValue("id", taskId);
+            task.Parameters.AddWithValue("workflow", workflowId);
+            task.Parameters.AddWithValue("seq", (int)taskId);
+            await task.ExecuteNonQueryAsync(ct);
+        }
+
+        await using var run = DataSource.CreateCommand("""
+            INSERT INTO orch_run (id, task_id, status, input)
+            VALUES (@id, @task, 'scheduled', '{}'::jsonb)
+            ON CONFLICT (id) DO NOTHING
+            """);
+        run.Parameters.AddWithValue("id", runId);
+        run.Parameters.AddWithValue("task", taskId);
+        await run.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>Every appended event, oldest first — the assertion view of the log.</summary>
