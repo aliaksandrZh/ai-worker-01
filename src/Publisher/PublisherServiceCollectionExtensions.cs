@@ -8,6 +8,7 @@ using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
 using PiAgent.Publisher.Github;
 using PiAgent.Publisher.Postgres;
+using PiAgent.Persistence;
 
 namespace PiAgent.Publisher;
 
@@ -21,8 +22,7 @@ public static class PublisherServiceCollectionExtensions
     {
         services.AddOptions<PublisherOptions>().Bind(configuration.GetSection(PublisherOptions.SectionName));
         services.AddSingleton(sp => new PostgresPublishMarkerStore(
-            new Npgsql.NpgsqlDataSourceBuilder(configuration.GetConnectionString("DefaultDb")
-                ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")).Build(),
+            sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresPublishMarkerStore>()));
         services.AddSingleton<IPublishMarkerStore>(sp => sp.GetRequiredService<PostgresPublishMarkerStore>());
 
@@ -43,15 +43,7 @@ public static class PublisherServiceCollectionExtensions
         services.AddSingleton<PublisherConsumer>();
         services.AddSingleton<IEventConsumer>(sp => sp.GetRequiredService<PublisherConsumer>());
         services.AddHostedService<EventConsumerRunner<PublisherConsumer>>();
-        services.AddHostedService<PublisherSchemaBootstrap>();
         return services;
     }
 }
 
-/// <summary>Idempotent marker-table DDL before the consumer starts.</summary>
-internal sealed class PublisherSchemaBootstrap(PostgresPublishMarkerStore markers) : IHostedService
-{
-    public Task StartAsync(CancellationToken cancellationToken) => markers.EnsureSchemaAsync(cancellationToken);
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-}
