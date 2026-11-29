@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using PiAgent.Persistence;
+using PiAgent.Persistence.Entities;
 
 namespace PiAgent.Persistence.Migrations;
 
