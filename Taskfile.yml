@@ -5,7 +5,9 @@ tasks:
     desc: 'Run the pi-agent control plane (postgres, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up migrator
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait app-host loki alloy grafana
 
   stack-rebuild:
     desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task stack` after)
