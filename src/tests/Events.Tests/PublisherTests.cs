@@ -72,6 +72,8 @@ public sealed class PublisherTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _fx.ResetCoreAsync();
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 3, 1);
         await _markers.EnsureSchemaAsync(CancellationToken.None);
     }
 
