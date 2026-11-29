@@ -1,3 +1,4 @@
+using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
 using PiAgent.Tests.Postgres;
@@ -98,6 +99,34 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         Assert.Equal(7, read[0].RunId);
         Assert.Equal("second", read[1].Comments[0].Message); // appended order preserved
         Assert.Equal(7, read[1].RunId);
+    }
+
+    [Fact]
+    public async Task Correlation_columns_reject_unknown_orchestration_ids()
+    {
+        await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
+            new RunFailed
+            {
+                Owner = "o", Repo = "r", ItemNumber = 1,
+                WorkflowId = 999, Cause = "unknown workflow",
+            },
+            CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Dead_letter_keeps_the_run_foreign_key()
+    {
+        await _fx.SeedCorrelationAsync(2, 3, 7);
+        var id = await _store.AppendAsync(new RunFailed
+        {
+            Owner = "o", Repo = "r", ItemNumber = 1,
+            WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "permanent",
+        }, CancellationToken.None);
+
+        await _store.PoisonAsync(id, "permanent", CancellationToken.None);
+
+        await using var cmd = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7");
+        await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
     }
 
     [Fact]
