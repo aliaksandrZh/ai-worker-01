@@ -12,7 +12,6 @@ public sealed class DesignTimeAppDbContextFactory : IDesignTimeDbContextFactory<
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(connectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
-            .UseSnakeCaseNamingConvention()
             .Options;
 
         return new AppDbContext(options);
