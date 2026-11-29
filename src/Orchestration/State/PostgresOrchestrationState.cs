@@ -47,7 +47,7 @@ public sealed class PostgresOrchestrationState(
                     transaction.CommitAsync);
 
                 logger.LogDebug("orchestration unit of work started");
-                return new PgUnitOfWork(context, transaction, events);
+                return new PgUnitOfWork(context, events);
             }
             catch
             {
@@ -59,17 +59,12 @@ public sealed class PostgresOrchestrationState(
 
     private sealed class PgUnitOfWork(
         AppDbContext context,
-        IDbContextTransaction transaction,
         IEventTransaction events) : IOrchestrationUnitOfWork
     {
         public IEventTransaction Events { get; } = events;
         public AppDbContext Context { get; } = context;
 
-        public async ValueTask DisposeAsync()
-        {
-            await transaction.DisposeAsync();
-            await context.DisposeAsync();
-        }
+        public ValueTask DisposeAsync() => context.DisposeAsync();
     }
 
     private static AppDbContext GetContext(IOrchestrationUnitOfWork uow) => ((PgUnitOfWork)uow).Context;
