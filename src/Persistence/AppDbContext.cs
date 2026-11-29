@@ -20,7 +20,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<WorkflowEntity>(entity =>
         {
             entity.ToTable("orch_workflow");
-            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.Owner).HasColumnName("owner");
             entity.Property(x => x.Repo).HasColumnName("repo");
             entity.Property(x => x.ItemNumber).HasColumnName("item_number");
@@ -46,7 +46,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<TaskEntity>(entity =>
         {
             entity.ToTable("orch_task");
-            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
             entity.Property(x => x.Seq).HasColumnName("seq");
             entity.Property(x => x.Type).HasColumnName("type");
@@ -68,7 +68,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<RunEntity>(entity =>
         {
             entity.ToTable("orch_run");
-            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.TaskId).HasColumnName("task_id");
             entity.Property(x => x.Status).HasColumnName("status");
             entity.Property(x => x.Input).HasColumnName("input");
@@ -88,7 +88,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<EventEntity>(entity =>
         {
             entity.ToTable("events");
-            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.Stream).HasColumnName("stream");
             entity.Property(x => x.Type).HasColumnName("type");
             entity.Property(x => x.Payload).HasColumnName("payload");
@@ -136,7 +136,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<DeadLetterEntity>(entity =>
         {
             entity.ToTable("dead_letter");
-            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.Stream).HasColumnName("stream");
             entity.Property(x => x.Type).HasColumnName("type");
             entity.Property(x => x.Payload).HasColumnName("payload");
