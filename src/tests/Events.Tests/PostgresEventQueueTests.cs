@@ -124,8 +124,20 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "boom",
         }, CancellationToken.None);
 
+        await using (var payloadCommand = _fx.DataSource.CreateCommand("SELECT payload::text FROM events WHERE id = @id"))
+        {
+            payloadCommand.Parameters.AddWithValue("id", id);
+            var payload = (string)(await payloadCommand.ExecuteScalarAsync())!;
+            Assert.DoesNotContain("workflowId", payload);
+            Assert.DoesNotContain("taskId", payload);
+            Assert.DoesNotContain("runId", payload);
+        }
+
         var claimed = await _store.ClaimAsync([nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None);
-        Assert.Single(claimed);
+        var original = Assert.IsType<RunFailed>(Assert.Single(claimed).Event);
+        Assert.Equal(2, original.WorkflowId);
+        Assert.Equal(3, original.TaskId);
+        Assert.Equal(7, original.RunId);
         await _store.FailAsync(id, "boom", 1, CancellationToken.None);
 
         var dead = Assert.Single(await _store.ListDeadLettersAsync(10, CancellationToken.None));
@@ -142,6 +154,93 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         Assert.Equal(2, reader.GetInt64(0));
         Assert.Equal(3, reader.GetInt64(1));
         Assert.Equal(7, reader.GetInt64(2));
+        var replayedEvent = Assert.IsType<RunFailed>(replayed.Event);
+        Assert.Equal(2, replayedEvent.WorkflowId);
+        Assert.Equal(3, replayedEvent.TaskId);
+        Assert.Equal(7, replayedEvent.RunId);
+    }
+
+    [Fact]
+    public async Task Poisoned_event_preserves_correlation_columns_in_dead_letter()
+    {
+        var id = await _store.AppendAsync(new RunFailed
+        {
+            Owner = "o", Repo = "r", ItemNumber = 1,
+            WorkflowId = 12, TaskId = 13, RunId = 17, Cause = "permanent",
+        }, CancellationToken.None);
+
+        await _store.PoisonAsync(id, "permanent", CancellationToken.None);
+
+        var dead = Assert.Single(await _store.ListDeadLettersAsync(10, CancellationToken.None));
+        await using var cmd = _fx.DataSource.CreateCommand(
+            "SELECT workflow_id, task_id, run_id FROM dead_letter WHERE id = @id");
+        cmd.Parameters.AddWithValue("id", dead.Id);
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(12, reader.GetInt64(0));
+        Assert.Equal(13, reader.GetInt64(1));
+        Assert.Equal(17, reader.GetInt64(2));
+    }
+
+    [Fact]
+    public async Task Ensure_schema_moves_legacy_correlation_values_out_of_payloads()
+    {
+        const string payload = """
+            {
+                "owner": "o",
+                "repo": "r",
+                "itemNumber": 1,
+                "workflowId": 22,
+                "taskId": 23,
+                "runId": 27,
+                "cause": "legacy"
+            }
+            """;
+
+        await using (var insertEvent = _fx.DataSource.CreateCommand("""
+            INSERT INTO events (stream, type, payload)
+            VALUES ('item:o/r#1', 'RunFailed', @payload::jsonb)
+            RETURNING id
+            """))
+        {
+            insertEvent.Parameters.AddWithValue("payload", payload);
+            await insertEvent.ExecuteScalarAsync();
+        }
+
+        await using (var insertDeadLetter = _fx.DataSource.CreateCommand("""
+            INSERT INTO dead_letter (stream, type, payload, attempts, last_error)
+            VALUES ('item:o/r#1', 'RunFailed', @payload::jsonb, 1, 'legacy')
+            RETURNING id
+            """))
+        {
+            insertDeadLetter.Parameters.AddWithValue("payload", payload);
+            await insertDeadLetter.ExecuteScalarAsync();
+        }
+
+        await _store.EnsureSchemaAsync(CancellationToken.None);
+
+        await using var cmd = _fx.DataSource.CreateCommand("""
+            SELECT workflow_id, task_id, run_id,
+                   payload ? 'workflowId', payload ? 'taskId', payload ? 'runId'
+            FROM events
+            UNION ALL
+            SELECT workflow_id, task_id, run_id,
+                   payload ? 'workflowId', payload ? 'taskId', payload ? 'runId'
+            FROM dead_letter
+            """);
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(22, reader.GetInt64(0));
+            Assert.Equal(23, reader.GetInt64(1));
+            Assert.Equal(27, reader.GetInt64(2));
+            Assert.False(reader.GetBoolean(3));
+            Assert.False(reader.GetBoolean(4));
+            Assert.False(reader.GetBoolean(5));
+        }
     }
 
     [Fact]
