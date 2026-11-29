@@ -28,12 +28,12 @@ public sealed class Orchestrator(
 
         if (workflow.Status is not WorkflowStatuses.Active)
         {
-            await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+            await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                 $"workflow is {workflow.Status}; start a new command on an open item", uow, ct);
         }
         else if (!Permissions.AtLeast(cmd.AuthorPermission, Options.MinCommandPermission))
         {
-            await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+            await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                 $"@{cmd.Author} lacks the required permission ({Options.MinCommandPermission})", uow, ct);
         }
         else if (CommandRegistry.IsResume(cmd.Command))
@@ -47,23 +47,23 @@ public sealed class Orchestrator(
             }
             else
             {
-                await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+                await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                     "nothing to resume — no task is waiting_for_human", uow, ct);
             }
         }
         else if (await state.GetActiveTaskAsync(workflow.Id, uow, ct) is { } active)
         {
-            await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+            await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                 $"a {active.Type} task is {active.Status}; the workflow runs one task at a time", uow, ct);
         }
         else if (CommandRegistry.TaskTypeFor(cmd.Command) is not { } taskType)
         {
-            await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+            await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                 $"unknown command '{cmd.Command}'", uow, ct);
         }
         else if (taskType is TaskTypes.Implement && Options.PlanApprovalRequired && !workflow.PlanApproved)
         {
-            await RejectAsync(cmd.Owner, cmd.Repo, cmd.ItemNumber,
+            await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                 "implementation requires an approved plan — run /plan first", uow, ct);
         }
         else
@@ -110,7 +110,7 @@ public sealed class Orchestrator(
                 break;
 
             case DecisionKind.TestsAccepted:
-                await NotifyAsync(workflow, "workflow completed — the pull request awaits human merge", uow, ct);
+                await NotifyAsync(workflow, "workflow completed — the pull request awaits human merge", uow, ct, decision);
                 break;
 
             case DecisionKind.TestsRequirementsNotMet:
@@ -190,7 +190,7 @@ public sealed class Orchestrator(
                     await state.SetTaskStatusAsync(task.Id, TaskStatuses.WaitingForHuman, uow, ct);
                     await NotifyAsync(workflow,
                         $"implement run {runId} completed without git facts (branch) — cannot publish PR",
-                        uow, ct);
+                        uow, ct, evt);
                     break;
                 }
                 // the head is the branch the run actually pushed (the run_completed git facts —
@@ -202,6 +202,8 @@ public sealed class Orchestrator(
                     Owner = workflow.Owner,
                     Repo = workflow.Repo,
                     WorkflowId = workflow.Id,
+                    TaskId = task.Id,
+                    RunId = runId,
                     ItemNumber = workflow.ItemNumber,
                     IdempotencyKey = $"pr:{workflow.Id}:{run.Input.Profile}:{runId}",
                     HeadBranch = evt.Branch,
@@ -225,10 +227,11 @@ public sealed class Orchestrator(
                         Body = string.Join("\n\n", comments.Select(c => $"`{c.File}:{c.Line}` ({c.Severity}): {c.Message}")),
                         RunId = runId,
                         WorkflowId = workflow.Id,
+                        TaskId = task.Id,
                         IdempotencyKey = $"review:{runId}",
                         HeadBranch = workflow.AgentBranch,
                     }, uow.Events, ct);
-                    await StartFixingRoundAsync(workflow, null, uow, ct);
+                    await StartFixingRoundAsync(workflow, evt, uow, ct);
                 }
                 else
                 {
@@ -242,6 +245,7 @@ public sealed class Orchestrator(
                         Body = "Review passed",
                         RunId = runId,
                         WorkflowId = workflow.Id,
+                        TaskId = task.Id,
                         IdempotencyKey = $"review:{runId}",
                         HeadBranch = workflow.AgentBranch,
                     }, uow.Events, ct);
@@ -306,7 +310,7 @@ public sealed class Orchestrator(
             else
             {
                 await NotifyAsync(workflow,
-                    $"task {task.Type} failed after {attempts} attempts: {evt.Cause}", uow, ct);
+                    $"task {task.Type} failed after {attempts} attempts: {evt.Cause}", uow, ct, evt);
             }
         }
 
@@ -342,6 +346,8 @@ public sealed class Orchestrator(
                 Repo = evt.Repo,
                 EntityNumber = evt.ItemNumber,
                 WorkflowId = workflow.Id,
+                TaskId = evt.TaskId,
+                RunId = evt.RunId,
                 IdempotencyKey = $"plan:{evt.WorkflowId}",
                 Body = $"## Plan\n\n{evt.Goals}\n\n## Scope\n\n{evt.Scope}\n\n## Acceptance criteria\n\n{evt.AcceptanceCriteria}",
             },
@@ -376,11 +382,13 @@ public sealed class Orchestrator(
                 Repo = evt.Repo,
                 EntityNumber = evt.ItemNumber,
                 WorkflowId = workflow.Id,
+                TaskId = evt.TaskId,
+                RunId = evt.RunId,
                 IdempotencyKey = $"bug:{evt.TaskId}",
                 Body = $"## Bug\n\n{evt.Summary}\n\n{string.Join("\n", evt.ReproSteps.Select(s => $"1. {s}"))}\n\n{evt.TestResults}",
             },
                 uow.Events, ct);
-            await StartFixingRoundAsync(workflow, null, uow, ct);
+            await StartFixingRoundAsync(workflow, evt, uow, ct);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -393,7 +401,7 @@ public sealed class Orchestrator(
         if (workflow is not null && Options.ManualAcceptanceRequired)
         {
             await NotifyAsync(workflow,
-                "tests passed — awaiting manual acceptance (accept / bug found / does not meet requirements)", uow, ct);
+                "tests passed — awaiting manual acceptance (accept / bug found / does not meet requirements)", uow, ct, evt);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -405,26 +413,26 @@ public sealed class Orchestrator(
         await using var uow = await state.Factory.BeginAsync(causationId, ct);
         var (item, runId, taskId) = evt switch
         {
-            BlockerReported b => (new ItemRef(b.Owner, b.Repo, b.ItemNumber), (long?)b.RunId, (long?)0),
-            ClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), (long?)c.RunId, (long?)0),
-            ReviewDecisionRequested r => (new ItemRef(r.Owner, r.Repo, r.ItemNumber), (long?)r.RunId, (long?)0),
-            EnvIssueReported e => (new ItemRef(e.Owner, e.Repo, e.ItemNumber), (long?)0, (long?)e.TaskId),
-            CriteriaClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), (long?)0, (long?)c.TaskId),
+            BlockerReported b => (new ItemRef(b.Owner, b.Repo, b.ItemNumber), b.RunId, b.TaskId),
+            ClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), c.RunId, c.TaskId),
+            ReviewDecisionRequested r => (new ItemRef(r.Owner, r.Repo, r.ItemNumber), r.RunId, r.TaskId),
+            EnvIssueReported e => (new ItemRef(e.Owner, e.Repo, e.ItemNumber), e.RunId, e.TaskId),
+            CriteriaClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), c.RunId, c.TaskId),
             _ => throw new InvalidOperationException($"not an escalation: {evt.GetType().Name}"),
         };
 
         var workflow = await state.FindWorkflowAsync(item, uow, ct);
         if (workflow is not null)
         {
-            if (taskId > 0)
+            if (taskId is > 0)
                 await state.SetTaskStatusAsync(taskId.Value, TaskStatuses.WaitingForHuman, uow, ct);
             else
                 await ParkActiveTaskAsync(workflow, uow, ct);
 
-            if (runId > 0)
+            if (runId is > 0)
                 await RequestStopAsync(runId.Value, uow, ct);
 
-            await NotifyAsync(workflow, body, uow, ct);
+            await NotifyAsync(workflow, body, uow, ct, evt as RootEvent);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -508,7 +516,7 @@ public sealed class Orchestrator(
         {
             await state.SetTaskStatusAsync(implement.Id, TaskStatuses.WaitingForHuman, uow, ct);
             await NotifyAsync(workflow,
-                $"PR publication failed permanently: {evt.Cause} — the implement task needs a human", uow, ct);
+                $"PR publication failed permanently: {evt.Cause} — the implement task needs a human", uow, ct, evt);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -629,12 +637,12 @@ public sealed class Orchestrator(
         await StartTaskAsync(workflow, TaskTypes.Plan, null, agentBranch: null, uow, ct);
     }
 
-    private async Task StartFixingRoundAsync(WorkflowRow workflow, UserDecision? _decision, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task StartFixingRoundAsync(WorkflowRow workflow, RootEvent? sourceEvent, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         if (workflow.ReviewRounds + 1 > Options.MaxReviewRounds)
         {
             await ParkActiveTaskAsync(workflow, uow, ct);
-            await NotifyAsync(workflow, "review round cap reached — review_loop_exhausted; a fresh command restarts the work", uow, ct);
+            await NotifyAsync(workflow, "review round cap reached — review_loop_exhausted; a fresh command restarts the work", uow, ct, sourceEvent);
             return;
         }
 
@@ -695,7 +703,7 @@ public sealed class Orchestrator(
     private static bool IsImageMissingCause(string? cause) =>
         cause is not null && cause.StartsWith("image missing", StringComparison.Ordinal);
 
-    private Task NotifyAsync(WorkflowRow workflow, string body, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+    private Task NotifyAsync(WorkflowRow workflow, string body, IOrchestrationUnitOfWork uow, CancellationToken ct, RootEvent? sourceEvent = null) =>
         log.AppendAsync(new PublishComment
         {
             Kind = PublishCommentKind.Notification,
@@ -703,11 +711,13 @@ public sealed class Orchestrator(
             Repo = workflow.Repo,
             EntityNumber = workflow.ItemNumber,
             WorkflowId = workflow.Id,
+            TaskId = sourceEvent?.TaskId,
+            RunId = sourceEvent?.RunId,
             IdempotencyKey = $"notification:{workflow.Id}:{body}",
             Body = body,
         }, uow.Events, ct);
 
-    private async Task RejectAsync(string owner, string repo, long itemNumber, string reason, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task RejectAsync(long workflowId, string owner, string repo, long itemNumber, string reason, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         logger.LogInformation("command rejected on {owner}/{repo}#{number}: {reason}", owner, repo, itemNumber, reason);
         await log.AppendAsync(new PublishComment
@@ -716,6 +726,7 @@ public sealed class Orchestrator(
             Owner = owner,
             Repo = repo,
             EntityNumber = itemNumber,
+            WorkflowId = workflowId,
             IdempotencyKey = $"rejected:{owner}/{repo}#{itemNumber}:{reason}",
             Body = $"command rejected: {reason}",
         }, uow.Events, ct);

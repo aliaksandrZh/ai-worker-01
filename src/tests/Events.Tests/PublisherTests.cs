@@ -158,7 +158,9 @@ public sealed class PublisherTests : IAsyncLifetime
             Kind = PublishPrKind.Create,
             Owner = "o",
             Repo = "r",
-            WorkflowId = 1,
+            WorkflowId = 2,
+            TaskId = 3,
+            RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
             HeadBranch = "agent/1-fix",
@@ -171,7 +173,11 @@ public sealed class PublisherTests : IAsyncLifetime
         await _publisher.HandleAsync(pr, 1, 0, CancellationToken.None);
 
         Assert.Contains(await _fx.AppendedAsync(),
-            e => e is PrPublished { Owner: "o", Repo: "r", ItemNumber: 27, PrNumber: 42 });
+            e => e is PrPublished
+            {
+                Owner: "o", Repo: "r", ItemNumber: 27, PrNumber: 42,
+                WorkflowId: 2, TaskId: 3, RunId: 7,
+            });
     }
 
     [Fact]
@@ -182,7 +188,9 @@ public sealed class PublisherTests : IAsyncLifetime
             Kind = PublishPrKind.Create,
             Owner = "o",
             Repo = "r",
-            WorkflowId = 1,
+            WorkflowId = 2,
+            TaskId = 3,
+            RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
             HeadBranch = "agent/1-fix",
@@ -206,7 +214,9 @@ public sealed class PublisherTests : IAsyncLifetime
             Kind = PublishPrKind.Create,
             Owner = "o",
             Repo = "r",
-            WorkflowId = 1,
+            WorkflowId = 2,
+            TaskId = 3,
+            RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
             HeadBranch = "agent/1-fix",
@@ -222,7 +232,11 @@ public sealed class PublisherTests : IAsyncLifetime
 
         // the death announcement carries the identity the Orchestrator parks the Task on
         Assert.Contains(await _fx.AppendedAsync(),
-            e => e is PublishFailed { Owner: "o", Repo: "r", ItemNumber: 27, Cause: "gone" });
+            e => e is PublishFailed
+            {
+                Owner: "o", Repo: "r", ItemNumber: 27, Cause: "gone",
+                WorkflowId: 2, TaskId: 3, RunId: 7,
+            });
     }
 
     [Fact]

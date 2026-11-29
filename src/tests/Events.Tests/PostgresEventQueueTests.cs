@@ -114,6 +114,35 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Replay_dead_letter_restores_correlation_columns()
+    {
+        var id = await _store.AppendAsync(new RunFailed
+        {
+            Owner = "o", Repo = "r", ItemNumber = 1,
+            WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "boom",
+        }, CancellationToken.None);
+
+        var claimed = await _store.ClaimAsync([nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None);
+        Assert.Single(claimed);
+        await _store.FailAsync(id, "boom", 1, CancellationToken.None);
+
+        var dead = Assert.Single(await _store.ListDeadLettersAsync(10, CancellationToken.None));
+        Assert.True(await _store.ReplayDeadLetterAsync(dead.Id, CancellationToken.None));
+
+        var replayed = Assert.Single(await _store.ClaimAsync(
+            [nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None));
+        await using var cmd = _fx.DataSource.CreateCommand(
+            "SELECT workflow_id, task_id, run_id FROM events WHERE id = @id");
+        cmd.Parameters.AddWithValue("id", replayed.Id);
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt64(0));
+        Assert.Equal(3, reader.GetInt64(1));
+        Assert.Equal(7, reader.GetInt64(2));
+    }
+
+    [Fact]
     public async Task Correlation_columns_follow_the_event_and_the_transaction()
     {
         // the event carries what it knows at creation (like StreamKey) — the columns follow

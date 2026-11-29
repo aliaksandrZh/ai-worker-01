@@ -329,8 +329,16 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 DELETE FROM dead_letter WHERE id = @id
                 RETURNING stream, type, payload
             )
-            INSERT INTO events (stream, type, payload)
-            SELECT stream, type, payload FROM parked
+            INSERT INTO events (
+                stream, type, payload, workflow_id, task_id, run_id)
+            SELECT
+                stream,
+                type,
+                payload,
+                nullif(payload->>'workflowId', '')::bigint,
+                nullif(payload->>'taskId', '')::bigint,
+                nullif(payload->>'runId', '')::bigint
+            FROM parked
             RETURNING id
             """;
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
