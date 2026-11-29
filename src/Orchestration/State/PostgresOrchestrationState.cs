@@ -1,313 +1,280 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
+using PiAgent.Orchestration.State;
+using PiAgent.Persistence;
+using PiAgent.Persistence.Entities;
 
 namespace PiAgent.Orchestration.State.Postgres;
 
 /// <summary>
-/// Orchestration state in Postgres (raw SQL, snake_case). Shares the unit-of-work
-/// transaction with the EventLog store so a state change and its announcing events
-/// commit atomically. Idempotent DDL at startup — the formal baseline lands with the
-/// stage-3 schema reset (docs/adr/0004).
+/// Orchestration state backed by EF Core. Each reaction shares its DbContext transaction
+/// with the EventLog so state changes and the events announcing them commit atomically.
 /// </summary>
-public sealed class PostgresOrchestrationState : IOrchestrationState
+public sealed class PostgresOrchestrationState(
+    IDbContextFactory<AppDbContext> contextFactory,
+    EventQueueStore eventStore,
+    ILogger<PostgresOrchestrationState> logger) : IOrchestrationState
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly NpgsqlDataSource _dataSource;
-    private readonly EventQueueStore _eventStore;
-    private readonly ILogger<PostgresOrchestrationState> _logger;
-
-    public PostgresOrchestrationState(
-        NpgsqlDataSource dataSource, EventQueueStore eventStore, ILogger<PostgresOrchestrationState> logger)
-    {
-        _dataSource = dataSource;
-        _eventStore = eventStore;
-        _logger = logger;
-    }
-
-    public IOrchestrationUnitOfWorkFactory Factory => _factory ??= new PgFactory(this);
+    public IOrchestrationUnitOfWorkFactory Factory => _factory ??= new PgFactory(contextFactory, eventStore, logger);
 
     private IOrchestrationUnitOfWorkFactory? _factory;
 
-    private sealed class PgFactory(PostgresOrchestrationState owner) : IOrchestrationUnitOfWorkFactory
+    private sealed class PgFactory(
+        IDbContextFactory<AppDbContext> contextFactory,
+        EventQueueStore eventStore,
+        ILogger<PostgresOrchestrationState> logger) : IOrchestrationUnitOfWorkFactory
     {
         public async Task<IOrchestrationUnitOfWork> BeginAsync(long? causationEventId, CancellationToken ct)
         {
-            var conn = await owner._dataSource.OpenConnectionAsync(ct);
-            var tx = await conn.BeginTransactionAsync(ct);
-            return new PgUnitOfWork(owner._eventStore.WrapTransaction(conn, tx, causationEventId), conn, tx);
+            var context = await contextFactory.CreateDbContextAsync(ct);
+            try
+            {
+                var transaction = await context.Database.BeginTransactionAsync(ct);
+                var connection = (NpgsqlConnection)context.Database.GetDbConnection();
+                var npgsqlTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
+                var events = eventStore.WrapTransaction(
+                    connection,
+                    npgsqlTransaction,
+                    causationEventId,
+                    context.SaveChangesAsync,
+                    transaction.CommitAsync);
+
+                logger.LogDebug("orchestration unit of work started");
+                return new PgUnitOfWork(context, transaction, events);
+            }
+            catch
+            {
+                await context.DisposeAsync();
+                throw;
+            }
         }
     }
 
-    private sealed class PgUnitOfWork(IEventTransaction events, NpgsqlConnection connection, NpgsqlTransaction transaction)
-        : IOrchestrationUnitOfWork
+    private sealed class PgUnitOfWork(
+        AppDbContext context,
+        IDbContextTransaction transaction,
+        IEventTransaction events) : IOrchestrationUnitOfWork
     {
         public IEventTransaction Events { get; } = events;
-        public NpgsqlConnection Connection { get; } = connection;
-        public NpgsqlTransaction Transaction { get; } = transaction;
+        public AppDbContext Context { get; } = context;
 
         public async ValueTask DisposeAsync()
         {
-            await Transaction.DisposeAsync();
-            await Connection.DisposeAsync();
+            await transaction.DisposeAsync();
+            await context.DisposeAsync();
         }
     }
 
-    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct)
+    private static AppDbContext GetContext(IOrchestrationUnitOfWork uow) => ((PgUnitOfWork)uow).Context;
+
+    private static WorkflowRow ToRow(WorkflowEntity workflow) => new(
+        workflow.Id,
+        workflow.Owner,
+        workflow.Repo,
+        workflow.ItemNumber,
+        workflow.Status,
+        workflow.NodeId,
+        workflow.PlanApproved,
+        workflow.ReviewRounds,
+        workflow.AgentBranch,
+        workflow.HeadSha,
+        workflow.HeadPrNumber);
+
+    private static TaskRow ToRow(TaskEntity task) => new(
+        task.Id,
+        task.WorkflowId,
+        task.Seq,
+        task.Type,
+        task.Status);
+
+    private static RunRow ToRow(RunEntity run) => new(
+        run.Id,
+        run.TaskId,
+        run.Status,
+        JsonSerializer.Deserialize<RunInput>(run.Input, JsonOptions)!);
+
+    public async Task<WorkflowRow?> FindWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS orch_workflow (
-                id             bigserial PRIMARY KEY,
-                owner          text   NOT NULL,
-                repo           text   NOT NULL,
-                item_number    bigint NOT NULL,
-                node_id        text,
-                status         text   NOT NULL,
-                plan_approved  boolean NOT NULL DEFAULT false,
-                review_rounds  int    NOT NULL DEFAULT 0,
-                agent_branch   text,
-                head_sha       text,
-                head_pr_number bigint,
-                created_at     timestamptz NOT NULL DEFAULT now(),
-                UNIQUE (owner, repo, item_number)
-            );
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS agent_branch text;
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS head_sha text;
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS head_pr_number bigint;
-            CREATE TABLE IF NOT EXISTS orch_task (
-                id          bigserial PRIMARY KEY,
-                workflow_id bigint NOT NULL REFERENCES orch_workflow,
-                seq         int    NOT NULL,
-                type        text   NOT NULL,
-                status      text   NOT NULL,
-                created_at  timestamptz NOT NULL DEFAULT now(),
-                UNIQUE (workflow_id, seq)
-            );
-            CREATE TABLE IF NOT EXISTS orch_run (
-                id         bigserial PRIMARY KEY,
-                task_id    bigint NOT NULL REFERENCES orch_task,
-                status     text   NOT NULL,
-                input      jsonb  NOT NULL,
-                created_at timestamptz NOT NULL DEFAULT now()
-            );
-            """;
-        await using var cmd = _dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-        _logger.LogInformation("orchestration schema ensured");
+        var workflow = await GetContext(uow).Workflows
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.Owner == item.Owner && x.Repo == item.Repo && x.ItemNumber == item.Number,
+                ct);
+        return workflow is null ? null : ToRow(workflow);
     }
 
-    private async Task<T> QueryRequiredAsync<T>(IOrchestrationUnitOfWork uow, string sql, Action<NpgsqlParameterCollection> bind,
-        Func<NpgsqlDataReader, T> map, string missing, CancellationToken ct)
+    public async Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand(sql, connection, ((PgUnitOfWork)uow).Transaction);
-        bind(cmd.Parameters);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct)
-            ? map(reader)
-            : throw new InvalidOperationException(missing);
+        var context = GetContext(uow);
+        var workflow = await context.Workflows.FirstOrDefaultAsync(
+            x => x.Owner == item.Owner && x.Repo == item.Repo && x.ItemNumber == item.Number,
+            ct);
+
+        if (workflow is null)
+        {
+            workflow = new WorkflowEntity
+            {
+                Owner = item.Owner,
+                Repo = item.Repo,
+                ItemNumber = item.Number,
+                Status = WorkflowStatuses.Active,
+            };
+            context.Workflows.Add(workflow);
+            await context.SaveChangesAsync(ct);
+        }
+
+        return ToRow(workflow);
     }
 
-    private async Task<T?> QueryOptionalAsync<T>(IOrchestrationUnitOfWork uow, string sql, Action<NpgsqlParameterCollection> bind,
-        Func<NpgsqlDataReader, T> map, CancellationToken ct) where T : class
+    public async Task<WorkflowRow> GetWorkflowAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand(sql, connection, ((PgUnitOfWork)uow).Transaction);
-        bind(cmd.Parameters);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? map(reader) : null;
+        var workflow = await GetContext(uow).Workflows.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == workflowId, ct);
+        return workflow is null
+            ? throw new InvalidOperationException($"workflow {workflowId} not found")
+            : ToRow(workflow);
     }
 
-    private async Task ExecAsync(IOrchestrationUnitOfWork uow, string sql, Action<NpgsqlParameterCollection> bind, CancellationToken ct)
+    public async Task SetWorkflowStatusAsync(long workflowId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand(sql, connection, ((PgUnitOfWork)uow).Transaction);
-        bind(cmd.Parameters);
-        await cmd.ExecuteNonQueryAsync(ct);
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.Status = status;
+        await GetContext(uow).SaveChangesAsync(ct);
     }
 
-    private static WorkflowRow MapWorkflow(NpgsqlDataReader r) => new(
-        r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3),
-        r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.GetBoolean(6), r.GetInt32(7),
-        r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetString(9),
-        r.IsDBNull(10) ? null : r.GetInt64(10));
+    public async Task SetWorkflowPlanAsync(long workflowId, bool approved, long planCommentId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.PlanApproved = approved;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
-    public Task<WorkflowRow?> FindWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryOptionalAsync(uow,
-            "SELECT id, owner, repo, item_number, status, node_id, plan_approved, review_rounds, agent_branch, head_sha, head_pr_number FROM orch_workflow WHERE owner = @owner AND repo = @repo AND item_number = @number",
-            p =>
-            {
-                p.AddWithValue("owner", item.Owner);
-                p.AddWithValue("repo", item.Repo);
-                p.AddWithValue("number", item.Number);
-            },
-            MapWorkflow, ct);
+    public async Task SetWorkflowNodeAsync(long workflowId, string nodeId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.NodeId = nodeId;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
-    public Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryRequiredAsync(uow, """
-            INSERT INTO orch_workflow (owner, repo, item_number, status)
-            VALUES (@owner, @repo, @number, 'active')
-            ON CONFLICT (owner, repo, item_number) DO UPDATE SET owner = EXCLUDED.owner
-            RETURNING id, owner, repo, item_number, status, node_id, plan_approved, review_rounds, agent_branch, head_sha, head_pr_number
-            """,
-            p =>
-            {
-                p.AddWithValue("owner", item.Owner);
-                p.AddWithValue("repo", item.Repo);
-                p.AddWithValue("number", item.Number);
-            },
-            MapWorkflow, "workflow insert returned no row", ct);
+    public async Task SetWorkflowPointersAsync(long workflowId, string? agentBranch, string? headSha, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        if (agentBranch is null && headSha is null)
+            return;
 
-    public Task<WorkflowRow> GetWorkflowAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryRequiredAsync(uow,
-            "SELECT id, owner, repo, item_number, status, node_id, plan_approved, review_rounds, agent_branch, head_sha, head_pr_number FROM orch_workflow WHERE id = @id",
-            p => p.AddWithValue("id", workflowId), MapWorkflow, $"workflow {workflowId} not found", ct);
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.AgentBranch = agentBranch ?? workflow.AgentBranch;
+        workflow.HeadSha = headSha ?? workflow.HeadSha;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
-    public Task SetWorkflowStatusAsync(long workflowId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_workflow SET status = @status WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("status", status);
-                p.AddWithValue("id", workflowId);
-            }, ct);
+    public async Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.HeadPrNumber = prNumber;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
-    public Task SetWorkflowPlanAsync(long workflowId, bool approved, long planCommentId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_workflow SET plan_approved = @approved WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("approved", approved);
-                p.AddWithValue("id", workflowId);
-            }, ct);
-
-    public Task SetWorkflowNodeAsync(long workflowId, string nodeId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_workflow SET node_id = @node WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("node", nodeId);
-                p.AddWithValue("id", workflowId);
-            }, ct);
-
-    public Task IncrementReviewRoundsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_workflow SET review_rounds = review_rounds + 1 WHERE id = @id",
-            p => p.AddWithValue("id", workflowId), ct);
-
-    public Task SetWorkflowPointersAsync(long workflowId, string? agentBranch, string? headSha, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        // pointers are facts of the current revision: non-null overwrites, null preserves
-        ExecAsync(uow, """
-            UPDATE orch_workflow
-            SET agent_branch = COALESCE(@agent_branch, agent_branch),
-                head_sha     = COALESCE(@head_sha, head_sha)
-            WHERE id = @id
-            """,
-            p =>
-            {
-                p.AddWithValue("agent_branch", (object?)agentBranch ?? DBNull.Value);
-                p.AddWithValue("head_sha", (object?)headSha ?? DBNull.Value);
-                p.AddWithValue("id", workflowId);
-            }, ct);
-
-    public Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        // the real PR number of the workflow's current head pull request (PrPublished)
-        ExecAsync(uow, "UPDATE orch_workflow SET head_pr_number = @pr WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("pr", prNumber);
-                p.AddWithValue("id", workflowId);
-            }, ct);
+    public async Task IncrementReviewRoundsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var workflow = await GetContext(uow).Workflows.SingleAsync(x => x.Id == workflowId, ct);
+        workflow.ReviewRounds++;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
     public async Task<long> CreateTaskAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO orch_task (workflow_id, seq, type, status)
-            VALUES (@workflow, (SELECT COALESCE(MAX(seq), 0) + 1 FROM orch_task WHERE workflow_id = @workflow), @type, 'queued')
-            RETURNING id
-            """, connection, ((PgUnitOfWork)uow).Transaction);
-        cmd.Parameters.AddWithValue("workflow", workflowId);
-        cmd.Parameters.AddWithValue("type", type);
-        return (long)(await cmd.ExecuteScalarAsync(ct))!;
+        var context = GetContext(uow);
+        var nextSequence = (await context.Tasks
+            .Where(x => x.WorkflowId == workflowId)
+            .Select(x => (int?)x.Seq)
+            .MaxAsync(ct) ?? 0) + 1;
+
+        var task = new TaskEntity
+        {
+            WorkflowId = workflowId,
+            Seq = nextSequence,
+            Type = type,
+            Status = TaskStatuses.Queued,
+        };
+        context.Tasks.Add(task);
+        await context.SaveChangesAsync(ct);
+        return task.Id;
     }
 
-    public Task<TaskRow?> GetActiveTaskAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryOptionalAsync(uow, """
-            SELECT id, workflow_id, seq, type, status FROM orch_task
-            WHERE workflow_id = @workflow AND status IN ('queued', 'processing', 'waiting_for_human')
-            ORDER BY id LIMIT 1
-            """,
-            p => p.AddWithValue("workflow", workflowId),
-            r => new TaskRow(r.GetInt64(0), r.GetInt64(1), r.GetInt32(2), r.GetString(3), r.GetString(4)), ct);
-
-    public Task<TaskRow> GetTaskAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryRequiredAsync(uow, "SELECT id, workflow_id, seq, type, status FROM orch_task WHERE id = @id",
-            p => p.AddWithValue("id", taskId),
-            r => new TaskRow(r.GetInt64(0), r.GetInt64(1), r.GetInt32(2), r.GetString(3), r.GetString(4)),
-            $"task {taskId} not found", ct);
-
-    public Task SetTaskStatusAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_task SET status = @status WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("status", status);
-                p.AddWithValue("id", taskId);
-            }, ct);
-
-    public async Task<int> CountTasksAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    public async Task<TaskRow?> GetActiveTaskAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand(
-            "SELECT COUNT(*) FROM orch_task WHERE workflow_id = @workflow AND type = @type",
-            connection, ((PgUnitOfWork)uow).Transaction);
-        cmd.Parameters.AddWithValue("workflow", workflowId);
-        cmd.Parameters.AddWithValue("type", type);
-        return (int)(long)(await cmd.ExecuteScalarAsync(ct))!;
+        var task = await GetContext(uow).Tasks.AsNoTracking()
+            .Where(x => x.WorkflowId == workflowId
+                && (x.Status == TaskStatuses.Queued
+                    || x.Status == TaskStatuses.Processing
+                    || x.Status == TaskStatuses.WaitingForHuman))
+            .OrderBy(x => x.Id)
+            .FirstOrDefaultAsync(ct);
+        return task is null ? null : ToRow(task);
     }
+
+    public async Task<TaskRow> GetTaskAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var task = await GetContext(uow).Tasks.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == taskId, ct);
+        return task is null
+            ? throw new InvalidOperationException($"task {taskId} not found")
+            : ToRow(task);
+    }
+
+    public async Task SetTaskStatusAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var task = await GetContext(uow).Tasks.SingleAsync(x => x.Id == taskId, ct);
+        task.Status = status;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
+
+    public Task<int> CountTasksAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        GetContext(uow).Tasks.CountAsync(x => x.WorkflowId == workflowId && x.Type == type, ct);
 
     public async Task<long> CreateRunAsync(long taskId, RunInput input, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO orch_run (task_id, status, input)
-            VALUES (@task, 'scheduled', @input::jsonb)
-            RETURNING id
-            """, connection, ((PgUnitOfWork)uow).Transaction);
-        cmd.Parameters.AddWithValue("task", taskId);
-        cmd.Parameters.AddWithValue("input", JsonSerializer.Serialize(input, JsonOptions));
-        return (long)(await cmd.ExecuteScalarAsync(ct))!;
+        var run = new RunEntity
+        {
+            TaskId = taskId,
+            Status = RunStatuses.Scheduled,
+            Input = JsonSerializer.Serialize(input, JsonOptions),
+        };
+        var context = GetContext(uow);
+        context.Runs.Add(run);
+        await context.SaveChangesAsync(ct);
+        return run.Id;
     }
 
-    public Task<RunRow> GetRunAsync(long runId, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        QueryRequiredAsync(uow, "SELECT id, task_id, status, input FROM orch_run WHERE id = @id",
-            p => p.AddWithValue("id", runId),
-            r => new RunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
-                JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!),
-            $"run {runId} not found", ct);
+    public async Task<RunRow> GetRunAsync(long runId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var run = await GetContext(uow).Runs.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == runId, ct);
+        return run is null
+            ? throw new InvalidOperationException($"run {runId} not found")
+            : ToRow(run);
+    }
 
-    public Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        ExecAsync(uow, "UPDATE orch_run SET status = @status WHERE id = @id",
-            p =>
-            {
-                p.AddWithValue("status", status);
-                p.AddWithValue("id", runId);
-            }, ct);
+    public async Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var run = await GetContext(uow).Runs.SingleAsync(x => x.Id == runId, ct);
+        run.Status = status;
+        await GetContext(uow).SaveChangesAsync(ct);
+    }
 
     public async Task<IReadOnlyList<RunRow>> ListRunsAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
-        var connection = ((PgUnitOfWork)uow).Connection;
-        await using var cmd = new NpgsqlCommand(
-            "SELECT id, task_id, status, input FROM orch_run WHERE task_id = @task AND status = @status ORDER BY id",
-            connection, ((PgUnitOfWork)uow).Transaction);
-        cmd.Parameters.AddWithValue("task", taskId);
-        cmd.Parameters.AddWithValue("status", status);
-
-        var runs = new List<RunRow>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            runs.Add(new RunRow(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2),
-                JsonSerializer.Deserialize<RunInput>(reader.GetString(3), JsonOptions)!));
-        return runs;
+        var runs = await GetContext(uow).Runs.AsNoTracking()
+            .Where(x => x.TaskId == taskId && x.Status == status)
+            .OrderBy(x => x.Id)
+            .ToListAsync(ct);
+        return runs.Select(ToRow).ToList();
     }
 }
