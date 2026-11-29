@@ -372,8 +372,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             e is PublishComment
             {
                 Kind: PublishCommentKind.Plan, Body: var b,
-                WorkflowId: workflow.Id, TaskId: 1, RunId: 1,
-            } && b.Contains("Acceptance criteria"));
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("Acceptance criteria")
+                && workflowId == workflow.Id && taskId == 1 && runId == 1);
     }
 
     [Fact]
@@ -387,8 +388,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Contains(await AppendedAsync(), e => e is PublishPr
         {
             Kind: PublishPrKind.Create,
-            WorkflowId: workflow.Id, TaskId: 1, RunId: 1,
-        });
+            WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+        } && workflowId == workflow.Id && taskId == 1 && runId == 1);
         // the PR is the implement Task's result: no review run until PrPublished, and the
         // implement Task keeps occupying the slot through the publication
         Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
@@ -421,8 +422,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             e is PublishComment
             {
                 Kind: PublishCommentKind.Notification, Body: var b,
-                WorkflowId: workflow.Id, TaskId: 1, RunId: 1,
-            } && b.Contains("publication failed"));
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("publication failed")
+                && workflowId == workflow.Id && taskId == 1 && runId == 1);
     }
 
     [Fact]
@@ -435,8 +437,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Contains(await AppendedAsync(), e =>
             e is PublishReview
             {
-                Verdict: "APPROVE", WorkflowId: workflow.Id, TaskId: 1, RunId: 1,
-            });
+                Verdict: "APPROVE", WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && workflowId == workflow.Id && taskId == 1 && runId == 1);
         var active = await ActiveTaskAsync(workflow.Id);
         Assert.Equal(TaskTypes.TestDesign, Assert.IsType<TaskRow>(active).Type);
     }
@@ -456,8 +458,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             e is PublishComment
             {
                 Kind: PublishCommentKind.Notification, Body: var b,
-                WorkflowId: workflow.Id, TaskId: 1, RunId: 3,
-            } && b.Contains("failed"));
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("failed")
+                && workflowId == workflow.Id && taskId == 1 && runId == 3);
     }
 
     [Fact]
