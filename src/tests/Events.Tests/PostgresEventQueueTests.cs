@@ -23,7 +23,13 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         _store = fx.Log;
     }
 
-    public Task InitializeAsync() => _fx.ResetCoreAsync();
+    public async Task InitializeAsync()
+    {
+        await _fx.ResetCoreAsync();
+        await using var cmd = _fx.DataSource.CreateCommand(
+            "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY");
+        await cmd.ExecuteNonQueryAsync();
+    }
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static readonly string[] CommentType = ["CommentChanged"];
@@ -53,6 +59,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     {
         await _fx.SeedCorrelationAsync(2, 3, 7);
         await _fx.SeedCorrelationAsync(2, 4, 8);
+        await _fx.SeedCorrelationAsync(2, 1, 9);
 
         // the read side (IEventReader, Block 3.3b): the aggregation source for one reviewer run
         await _store.AppendAsync(new ReviewCommentsSubmitted
