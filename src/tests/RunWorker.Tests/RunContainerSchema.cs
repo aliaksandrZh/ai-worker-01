@@ -5,9 +5,8 @@ using PiAgent.Tests.Postgres;
 namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
-/// Schema helper for the worker's durable registry in tests: a minimal `orch_run`
-/// (FK target) and the `run_container` table from the real store DDL. One container
-/// per test assembly, so these tables live only in the RunWorker.Tests database.
+/// Test-data helper for the worker's durable registry. The shared PostgreSQL fixture
+/// creates the full schema from the central EF Core migration.
 /// </summary>
 internal static class RunContainerSchema
 {
