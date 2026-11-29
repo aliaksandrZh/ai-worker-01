@@ -57,10 +57,16 @@ public sealed class PostgresFixture : IAsyncLifetime
     public async Task<IReadOnlyList<IEvent>> AppendedAsync(CancellationToken ct = default)
     {
         var appended = new List<IEvent>();
-        await using var cmd = DataSource.CreateCommand("SELECT type, payload FROM events ORDER BY id");
+        await using var cmd = DataSource.CreateCommand(
+            "SELECT type, payload, workflow_id, task_id, run_id FROM events ORDER BY id");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            appended.Add(EventRegistry.Deserialize(reader.GetString(0), reader.GetString(1)));
+            appended.Add(EventRegistry.Deserialize(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                reader.IsDBNull(3) ? null : reader.GetInt64(3),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4)));
         return appended;
     }
 
