@@ -30,7 +30,7 @@ tasks:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d postgres --wait
 
   dev-app:
-    desc: Run the app host on the host (schema is bootstrapped idempotently at startup)
+    desc: Run the app host on the host (apply EF migrations first)
     deps: [dev-db]
     env:
       ConnectionStrings__DefaultDb: Host=localhost;Database=pi_agent;Username=pi_agent;Password=change-me
@@ -45,6 +45,7 @@ tasks:
       Workers__GithubSync__Enabled: "true"
       Workers__RunWorker__Enabled: "false"
     cmds:
+      - dotnet run --project src/Hosts/Migrator --no-launch-profile
       - dotnet run --project src/Hosts/AppHost --no-launch-profile
 
   build-agents:
