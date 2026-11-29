@@ -35,7 +35,11 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 created_at    timestamptz NOT NULL DEFAULT now(),
                 processed_at  timestamptz,
                 claimed_until timestamptz,
-                attempts      int         NOT NULL DEFAULT 0
+                attempts      int         NOT NULL DEFAULT 0,
+                workflow_id   bigint,
+                task_id       bigint,
+                run_id        bigint,
+                causation_id  bigint
             );
             CREATE INDEX IF NOT EXISTS ix_events_claim
                 ON events (stream, id) WHERE processed_at IS NULL;
@@ -43,12 +47,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             -- deterministic eventId participate; other types keep NULL keys (never equal).
             CREATE UNIQUE INDEX IF NOT EXISTS ux_events_type_event_id
                 ON events (type, (payload->>'eventId'));
-            -- correlation columns (docs/event-correlation.md): the event carries what it
-            -- knows at creation; delivery supplies causation via the transaction
-            ALTER TABLE events ADD COLUMN IF NOT EXISTS workflow_id  bigint;
-            ALTER TABLE events ADD COLUMN IF NOT EXISTS task_id      bigint;
-            ALTER TABLE events ADD COLUMN IF NOT EXISTS run_id       bigint;
-            ALTER TABLE events ADD COLUMN IF NOT EXISTS causation_id bigint;
+            -- Correlation metadata is stored in dedicated columns, not in the JSON payload.
             CREATE INDEX IF NOT EXISTS ix_events_workflow ON events (workflow_id);
             CREATE INDEX IF NOT EXISTS ix_events_run      ON events (run_id);
             CREATE TABLE IF NOT EXISTS dead_letter (
@@ -63,22 +62,6 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 task_id     bigint,
                 run_id      bigint
             );
-            ALTER TABLE dead_letter ADD COLUMN IF NOT EXISTS workflow_id bigint;
-            ALTER TABLE dead_letter ADD COLUMN IF NOT EXISTS task_id bigint;
-            ALTER TABLE dead_letter ADD COLUMN IF NOT EXISTS run_id bigint;
-            -- Move correlation metadata from existing JSON payloads into dedicated columns.
-            UPDATE events
-            SET workflow_id = COALESCE(workflow_id, nullif(payload->>'workflowId', '')::bigint),
-                task_id = COALESCE(task_id, nullif(payload->>'taskId', '')::bigint),
-                run_id = COALESCE(run_id, nullif(payload->>'runId', '')::bigint),
-                payload = payload - 'workflowId' - 'taskId' - 'runId'
-            WHERE payload ? 'workflowId' OR payload ? 'taskId' OR payload ? 'runId';
-            UPDATE dead_letter
-            SET workflow_id = COALESCE(workflow_id, nullif(payload->>'workflowId', '')::bigint),
-                task_id = COALESCE(task_id, nullif(payload->>'taskId', '')::bigint),
-                run_id = COALESCE(run_id, nullif(payload->>'runId', '')::bigint),
-                payload = payload - 'workflowId' - 'taskId' - 'runId'
-            WHERE payload ? 'workflowId' OR payload ? 'taskId' OR payload ? 'runId';
             """;
         await using var cmd = _dataSource.CreateCommand(ddl);
         await cmd.ExecuteNonQueryAsync(ct);
