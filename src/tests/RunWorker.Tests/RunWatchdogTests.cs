@@ -101,6 +101,9 @@ public sealed class RunWatchdogTests : IAsyncLifetime
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("without a terminal callback", failed.Cause);
+        Assert.Equal(2, failed.WorkflowId);
+        Assert.Equal(3, failed.TaskId);
+        Assert.Equal(7, failed.RunId);
         Assert.Empty(await _store.LoadUnfinishedAsync());
     }
 

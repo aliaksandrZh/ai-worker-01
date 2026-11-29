@@ -31,6 +31,20 @@ public static class EventRegistry
             ? (IEvent)(JsonSerializer.Deserialize(json, type, JsonOptions)
                 ?? throw new InvalidOperationException($"event payload deserialized to null: {typeName}"))
             : throw new InvalidOperationException($"unknown event type: {typeName}");
+
+    public static IEvent Deserialize(
+        string typeName, string json, long? workflowId, long? taskId, long? runId)
+    {
+        var evt = Deserialize(typeName, json);
+        return evt is RootEvent root
+            ? root with
+            {
+                WorkflowId = workflowId,
+                TaskId = taskId,
+                RunId = runId,
+            }
+            : evt;
+    }
 }
 
 /// <summary>

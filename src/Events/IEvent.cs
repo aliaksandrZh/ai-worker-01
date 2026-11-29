@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PiAgent.Events;
 
 /// <summary>
@@ -12,9 +14,8 @@ public interface IEvent
 }
 
 /// <summary>
-/// Common root of every event payload. Fields shared by all events live here once — a new
-/// common field is added to this record and exists on every event. Property names match the
-/// historical positional payloads, so stored JSON stays compatible.
+/// Common root of every event. Fields shared by all events live here once; correlation
+/// metadata is stored in dedicated event-log columns rather than in the JSON payload.
 /// </summary>
 public abstract record RootEvent : IEvent
 {
@@ -26,11 +27,14 @@ public abstract record RootEvent : IEvent
     // Correlation columns of the log row (docs/event-correlation.md) — the event carries
     // what it knows at creation, the way StreamKey carries the stream. Delivery supplies
     // causation through the unit of work when the event itself cannot know it.
-    /// <summary>The Workflow this event belongs to; roots (sync events, first commands) stay null.</summary>
+    /// <summary>The Workflow this event belongs to; stored in the event row, not the JSON payload.</summary>
+    [JsonIgnore]
     public long? WorkflowId { get; init; }
     /// <summary>The Task this event belongs to, when known at creation.</summary>
+    [JsonIgnore]
     public long? TaskId { get; init; }
     /// <summary>The Run this event belongs to, when known at creation.</summary>
+    [JsonIgnore]
     public long? RunId { get; init; }
     /// <summary>Id of the log row that caused this one; the processing transaction fills it when null.</summary>
     public long? CausationId { get; init; }

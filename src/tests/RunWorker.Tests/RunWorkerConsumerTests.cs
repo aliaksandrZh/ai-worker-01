@@ -164,6 +164,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("secret_missing", failed.Cause);
         Assert.Contains("github-write-pat.txt", failed.Cause);
+        Assert.Equal(2, failed.WorkflowId);
+        Assert.Equal(3, failed.TaskId);
+        Assert.Equal(7, failed.RunId);
         Assert.Null(_docker.LastPlan);      // fail closed: nothing was provisioned
         Assert.Empty(await _store.LoadUnfinishedAsync()); // nothing in flight
     }
@@ -277,6 +280,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
 
         var completed = Assert.Single((await _fx.AppendedAsync()).OfType<RunCompleted>());
         Assert.Equal("ai/task-1", completed.Branch);
+        Assert.Equal(2, completed.WorkflowId);
+        Assert.Equal(3, completed.TaskId);
+        Assert.Equal(7, completed.RunId);
     }
 
     [Fact]

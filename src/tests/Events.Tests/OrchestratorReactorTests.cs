@@ -48,7 +48,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await _fx.ResetCoreAsync();
         // the state machine's tables too — a previous test's workflow must not survive
         await using var cmd = _fx.DataSource.CreateCommand(
-            "TRUNCATE orch_run, orch_task, orch_workflow RESTART IDENTITY");
+            "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY");
         await cmd.ExecuteNonQueryAsync();
     }
 
@@ -360,6 +360,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             Repo = "r",
             ItemNumber = 1,
             WorkflowId = workflow.Id,
+            TaskId = 1,
+            RunId = 1,
             Goals = "g",
             Scope = "s",
             AcceptanceCriteria = "a",
@@ -367,7 +369,12 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         }, 0, CancellationToken.None);
 
         Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment { Kind: PublishCommentKind.Plan, Body: var b } && b.Contains("Acceptance criteria"));
+            e is PublishComment
+            {
+                Kind: PublishCommentKind.Plan, Body: var b,
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("Acceptance criteria")
+                && workflowId == workflow.Id && taskId == 1 && runId == 1);
     }
 
     [Fact]
@@ -378,7 +385,11 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await _orchestrator.HandleRunCompletedAsync(
             new RunCompleted { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "agent/1-fix", CommitSha = "c0ffee" }, 0, CancellationToken.None);
 
-        Assert.Contains(await AppendedAsync(), e => e is PublishPr { Kind: PublishPrKind.Create });
+        Assert.Contains(await AppendedAsync(), e => e is PublishPr
+        {
+            Kind: PublishPrKind.Create,
+            WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+        } && workflowId == workflow.Id && taskId == 1 && runId == 1);
         // the PR is the implement Task's result: no review run until PrPublished, and the
         // implement Task keeps occupying the slot through the publication
         Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
@@ -397,13 +408,23 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             new RunCompleted { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "agent/1-fix", CommitSha = "c0ffee" }, 0, CancellationToken.None);
 
         await _orchestrator.HandlePublishFailedAsync(
-            new PublishFailed { Owner = "o", Repo = "r", ItemNumber = 1, IdempotencyKey = "pr:1:coder:1", Cause = "gone" }, 0, CancellationToken.None);
+            new PublishFailed
+            {
+                Owner = "o", Repo = "r", ItemNumber = 1,
+                WorkflowId = workflow.Id, TaskId = 1, RunId = 1,
+                IdempotencyKey = "pr:1:coder:1", Cause = "gone",
+            }, 0, CancellationToken.None);
 
         // processing is never a terminal state: the stranded Task parks for a human
         var active = await ActiveTaskAsync(workflow.Id);
         Assert.Equal(TaskStatuses.WaitingForHuman, Assert.IsType<TaskRow>(active).Status);
         Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment { Kind: PublishCommentKind.Notification, Body: var b } && b.Contains("publication failed"));
+            e is PublishComment
+            {
+                Kind: PublishCommentKind.Notification, Body: var b,
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("publication failed")
+                && workflowId == workflow.Id && taskId == 1 && runId == 1);
     }
 
     [Fact]
@@ -414,7 +435,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             new RunCompleted { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
 
         Assert.Contains(await AppendedAsync(), e =>
-            e is PublishReview { Verdict: "APPROVE" });
+            e is PublishReview
+            {
+                Verdict: "APPROVE", WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && workflowId == workflow.Id && taskId == 1 && runId == 1);
         var active = await ActiveTaskAsync(workflow.Id);
         Assert.Equal(TaskTypes.TestDesign, Assert.IsType<TaskRow>(active).Type);
     }
@@ -424,14 +448,19 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         var workflow = await RunCommandAsync(Command());
 
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
 
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
         var active = await ActiveTaskAsync(workflow.Id);
         Assert.Equal(TaskStatuses.WaitingForHuman, Assert.IsType<TaskRow>(active).Status);
         Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment { Kind: PublishCommentKind.Notification, Body: var b } && b.Contains("failed"));
+            e is PublishComment
+            {
+                Kind: PublishCommentKind.Notification, Body: var b,
+                WorkflowId: var workflowId, TaskId: var taskId, RunId: var runId,
+            } && b.Contains("failed")
+                && workflowId == workflow.Id && taskId == 1 && runId == 3);
     }
 
     [Fact]
@@ -440,10 +469,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var workflow = await RunCommandAsync(Command());
         var cause = "image missing for profile coder: agent-coder:latest";
 
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
 
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
         var active = await ActiveTaskAsync(workflow.Id);
         Assert.Equal(TaskStatuses.WaitingForHuman, Assert.IsType<TaskRow>(active).Status);
         Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
@@ -454,9 +483,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         var workflow = await RunCommandAsync(Command());
         var cause = "image missing for profile coder: agent-coder:latest";
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
-        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, TaskId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = cause }, 0, CancellationToken.None);
         var runsBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
 
         await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);

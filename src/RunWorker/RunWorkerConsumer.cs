@@ -153,6 +153,7 @@ public sealed class RunWorkerConsumer(
             {
                 RunId = scheduled.RunId,
                 TaskId = scheduled.TaskId,
+                WorkflowId = scheduled.WorkflowId,
                 Owner = scheduled.Input.Owner,
                 Repo = scheduled.Input.Repo,
                 ItemNumber = scheduled.Input.ItemNumber,
@@ -167,6 +168,7 @@ public sealed class RunWorkerConsumer(
             {
                 RunId = scheduled.RunId,
                 TaskId = scheduled.TaskId,
+                WorkflowId = scheduled.WorkflowId,
                 Owner = scheduled.Input.Owner,
                 Repo = scheduled.Input.Repo,
                 ItemNumber = scheduled.Input.ItemNumber,
@@ -183,6 +185,7 @@ public sealed class RunWorkerConsumer(
         {
             RunId = scheduled.RunId,
             TaskId = scheduled.TaskId,
+            WorkflowId = scheduled.WorkflowId,
             Owner = scheduled.Input.Owner,
             Repo = scheduled.Input.Repo,
             ItemNumber = scheduled.Input.ItemNumber,
@@ -208,6 +211,7 @@ public sealed class RunWorkerConsumer(
         {
             RunId = runId,
             TaskId = entry.TaskId,
+            WorkflowId = entry.WorkflowId,
             Owner = entry.Input.Owner,
             Repo = entry.Input.Repo,
             ItemNumber = entry.Input.ItemNumber,
@@ -341,6 +345,7 @@ public sealed class RunWorkerConsumer(
             {
                 RunId = entry.RunId,
                 TaskId = entry.TaskId,
+                WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,
                 ItemNumber = entry.Input.ItemNumber,
@@ -352,6 +357,7 @@ public sealed class RunWorkerConsumer(
             {
                 RunId = entry.RunId,
                 TaskId = entry.TaskId,
+                WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,
                 ItemNumber = entry.Input.ItemNumber,
@@ -361,6 +367,7 @@ public sealed class RunWorkerConsumer(
             {
                 RunId = entry.RunId,
                 TaskId = entry.TaskId,
+                WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,
                 ItemNumber = entry.Input.ItemNumber,

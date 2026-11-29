@@ -80,8 +80,14 @@ public static class ToolEventAdapter
         try
         {
             var evt = build(callback.Args, entry);
-            return evt is RootEvent rooted && causationId is { } cause
-                ? rooted with { CausationId = cause }
+            return evt is RootEvent rooted
+                ? rooted with
+                {
+                    WorkflowId = entry.WorkflowId,
+                    TaskId = entry.TaskId,
+                    RunId = entry.RunId,
+                    CausationId = causationId ?? rooted.CausationId,
+                }
                 : evt;
         }
         catch (ToolCallbackException)

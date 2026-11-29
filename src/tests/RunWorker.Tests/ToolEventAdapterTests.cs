@@ -96,6 +96,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         var saved = Assert.Single((await _fx.AppendedAsync()).OfType<PlanSaved>());
         Assert.Equal(new ItemRef("o", "r", 1).Key, saved.StreamKey); // the root item's stream, not Global
         Assert.Equal(2, saved.WorkflowId);
+        Assert.Equal(3, saved.TaskId);
+        Assert.Equal(7, saved.RunId);
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new[] { "read", "write" }), saved.Steps ?? default));
     }
 
@@ -112,6 +114,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal("Add thing", submitted.Title);
         Assert.Equal("does the thing", submitted.Body);
         Assert.Equal(12, submitted.PrNumber); // the Run's linked PR, from the run input
+        Assert.Equal(2, submitted.WorkflowId);
+        Assert.Equal(3, submitted.TaskId);
         Assert.Equal(7, submitted.RunId);
         Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey);
     }
@@ -144,6 +148,10 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         var evt = Assert.Single(typed);
         Assert.Equal(expectedEventType, evt.GetType().Name);
         Assert.Equal(new ItemRef("o", "r", 1).Key, evt.StreamKey);
+        var root = Assert.IsAssignableFrom<RootEvent>(evt);
+        Assert.Equal(2, root.WorkflowId);
+        Assert.Equal(3, root.TaskId);
+        Assert.Equal(7, root.RunId);
     }
 
     [Fact]

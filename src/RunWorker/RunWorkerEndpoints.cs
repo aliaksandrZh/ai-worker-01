@@ -38,6 +38,8 @@ public static class RunWorkerEndpoints
                         new AgentCallback
                         {
                             RunId = entry.RunId,
+                            TaskId = entry.TaskId,
+                            WorkflowId = entry.WorkflowId,
                             Route = payload.Route,
                             Body = payload.Body?.GetRawText(),
                             EventId = ParseEventId(payload.Body?.GetRawText()),
