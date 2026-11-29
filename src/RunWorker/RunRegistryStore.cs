@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PiAgent.Events;
 using PiAgent.Persistence;
 using PiAgent.Persistence.Entities;
 
