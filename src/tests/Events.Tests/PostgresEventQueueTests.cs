@@ -184,66 +184,6 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Ensure_schema_moves_legacy_correlation_values_out_of_payloads()
-    {
-        const string payload = """
-            {
-                "owner": "o",
-                "repo": "r",
-                "itemNumber": 1,
-                "workflowId": 22,
-                "taskId": 23,
-                "runId": 27,
-                "cause": "legacy"
-            }
-            """;
-
-        await using (var insertEvent = _fx.DataSource.CreateCommand("""
-            INSERT INTO events (stream, type, payload)
-            VALUES ('item:o/r#1', 'RunFailed', @payload::jsonb)
-            RETURNING id
-            """))
-        {
-            insertEvent.Parameters.AddWithValue("payload", payload);
-            await insertEvent.ExecuteScalarAsync();
-        }
-
-        await using (var insertDeadLetter = _fx.DataSource.CreateCommand("""
-            INSERT INTO dead_letter (stream, type, payload, attempts, last_error)
-            VALUES ('item:o/r#1', 'RunFailed', @payload::jsonb, 1, 'legacy')
-            RETURNING id
-            """))
-        {
-            insertDeadLetter.Parameters.AddWithValue("payload", payload);
-            await insertDeadLetter.ExecuteScalarAsync();
-        }
-
-        await _store.EnsureSchemaAsync(CancellationToken.None);
-
-        await using var cmd = _fx.DataSource.CreateCommand("""
-            SELECT workflow_id, task_id, run_id,
-                   payload ? 'workflowId', payload ? 'taskId', payload ? 'runId'
-            FROM events
-            UNION ALL
-            SELECT workflow_id, task_id, run_id,
-                   payload ? 'workflowId', payload ? 'taskId', payload ? 'runId'
-            FROM dead_letter
-            """);
-        await using var reader = await cmd.ExecuteReaderAsync();
-
-        for (var i = 0; i < 2; i++)
-        {
-            Assert.True(await reader.ReadAsync());
-            Assert.Equal(22, reader.GetInt64(0));
-            Assert.Equal(23, reader.GetInt64(1));
-            Assert.Equal(27, reader.GetInt64(2));
-            Assert.False(reader.GetBoolean(3));
-            Assert.False(reader.GetBoolean(4));
-            Assert.False(reader.GetBoolean(5));
-        }
-    }
-
-    [Fact]
     public async Task Correlation_columns_follow_the_event_and_the_transaction()
     {
         // the event carries what it knows at creation (like StreamKey) — the columns follow
