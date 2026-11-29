@@ -21,8 +21,7 @@ builder.Services.AddOrchestrator(builder.Configuration);
 builder.Services.AddPublisher(builder.Configuration);
 builder.Services.AddGithubSync(builder.Configuration);
 
-// the worker's hosted services (recovery, consumer, watchdog) must start AFTER SchemaBootstrap:
-// provisioning inserts into run_container (FK → orch_run) and reads the run input pointers
+// Persistence migrations are registered before module services so the schema exists before workers start.
 builder.Services.AddRunWorker(builder.Configuration);
 
 var app = builder.Build();
