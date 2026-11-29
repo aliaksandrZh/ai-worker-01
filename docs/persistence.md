@@ -15,6 +15,12 @@ The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The AppHost 
 
 ## Adding a migration
 
+Install the EF Core CLI tool if it is not already available:
+
+```sh
+dotnet tool install --global dotnet-ef --version 10.0.15
+```
+
 Set the database connection string in the environment used by EF tooling:
 
 ```sh
