@@ -9,7 +9,7 @@ namespace PiAgent.RunWorker.Tests;
 /// <summary>
 /// The durable registry side (`run_container`): the provisioning fact roundtrip, the
 /// restart paths — re-admission by token and recovery of in-flight rows — and the
-/// settle fact. Schema from the real store DDL (RunContainerSchema.EnsureAsync).
+/// settle fact. Schema is created by the shared EF Core migration fixture.
 /// </summary>
 [Collection("PostgresLog")]
 public sealed class RunRegistryStoreTests : IAsyncLifetime
@@ -27,7 +27,6 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
     private async Task ResetAsync()
     {
         await _fx.ResetCoreAsync();
-        await RunContainerSchema.EnsureAsync(_fx);
         await RunContainerSchema.ResetAsync(_fx);
         await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3, input: InputJson());
     }
