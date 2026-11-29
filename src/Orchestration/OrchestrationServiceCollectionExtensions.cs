@@ -1,11 +1,12 @@
-using Microsoft.EntityFrameworkCore;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
+using PiAgent.Events.Postgres;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Orchestration.State.Postgres;
