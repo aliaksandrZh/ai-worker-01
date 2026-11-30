@@ -22,6 +22,18 @@ public sealed class CommandGrammarTests
     }
 
     [Theory]
+    [InlineData("please resume.\n@jsxhuz /code", "code")]
+    [InlineData("intro text\n@jsxhuz /code\nmore text", "code")]
+    [InlineData("yes @jsxhuz /resume", "resume")]        // text before the mention
+    [InlineData("yes @jsxhuz /resume fix it", "resume")]
+    public void Directive_on_any_line_parses(string body, string command)
+    {
+        var parsed = CommandGrammar.Parse(body, "jsxhuz");
+        Assert.NotNull(parsed);
+        Assert.Equal(command, parsed!.Command);
+    }
+
+    [Theory]
     [InlineData("/code")]                          // no mention — context only
     [InlineData("hello @jsxhuz, please look")]     // mention without a directive — context
     [InlineData("FYI @jsxhuz: `/code` was run")]   // inline code is not a directive

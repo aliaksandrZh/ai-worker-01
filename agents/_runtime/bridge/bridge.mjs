@@ -122,7 +122,9 @@ process.stdout.write(bootLine);                        // and the container stdo
 //   'Communication tool callbacks'). A listed context tool (github-mcp carrier) or an unknown
 //   name never routes. Missing/invalid manifest or registry → empty: no route-`tool` callbacks.
 //   report_completion is terminal-only, never a `tool` callback.
-const { forwardEvents, routeTools } = (() => {
+// - `initial_prompt` — the profile's boot-instructions file (sent as the head of the ONE task
+//   prompt); absent/empty/unreadable → the pointers-only prompt goes out unchanged.
+const { forwardEvents, routeTools, initialPrompt } = (() => {
   try {
     const manifest = JSON.parse(
       readFileSync(join(env.PI_CODING_AGENT_DIR || "/opt/pi-agent/profile", "agent.json"), "utf8"));
@@ -132,13 +134,26 @@ const { forwardEvents, routeTools } = (() => {
     const communication = new Set(Object.entries(registry?.tools ?? {})
       .filter(([, spec]) => spec?.carrier === "communication")
       .map(([name]) => name));
+    // `initial_prompt` — the profile's boot instructions, sent once as the head of the ONE task
+    // prompt (pi RPC allows one outstanding prompt, so prompt messages are combined, not queued).
+    // Declared but unreadable → warn and continue without the boot section; the pointers prompt
+    // still goes out.
+    let boot = "";
+    if (typeof manifest.initial_prompt === "string" && manifest.initial_prompt.trim().length > 0) {
+      try {
+        boot = readFileSync(manifest.initial_prompt, "utf8").trim();
+      } catch (err) {
+        process.stderr.write(`bridge: initial_prompt file unreadable (${manifest.initial_prompt}): ${err?.message ?? err}\n`);
+      }
+    }
     return {
       forwardEvents: stringSet(manifest.forward_progress_events),
       routeTools: new Set([...stringSet(manifest.tools)].filter((name) => communication.has(name))),
+      initialPrompt: boot,
     };
   } catch {
     // a missing/invalid manifest or registry forwards nothing on route `events` and produces no `tool` callbacks
-    return { forwardEvents: new Set(), routeTools: new Set() };
+    return { forwardEvents: new Set(), routeTools: new Set(), initialPrompt: "" };
   }
 })();
 log(`route-events forward allow-list: ${[...forwardEvents].join(", ") || "none"}\n`);
@@ -306,7 +321,9 @@ async function main() {
   senderLoop(); // redelivery of pending spool entries from any earlier lifetime happens here
 
   const input = await pullInput();
-  const prompt = renderPrompt(input);
+  const prompt = initialPrompt
+    ? `${initialPrompt}\n\n${renderPrompt(input)}`
+    : renderPrompt(input);
 
   const mapper = new EventMapper((entry) => {
     const { type, payload } = entry.body;
