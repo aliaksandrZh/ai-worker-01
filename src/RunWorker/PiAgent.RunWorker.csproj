@@ -6,10 +6,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore" />
-  </ItemGroup>
-
-  <ItemGroup>
     <!-- DockerProvisioningClient's raw-HttpClient ctor is an internal seam: the tests drive it
          with a fake handler instead of the unix socket -->
     <InternalsVisibleTo Include="PiAgent.RunWorker.Tests" />
@@ -21,7 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Events\PiAgent.Events.csproj" />
-    <ProjectReference Include="..\Persistence\PiAgent.Persistence.csproj" />
     <ProjectReference Include="..\Platform\PiAgent.Platform.csproj" />
   </ItemGroup>
 

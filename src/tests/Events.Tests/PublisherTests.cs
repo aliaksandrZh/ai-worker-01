@@ -64,7 +64,7 @@ public sealed class PublisherTests : IAsyncLifetime
     public PublisherTests(PostgresFixture fx)
     {
         _fx = fx;
-        _markers = new PostgresPublishMarkerStore(fx.ContextFactory, NullLogger<PostgresPublishMarkerStore>.Instance);
+        _markers = new PostgresPublishMarkerStore(fx.DataSource, NullLogger<PostgresPublishMarkerStore>.Instance);
         _publisher = new PublisherConsumer(
             _markers, _github, _fx.Log, NullLogger<PublisherConsumer>.Instance);
     }

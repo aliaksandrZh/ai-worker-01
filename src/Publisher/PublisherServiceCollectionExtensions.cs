@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,7 +8,6 @@ using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
 using PiAgent.Publisher.Github;
 using PiAgent.Publisher.Postgres;
-using PiAgent.Persistence;
 
 namespace PiAgent.Publisher;
 
@@ -23,7 +21,8 @@ public static class PublisherServiceCollectionExtensions
     {
         services.AddOptions<PublisherOptions>().Bind(configuration.GetSection(PublisherOptions.SectionName));
         services.AddSingleton(sp => new PostgresPublishMarkerStore(
-            sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
+            new Npgsql.NpgsqlDataSourceBuilder(configuration.GetConnectionString("DefaultDb")
+                ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")).Build(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresPublishMarkerStore>()));
         services.AddSingleton<IPublishMarkerStore>(sp => sp.GetRequiredService<PostgresPublishMarkerStore>());
 
@@ -47,4 +46,3 @@ public static class PublisherServiceCollectionExtensions
         return services;
     }
 }
-

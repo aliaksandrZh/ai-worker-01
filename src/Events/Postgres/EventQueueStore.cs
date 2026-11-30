@@ -7,8 +7,8 @@ namespace PiAgent.Events.Postgres;
 
 /// <summary>
 /// The Postgres event log: one store implementing the producer side (IEventLog), the
-/// delivery side (IEventQueue) and the read side (IEventReader). Table structure is owned
-/// by the central EF Core migrations; queue operations remain PostgreSQL-specific SQL.
+/// delivery side (IEventQueue) and the read side (IEventReader). Idempotent DDL at
+/// startup — the formal baseline migration lands with the stage-3 schema reset (docs/adr/0004).
 /// </summary>
 public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
 {
@@ -22,6 +22,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         _logger = logger;
     }
 
+    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
     // ---- producer side ---------------------------------------------------------
 
     public async Task<long> AppendAsync<TEvent>(TEvent evt, CancellationToken ct) where TEvent : IEvent
@@ -44,7 +45,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
     {
         var conn = await _dataSource.OpenConnectionAsync(ct);
         var tx = await conn.BeginTransactionAsync(ct);
-        return new EventTransaction(conn, tx, causationEventId, beforeCommit: null, commit: null);
+        return new EventTransaction(conn, tx, causationEventId);
     }
 
     /// <summary>
@@ -52,13 +53,8 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
     /// the caller's state change (docs/eventlog.md invariant 6) — the Orchestrator's
     /// unit-of-work uses this to share one transaction across stores.
     /// </summary>
-    public IEventTransaction WrapTransaction(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        long? causationEventId = null,
-        Func<CancellationToken, Task>? beforeCommit = null,
-        Func<CancellationToken, Task>? commit = null) =>
-        new EventTransaction(connection, transaction, causationEventId, beforeCommit, commit);
+    public IEventTransaction WrapTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction, long? causationEventId = null) =>
+        new EventTransaction(connection, transaction, causationEventId);
 
     /// <summary>Underlying Npgsql transaction of a store-created IEventTransaction (or null for foreign ones).</summary>
     public static (NpgsqlConnection? Connection, NpgsqlTransaction? Transaction) Unwrap(IEventTransaction tx) =>
@@ -107,12 +103,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             $"event append produced no row (dedup conflict with a different payload): {evt.GetType().Name}");
     }
 
-    private sealed class EventTransaction(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        long? causationEventId,
-        Func<CancellationToken, Task>? beforeCommit,
-        Func<CancellationToken, Task>? commit)
+    private sealed class EventTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction, long? causationEventId)
         : IEventTransaction
     {
         public NpgsqlConnection Connection { get; } = connection;
@@ -121,13 +112,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
 
         public async Task CommitAsync(CancellationToken ct)
         {
-            if (beforeCommit is not null)
-                await beforeCommit(ct);
-
-            if (commit is not null)
-                await commit(ct);
-            else
-                await Transaction.CommitAsync(ct);
+            await Transaction.CommitAsync(ct);
         }
 
         public async ValueTask DisposeAsync()

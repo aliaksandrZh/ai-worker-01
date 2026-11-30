@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using PiAgent.Events.Delivery;
 using PiAgent.RunWorker;
 using PiAgent.Tests.Postgres;
 
@@ -6,23 +8,22 @@ namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
 /// Test-data helper for the worker's durable registry. The shared PostgreSQL fixture
-/// creates the full schema from the central EF Core migration.
+/// creates the schema from the central EF Core migration.
 /// </summary>
 internal static class RunContainerSchema
 {
-    public static RunRegistryStore Store(PostgresFixture fx) =>
-        new(fx.ContextFactory, NullLogger<RunRegistryStore>.Instance);
+    public static RunRegistryStore Store(PostgresFixture fx) => new(
+        Options.Create(new EventLogOptions { ConnectionString = fx.ConnectionString }),
+        NullLogger<RunRegistryStore>.Instance);
 
     /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
     {
-        // one statement: Postgres blocks truncating the FK-referenced orch_run alone
         await Exec(fx, "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY", ct);
         await SeedRunAsync(fx, runId: 7, taskId: 3, ct: ct);
     }
 
-    /// <summary>The FK parent every provisioned run needs. `input` is the RunInput JSON
-    /// the Orchestrator would have written — the registry reads it back on recovery.</summary>
+    /// <summary>The FK parent every provisioned run needs. The registry reads its input back on recovery.</summary>
     public static async Task SeedRunAsync(PostgresFixture fx, long runId, long taskId, string input = DefaultInput, CancellationToken ct = default)
     {
         await fx.SeedCorrelationAsync(2, taskId, runId, ct);
@@ -37,8 +38,6 @@ internal static class RunContainerSchema
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    // a full-shape RunInput: the record's required members make "{}" deserialize as an error,
-    // and tests that do not care about the input still exercise the read-back path
     private const string DefaultInput = """
         {"owner":"o","repo":"r","itemNumber":1,"prNumber":null,"command":"/plan","planCommentId":0,"profile":"planner","agentBranch":null,"defaultBranch":"main","reviewHeadSha":null,"sessionId":null}
         """;
