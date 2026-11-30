@@ -27,7 +27,87 @@ public sealed class RunRegistryStore
         _logger = logger;
     }
 
-    /// <summary>Maps a stored registry row and its orchestration run.</summary>
+    /// <summary>The provisioning fact: the run's container exists and carries the token.
+    /// Called once per provisioned Run, inside the provisioning flow — a Run without its
+    /// durable row cannot be recovered after a restart, so insert failures fail provisioning.</summary>
+    public async Task InsertAsync(RunEntry entry, string containerId, CancellationToken ct = default)
+    {
+        const string sql = """
+            INSERT INTO run_container (run_id, container_id, callback_token, workflow_id, started_at)
+            VALUES (@run, @container, @token, @workflow, @started)
+            ON CONFLICT (run_id) DO NOTHING
+            """;
+        await using var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("run", entry.RunId);
+        cmd.Parameters.AddWithValue("container", containerId);
+        cmd.Parameters.AddWithValue("token", entry.Token);
+        cmd.Parameters.AddWithValue("workflow", entry.WorkflowId);
+        cmd.Parameters.AddWithValue("started", entry.StartedUtc);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>The Bridge egress auth fallback: when the in-memory cache misses (worker
+    /// restart), the durable row re-admits the callback and re-warms the cache.</summary>
+    public async Task<RunEntry?> GetByTokenAsync(string token, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            FROM run_container rc
+            JOIN orch_run o ON o.id = rc.run_id
+            WHERE rc.callback_token = @token AND rc.finished_at IS NULL
+            """;
+        await using var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("token", token);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? MapEntry(reader) : null;
+    }
+
+    /// <summary>The in-flight rows — the recovery source for the worker's registry cache.</summary>
+    public async Task<IReadOnlyList<RunEntry>> LoadUnfinishedAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            FROM run_container rc
+            JOIN orch_run o ON o.id = rc.run_id
+            WHERE rc.finished_at IS NULL
+            ORDER BY rc.run_id
+            """;
+        var entries = new List<RunEntry>();
+        await using var cmd = _dataSource.CreateCommand(sql);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            entries.Add(MapEntry(reader));
+        return entries;
+    }
+
+    /// <summary>The in-flight run by id — the callback/stop path's entry lookup.
+    /// Null when the run is settled or was never provisioned.</summary>
+    public async Task<RunEntry?> GetAsync(long runId, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            FROM run_container rc
+            JOIN orch_run o ON o.id = rc.run_id
+            WHERE rc.run_id = @run AND rc.finished_at IS NULL
+            """;
+        await using var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("run", runId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? MapEntry(reader) : null;
+    }
+
+    /// <summary>Idempotent settle fact; rows are kept for diagnosability, never deleted.</summary>
+    public async Task MarkFinishedAsync(long runId, CancellationToken ct = default)
+    {
+        const string sql = """
+            UPDATE run_container SET finished_at = now()
+            WHERE run_id = @run AND finished_at IS NULL
+            """;
+        await using var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("run", runId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     private static RunEntry MapEntry(NpgsqlDataReader r)
     {
         var input = JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!;
