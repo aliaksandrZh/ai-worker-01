@@ -11,7 +11,7 @@ public static class Program
     public static async Task Main(string[] args)
     {
         using var host = CreateHostBuilder(args).Build();
-        var logger = host.Services.GetRequiredService<ILogger<Program>>();
+        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Migrator");
         var contextFactory = host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
 
         logger.LogInformation("Applying database migrations");
