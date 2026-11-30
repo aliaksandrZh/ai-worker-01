@@ -20,7 +20,7 @@ Identify:
 - Prior triage notes and questions already answered.
 - Ambiguities, missing information, and contradictions.
 
-After the user replies, inspect the latest comments and carry forward every confirmed answer. Do not repeat resolved questions.
+Inspect the issue comments available at the start of the task and carry forward every confirmed answer. Do not repeat resolved questions.
 
 ## 2. Define the clarification scope
 
@@ -44,8 +44,7 @@ Use the `grilling` skill's decision-tree process.
 For each non-empty question round:
 - Include the full current frontier in one round, with the recommended answer for each question.
 - Submit the round through `request_clarification`; put the questions in its `question` field and the established context in `context`.
-- After `request_clarification`, call `report_completion`.
-- After the user replies via `@bot /resume`, reread the issue comments, update the decision tree from the user's answers, and ask the next frontier.
+- After `request_clarification`, call `report_completion` and stop. Do not attempt to wait for or detect the user's response.
 
 Do not infer a user's decision from silence. If an answer is ambiguous, keep that branch open and ask a follow-up in the next round.
 
