@@ -104,8 +104,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton(new NpgsqlDataSourceBuilder(connectionString).Build());
         services.AddSingleton(sp => new PostgresOrchestrationState(
             sp.GetRequiredService<NpgsqlDataSource>(),
-            sp.GetRequiredService<EventQueueStore>(),
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresOrchestrationState>()));
+            sp.GetRequiredService<EventQueueStore>()));
         services.AddSingleton<IOrchestrationState>(sp => sp.GetRequiredService<PostgresOrchestrationState>());
     }
 }

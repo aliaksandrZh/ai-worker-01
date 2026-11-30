@@ -22,7 +22,6 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         _logger = logger;
     }
 
-    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
     // ---- producer side ---------------------------------------------------------
 
     public async Task<long> AppendAsync<TEvent>(TEvent evt, CancellationToken ct) where TEvent : IEvent

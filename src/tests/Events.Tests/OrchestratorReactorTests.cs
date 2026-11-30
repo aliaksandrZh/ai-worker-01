@@ -47,7 +47,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await _fx.ResetCoreAsync();
         // the state machine's tables too — a previous test's workflow must not survive
         await using var cmd = _fx.DataSource.CreateCommand(
-            "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY");
+            "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY");
         await cmd.ExecuteNonQueryAsync();
     }
 

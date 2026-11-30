@@ -27,9 +27,7 @@ public sealed class RunRegistryStore
         _logger = logger;
     }
 
-    /// <summary>Idempotent bootstrap DDL. The FK target `orch_run` is the Orchestrator
-    /// module's table — its store bootstraps first (SchemaBootstrap order in the app host).
-    /// A row is never deleted: finished_at marks the run settled, null keeps it in flight.</summary>
+    /// <summary>Maps a stored registry row and its orchestration run.</summary>
     private static RunEntry MapEntry(NpgsqlDataReader r)
     {
         var input = JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!;

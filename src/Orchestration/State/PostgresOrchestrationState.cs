@@ -18,14 +18,12 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly EventQueueStore _eventStore;
-    private readonly ILogger<PostgresOrchestrationState> _logger;
 
     public PostgresOrchestrationState(
-        NpgsqlDataSource dataSource, EventQueueStore eventStore, ILogger<PostgresOrchestrationState> logger)
+        NpgsqlDataSource dataSource, EventQueueStore eventStore)
     {
         _dataSource = dataSource;
         _eventStore = eventStore;
-        _logger = logger;
     }
 
     public IOrchestrationUnitOfWorkFactory Factory => _factory ??= new PgFactory(this);
@@ -56,7 +54,6 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
         }
     }
 
-    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
     private async Task<T> QueryRequiredAsync<T>(IOrchestrationUnitOfWork uow, string sql, Action<NpgsqlParameterCollection> bind,
         Func<NpgsqlDataReader, T> map, string missing, CancellationToken ct)
     {

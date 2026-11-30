@@ -29,7 +29,7 @@ public sealed class PostgresPublishMarkerStore(NpgsqlDataSource dataSource, ILog
         logger.LogDebug("publish marker {key} written", idempotencyKey);
     }
 
-    /// <summary>Idempotent DDL for the marker table.</summary>
+    /// <summary>Fallback transaction used for standalone marker inserts.</summary>
     private sealed class NullEventTransaction : IEventTransaction
     {
         public static readonly NullEventTransaction Instance = new();
