@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
