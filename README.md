@@ -9,7 +9,7 @@
 > The transport is a **Postgres Event Log** (`docs/eventlog.md`): at-least-once, per-stream
 > order, visibility timeout, dead-letter. Agents read GitHub themselves and communicate
 > only through **communication tools** — each call is exactly one event; the schema is
-> owned by modules' idempotent bootstrap DDL. Flow docs: `docs/flows/`; component
+> owned centrally by `PiAgent.Persistence` and evolved through EF Core migrations. Flow docs: `docs/flows/`; component
 > contracts: `docs/{orchestrator,eventlog,run-worker,publisher,github-sync}.md`.
 
 A control plane that runs specialized pi coding agents on GitHub Issues and Pull Requests: users

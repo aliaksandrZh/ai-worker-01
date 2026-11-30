@@ -108,16 +108,35 @@ public sealed class PostgresOrchestrationState(
     public async Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         var context = GetContext(uow);
-        await context.Database.ExecuteSqlInterpolatedAsync($"""
+        var connection = (NpgsqlConnection)context.Database.GetDbConnection();
+        var transaction = (NpgsqlTransaction)context.Database.CurrentTransaction!.GetDbTransaction();
+        await using var command = new NpgsqlCommand("""
             INSERT INTO orch_workflow (owner, repo, item_number, status)
-            VALUES ({item.Owner}, {item.Repo}, {item.Number}, 'active')
+            VALUES (@owner, @repo, @number, 'active')
             ON CONFLICT (owner, repo, item_number) DO UPDATE SET owner = EXCLUDED.owner
-            """, ct);
+            RETURNING id, owner, repo, item_number, status, node_id, plan_approved, review_rounds,
+                      agent_branch, head_sha, head_pr_number
+            """, connection, transaction);
+        command.Parameters.AddWithValue("owner", item.Owner);
+        command.Parameters.AddWithValue("repo", item.Repo);
+        command.Parameters.AddWithValue("number", item.Number);
 
-        var workflow = await context.Workflows.AsNoTracking().SingleAsync(
-            x => x.Owner == item.Owner && x.Repo == item.Repo && x.ItemNumber == item.Number,
-            ct);
-        return ToRow(workflow);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            throw new InvalidOperationException("workflow insert returned no row");
+
+        return new WorkflowRow(
+            reader.GetInt64(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetInt64(3),
+            reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            reader.GetBoolean(6),
+            reader.GetInt32(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8),
+            reader.IsDBNull(9) ? null : reader.GetString(9),
+            reader.IsDBNull(10) ? null : reader.GetInt64(10));
     }
 
     public async Task<WorkflowRow> GetWorkflowAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)
@@ -169,21 +188,16 @@ public sealed class PostgresOrchestrationState(
     public async Task<long> CreateTaskAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         var context = GetContext(uow);
-        var nextSequence = (await context.Tasks
-            .Where(x => x.WorkflowId == workflowId)
-            .Select(x => (int?)x.Seq)
-            .MaxAsync(ct) ?? 0) + 1;
-
-        var task = new TaskEntity
-        {
-            WorkflowId = workflowId,
-            Seq = nextSequence,
-            Type = type,
-            Status = TaskStatuses.Queued,
-        };
-        context.Tasks.Add(task);
-        await context.SaveChangesAsync(ct);
-        return task.Id;
+        var connection = (NpgsqlConnection)context.Database.GetDbConnection();
+        var transaction = (NpgsqlTransaction)context.Database.CurrentTransaction!.GetDbTransaction();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO orch_task (workflow_id, seq, type, status)
+            VALUES (@workflow, (SELECT COALESCE(MAX(seq), 0) + 1 FROM orch_task WHERE workflow_id = @workflow), @type, 'queued')
+            RETURNING id
+            """, connection, transaction);
+        command.Parameters.AddWithValue("workflow", workflowId);
+        command.Parameters.AddWithValue("type", type);
+        return (long)(await command.ExecuteScalarAsync(ct))!;
     }
 
     public async Task<TaskRow?> GetActiveTaskAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct)

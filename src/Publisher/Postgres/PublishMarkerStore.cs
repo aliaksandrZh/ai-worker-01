@@ -4,7 +4,6 @@ using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
 using PiAgent.Persistence;
-using PiAgent.Persistence.Entities;
 
 namespace PiAgent.Publisher.Postgres;
 

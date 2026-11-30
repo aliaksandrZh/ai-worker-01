@@ -34,12 +34,12 @@ dotnet ef migrations add <MigrationName> \
 
 dotnet ef database update \
   --project src/Persistence \
-  --startup-project src/Hosts/AppHost
+  --startup-project src/Hosts/Migrator
 ```
 
-The design-time context factory reads `ConnectionStrings__DefaultDb`. Keep entity
-configuration in `AppDbContext`; commit both the generated migration and the updated
-`AppDbContextModelSnapshot`.
+EF tooling creates the context from the Migrator's `Program.CreateHostBuilder` and
+`AddPiPersistence` registration. Keep entity configuration in `AppDbContext`; commit
+both the generated migration and the updated `AppDbContextModelSnapshot`.
 
 During the current development stage, the existing database can be reset to apply the
 initial baseline. The initial migration is not a data migration from the old bootstrap DDL.

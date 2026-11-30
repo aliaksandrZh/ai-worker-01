@@ -4,16 +4,25 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Persistence;
 
-var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddPiPersistence(builder.Configuration);
+namespace PiAgent.Migrator;
 
-using var host = builder.Build();
-var logger = host.Services.GetRequiredService<ILogger<Program>>();
-var contextFactory = host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+public static class Program
+{
+    public static async Task Main(string[] args)
+    {
+        using var host = CreateHostBuilder(args).Build();
+        var logger = host.Services.GetRequiredService<ILogger<Program>>();
+        var contextFactory = host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
 
-logger.LogInformation("Applying database migrations");
+        logger.LogInformation("Applying database migrations");
 
-await using var context = await contextFactory.CreateDbContextAsync();
-await context.Database.MigrateAsync();
+        await using var context = await contextFactory.CreateDbContextAsync();
+        await context.Database.MigrateAsync();
 
-logger.LogInformation("Database migrations applied");
+        logger.LogInformation("Database migrations applied");
+    }
+
+    public static IHostBuilder CreateHostBuilder(string[] args) =>
+        Host.CreateDefaultBuilder(args)
+            .ConfigureServices((context, services) => services.AddPiPersistence(context.Configuration));
+}

@@ -29,7 +29,7 @@ node test suite on every pull request.
 | `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) |
 | `Hosts/Migrator/` | one-shot executable that applies EF Core migrations before AppHost starts |
 | `tests/` | `Architecture.Tests` (module boundaries), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests` |
-| `Dockerfile` | one multi-stage build for the app host (`--build-arg SERVICE=AppHost`) |
+| `Dockerfile` | one multi-stage build for AppHost and Migrator (`--build-arg SERVICE=AppHost` or `Migrator`) |
 
 Outside `src/` (repo root):
 
@@ -37,7 +37,7 @@ Outside `src/` (repo root):
 |---|---|
 | `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json`, `routing.json`, `projects.json` (`//` comments allowed) — mounted read-only at the config root |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge modules, the communication-channel server, the ONE entry, the base Dockerfile |
-| `deploy/` | `compose.yaml` (postgres + app-host + the observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
+| `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
 
 ## Quick start

@@ -15,7 +15,7 @@ namespace PiAgent.Tests.Postgres;
 /// <summary>
 /// The EventLog contract against the real Postgres adapter — there is no second
 /// (in-memory) implementation to keep in parity. One container per test assembly
-/// (shared through the collection fixture); schemas bootstrap once, tables truncate
+/// (shared through the collection fixture); migrations apply once, tables truncate
 /// between tests. Compiled into every test assembly that drives the log.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
@@ -39,7 +39,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             Options.Create(new EventLogOptions { ConnectionString = _container.GetConnectionString() }),
             NullLogger<EventQueueStore>.Instance);
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseNpgsql(ConnectionString, postgres => postgres.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+            .UseNpgsql(ConnectionString)
             .Options;
         ContextFactory = new PooledDbContextFactory<AppDbContext>(options);
         await using var context = await ContextFactory.CreateDbContextAsync();
@@ -50,15 +50,8 @@ public sealed class PostgresFixture : IAsyncLifetime
     /// their workflow, task, run, and run-container rows separately.</summary>
     public async Task ResetCoreAsync(CancellationToken ct = default)
     {
-        await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter RESTART IDENTITY");
+        await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter, publish_marker RESTART IDENTITY");
         await cmd.ExecuteNonQueryAsync(ct);
-
-        await using var probe = DataSource.CreateCommand("SELECT to_regclass('publish_marker')::text");
-        if (await probe.ExecuteScalarAsync(ct) is string { Length: > 0 })
-        {
-            await using var marker = DataSource.CreateCommand("TRUNCATE publish_marker RESTART IDENTITY");
-            await marker.ExecuteNonQueryAsync(ct);
-        }
     }
 
     public async Task SeedCorrelationAsync(long workflowId, long taskId, long runId, CancellationToken ct = default)

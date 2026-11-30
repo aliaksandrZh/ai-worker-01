@@ -35,7 +35,7 @@ public static class OrchestrationServiceCollectionExtensions
                     o.ProfileSecrets = ReadProfileSecrets(
                         configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
             });
-        services.AddOrchestrationState(configuration);
+        services.AddOrchestrationState();
 
         services.AddSingleton<Orchestrator>();
 
@@ -97,7 +97,7 @@ public static class OrchestrationServiceCollectionExtensions
     private static bool ValidSecretName(string name) =>
         !string.IsNullOrWhiteSpace(name) && SecretNamePattern.IsMatch(name);
 
-    private static void AddOrchestrationState(this IServiceCollection services, IConfiguration configuration)
+    private static void AddOrchestrationState(this IServiceCollection services)
     {
         services.AddSingleton(sp => new PostgresOrchestrationState(
             sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),

@@ -4,9 +4,8 @@ using Xunit;
 namespace PiAgent.Architecture.Tests;
 
 /// <summary>
-/// The event-driven contour (ADR-0002..0006): every module talks to the world through the
-/// EventLog seam — no module references another module's internals, and no module carries
-/// EF Core except for the central Persistence project, which owns the model and migrations.
+/// The central Persistence project owns the EF Core PostgreSQL provider and migrations.
+/// Other modules may use EF Core APIs through their dependency on Persistence.
 /// </summary>
 public class ProjectBoundaryTests
 {
@@ -23,7 +22,7 @@ public class ProjectBoundaryTests
 
     [Theory]
     [MemberData(nameof(Modules))]
-    public void Modules_UseEfCoreOnlyForCentralPersistence(string projectPath)
+    public void OnlyPersistenceOwnsEfProviderAndDesignTools(string projectPath)
     {
         var project = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "../../../../../", projectPath));
 
@@ -31,14 +30,10 @@ public class ProjectBoundaryTests
             .Descendants(project.Root!.Name.Namespace + "PackageReference")
             .Select(r => (string?)r.Attribute("Include"))
             .ToList();
+        var ownsPersistence = projectPath == "Persistence/PiAgent.Persistence.csproj";
 
-        if (projectPath == "Persistence/PiAgent.Persistence.csproj")
-        {
-            Assert.Contains(packages, p => p!.Contains("EntityFrameworkCore"));
-            return;
-        }
-
-        Assert.DoesNotContain(packages, p => p!.Contains("EntityFrameworkCore"));
+        Assert.Equal(ownsPersistence, packages.Contains("Npgsql.EntityFrameworkCore.PostgreSQL"));
+        Assert.Equal(ownsPersistence, packages.Contains("Microsoft.EntityFrameworkCore.Design"));
     }
 
     [Theory]
