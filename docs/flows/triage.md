@@ -10,7 +10,7 @@ flowchart TD
     D -->|Yes| E["request_clarification"]
     E --> F["Orchestrator publishes questions and parks Task"]
     F --> G["User answers and sends @bot /resume"]
-    G --> H["New Run reads updated issue comments"]
+    G --> H["Triage reads updated issue comments"]
     H --> D
     D -->|No| I["Ask user to confirm shared understanding"]
     I --> J["User confirms via /resume"]
@@ -32,5 +32,5 @@ flowchart TD
 - No repository checkout or codebase inspection.
 - No implementation feasibility analysis, architecture, technical design, or implementation plan.
 - No labels, issue-state transitions, or automatic follow-up agent.
-- Clarification rounds resume through `@bot /resume`; each round is a new Run of the same Task.
+- After each clarification round, the user replies through `@bot /resume` and Triage continues using the updated issue comments.
 - The final requirements comment completes the standalone Triage Task.
