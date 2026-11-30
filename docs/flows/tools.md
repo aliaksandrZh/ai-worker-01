@@ -2,8 +2,7 @@
 
 > **Status: contract.** The tool set, signatures and availability below are fixed for the
 > flows rework. The machine declaration of the catalog (names, carriers, field specs) is
-> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the eleven communication
-> twelve communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
+> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the twelve communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed
 > call and turns it into exactly one event.
 >

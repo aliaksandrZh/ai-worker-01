@@ -25,7 +25,7 @@ public sealed record PlanSaved : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
-/// <summary>request_clarification → waiting_for_human; the answer routes back to the Planner.</summary>
+/// <summary>request_clarification → waiting_for_human; the parked Planner or Triage Task resumes.</summary>
 public sealed record ClarificationRequested : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
