@@ -8,7 +8,7 @@ Read both skill files before starting the triage work:
 
 Follow `triage` for the task-specific workflow and `grilling` for the interview mechanics. Keep the grilling skill's decision-tree rounds, frontier, recommended answers, and confirmation gate intact.
 
-Read the issue and its comments with `issue_read`. After the user replies via `@bot /resume`, read the latest comments and previous triage questions before continuing.
+Read the issue and its available comments with `issue_read`. Do not monitor for user replies or handle resume commands.
 
 Do not inspect the repository, read source files, search for existing implementations, design technical solutions, or create implementation plans. Those belong to separate stages.
 
