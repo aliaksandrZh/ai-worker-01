@@ -52,7 +52,7 @@ const sessionDir = env.PI_SESSION_DIR || "/session";
 // The agent process runs with cwd = the workspace (that cwd is pi's project scope). The stub default
 // therefore resolves its agent module ABSOLUTELY (a relative arg would miss from /workspace).
 const agentBin = env.PI_AGENT_BIN || "node";
-const defaultStubAgent = fileURLToPath(new URL("../stub-agent/pi-stub.mjs", import.meta.url));
+const defaultStubAgent = fileURLToPath(new URL("../../stub-agent/pi-stub.mjs", import.meta.url));
 const agentArgs = (env.PI_AGENT_ARGS || defaultStubAgent).split(" ").filter(Boolean);
 // the ONE completion mandate (docs/flows/tools.md completion rule): the agent MUST call the
 // hardcoded `report_completion` before the run can settle `completed` — the observed call is the
@@ -128,7 +128,7 @@ const { forwardEvents, routeTools, initialPrompt } = (() => {
   try {
     const manifest = JSON.parse(
       readFileSync(join(env.PI_CODING_AGENT_DIR || "/opt/pi-agent/profile", "agent.json"), "utf8"));
-    const registry = JSON.parse(readFileSync(new URL("../tools.json", import.meta.url), "utf8"));
+    const registry = JSON.parse(readFileSync(new URL("../../tools.json", import.meta.url), "utf8"));
     const stringSet = (value) =>
       new Set(Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : []);
     const communication = new Set(Object.entries(registry?.tools ?? {})

@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 jobs:
-  bridge-tests:
+  agent-runtime-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -15,8 +15,13 @@ jobs:
         with:
           node-version: 22
 
-      - name: Test runtime bridge
-        run: node --test agents/_runtime/bridge/runtime-bridge.test.mjs
+      - name: Install runtime dependencies
+        working-directory: agents/_runtime
+        run: npm ci
+
+      - name: Test runtime
+        working-directory: agents/_runtime
+        run: npm test
 
   dotnet-tests:
     runs-on: ubuntu-latest

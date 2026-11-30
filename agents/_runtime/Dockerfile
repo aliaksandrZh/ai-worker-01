@@ -1,5 +1,5 @@
 # agent-runtime-base (ticket 08): the ONE shared agent runtime. Pi (pinned here — the only pin
-# in the repo), the Runtime Bridge, the communication-channel bundle (built at image build —
+# in the repo), the Runtime Bridge, the MCP server bundle (built at image build —
 # zod inlined, no runtime dependencies), the ONE shared entry, and the tool set every agent
 # carries (git, ripgrep, distro Python). Agent profiles are slim layers over this base: their
 # delta is data (agent.json + the prompt) plus coder's heavy toolchain. Per-agent mcp.json is
@@ -14,7 +14,7 @@ ARG GH_MCP_VERSION=v2.2.0
 # mcp.json (GITHUB_TOOLS — the server refuses unknown names at startup, fail-closed).
 FROM ghcr.io/github/github-mcp-server:${GH_MCP_VERSION} AS gh-mcp
 
-# Builder: the communication-channel bundle (npm ci + npm run build; the generator CLI is
+# Builder: the MCP server bundle (npm ci + npm run build; the generator CLI is
 # bundled too so profile builds never need node_modules in the final image).
 FROM node:24-bookworm-slim AS channel-build
 COPY communication-channel/package.json communication-channel/package-lock.json /build/channel/
@@ -35,9 +35,9 @@ RUN apt-get update \
     && npm cache clean --force
 
 COPY --from=gh-mcp /server/github-mcp-server /usr/local/bin/github-mcp-server
-COPY --from=channel-build /build/channel/dist /opt/agent-runtime/communication-channel/dist
+COPY --from=runtime-build /build/runtime/dist/mcp /opt/agent-runtime/mcp
 COPY tools.json /opt/agent-runtime/tools.json
-COPY bridge/ /opt/agent-runtime/bridge/
+COPY src/bridge/ /opt/agent-runtime/src/bridge/
 COPY entry /usr/local/bin/agent-entry
 
 LABEL pi.version="${PI_VERSION}"
@@ -62,4 +62,4 @@ ENV PI_CODING_AGENT_DIR=/opt/pi-agent/profile \
     PI_EVENT_CADENCE_SECONDS=5
 
 ENTRYPOINT ["/usr/local/bin/agent-entry"]
-CMD ["node", "/opt/agent-runtime/bridge/bridge.mjs"]
+CMD ["node", "/opt/agent-runtime/src/bridge/bridge.mjs"]

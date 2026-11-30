@@ -2,7 +2,7 @@
  * Node test suite for the communication-channel server (the agent's one channel to the
  * Orchestrator/User — docs/flows/tools.md). Runs with:
  *   npm test        (node --test test/)
- * in agents/_runtime/communication-channel/ (devDependencies: zod, esbuild only).
+ * from agents/_runtime/ (shared runtime project dependencies).
  *
  * The server is exercised as a process over stdio (JSON-RPC lines), both from src and from
  * the built self-contained bundle, mirroring how the agent runtime will talk to it.
@@ -14,12 +14,12 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { generateMcpJson } from "../src/mcpjson.mjs";
-import { VOCABULARY, ESCALATION_TOOLS } from "../src/spec.mjs";
+import { generateMcpJson } from "../../src/mcp/mcpjson.mjs";
+import { VOCABULARY, ESCALATION_TOOLS } from "../../src/mcp/spec.mjs";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SRC_SERVER = join(ROOT, "src", "server.mjs");
-const DIST_SERVER = join(ROOT, "dist", "server.mjs");
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const SRC_SERVER = join(ROOT, "src", "mcp", "server.mjs");
+const DIST_SERVER = join(ROOT, "dist", "mcp", "server.mjs");
 
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -201,9 +201,9 @@ test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs
   const json = generateMcpJson({
     name: "coder",
     tools: ["issue_read", "pull_request_read", "report_completion", "submit_pr_description", "report_blocker"],
-  }, { bundle: "/opt/x/dist/server.mjs", manifestArg: "/opt/x/agent.json" });
+  }, { bundle: "/opt/x/dist/mcp/server.mjs", manifestArg: "/opt/x/agent.json" });
   assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,pull_request_read");
-  assert.deepEqual(json.mcpServers.communication.args, ["/opt/x/dist/server.mjs", "/opt/x/agent.json"]);
+  assert.deepEqual(json.mcpServers.communication.args, ["/opt/x/dist/mcp/server.mjs", "/opt/x/agent.json"]);
   assert.equal(json.mcpServers.communication.command, "node");
 });
 
@@ -222,7 +222,7 @@ test("generator CLI writes the file with -o", () => {
   try {
     const manifest = writeManifest(dir, ["issue_read", "add_issue_comment", "report_completion"]);
     const out = join(dir, "mcp.json");
-    const res = spawnSync(process.execPath, [join(ROOT, "src", "generate-mcpjson.mjs"), manifest, "-o", out], { encoding: "utf8" });
+    const res = spawnSync(process.execPath, [join(ROOT, "src", "mcp", "generate-mcpjson.mjs"), manifest, "-o", out], { encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
     const json = JSON.parse(readFileSync(out, "utf8"));
     assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,add_issue_comment");
@@ -234,7 +234,7 @@ test("generator CLI writes the file with -o", () => {
 
 // ---- the built bundle: self-contained, no runtime dependencies ----
 
-test("npm run build produces dist/server.mjs with no external (non-node) imports", () => {
+test("npm run build produces dist/mcp/server.mjs with no external (non-node) imports", () => {
   assert.equal(existsSync(join(ROOT, "package-lock.json")), true);
   const build = spawnSync("npm", ["run", "build"], { cwd: ROOT, encoding: "utf8" });
   assert.equal(build.status, 0, build.stderr);
@@ -269,7 +269,7 @@ test("the bundle serves the full conversation end to end (no node_modules needed
 
 // ---- the workspace delivery guard (CC_COMPLETION_GUARD) ----
 
-import { workspaceGuard } from "../src/server.mjs";
+import { workspaceGuard } from "../../src/mcp/server.mjs";
 import { execFileSync } from "node:child_process";
 
 /** A minimal git repo with an origin (a bare sibling): one commit on a pushed branch. */

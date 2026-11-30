@@ -33,7 +33,7 @@ export function generateMcpJson(manifest, opts = {}) {
       communication: {
         command: "node",
         args: [
-          opts.bundle ?? "/opt/pi-agent/profile/communication-channel/dist/server.mjs",
+          opts.bundle ?? "/opt/agent-runtime/mcp/server.mjs",
           opts.manifestArg ?? "/opt/pi-agent/profile/agent.json",
         ],
         exposure: "direct",
