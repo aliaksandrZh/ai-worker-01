@@ -44,7 +44,7 @@ Use the `grilling` skill's decision-tree process.
 For each non-empty question round:
 - Include the full current frontier in one round, with the recommended answer for each question.
 - Submit the round through `request_clarification`; put the questions in its `question` field and the established context in `context`.
-- End the current Run with `report_completion`. The clarification request parks the Task; the user's `@bot /resume` starts a new Run.
+- Submit the clarification request and end the current Run with `report_completion`. The Task will wait for the user's response to `@bot /resume`.
 - On the resumed Run, reread the issue comments, update the decision tree from the user's answers, and ask the next frontier.
 
 Do not infer a user's decision from silence. If an answer is ambiguous, keep that branch open and ask a follow-up in the next round.
