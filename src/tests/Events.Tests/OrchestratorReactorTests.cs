@@ -30,7 +30,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         _fx = fx;
         _log = fx.Log;
         _state = new PostgresOrchestrationState(
-            fx.DataSource, fx.Log);
+            fx.DataSource, fx.Log, fx.ContextFactory);
         _orchestrator = new Orchestrator(
             _state, _log, _log, Options.Create(new OrchestrationOptions
             {
@@ -38,6 +38,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
                 ManualAcceptanceRequired = false,
                 MaxReviewRounds = 3,
                 MaxRunRetries = 2,
+                ProfileResumeSession = new Dictionary<string, bool> { ["triage"] = true },
             }),
             NullLogger<Orchestrator>.Instance);
     }
@@ -629,6 +630,66 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
         Assert.Equal(runsBefore + 1, (await AppendedAsync()).OfType<RunScheduled>().Count());
         Assert.Equal(TaskStatuses.Queued, Assert.IsType<TaskRow>(await ActiveTaskAsync(workflow.Id)).Status);
+    }
+
+    [Fact]
+    public async Task A_triage_resume_continues_the_previous_runs_pi_session()
+    {
+        // profile_resume_session: triage → the resumed Run inherits the previous SessionId
+        var workflow = await RunCommandAsync(Command("/triage"));
+        var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
+
+        await _orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
+            "blocked", 0, CancellationToken.None);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
+
+        var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
+        Assert.NotEqual(first.RunId, resumed.RunId);
+        Assert.Equal(first.Input.SessionId, resumed.Input.SessionId);
+        Assert.Equal(first.RunId, resumed.Input.ResumeRunId);
+    }
+
+    [Fact]
+    public async Task A_second_triage_resume_keeps_the_session_home_anchor()
+    {
+        // the session file lives in the FIRST run's tree: every hop must keep pointing at it,
+        // not at the immediately previous run (whose tree never held the file)
+        var workflow = await RunCommandAsync(Command("/triage"));
+        var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
+
+        await _orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
+            "blocked", 0, CancellationToken.None);
+        await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
+        var second = (await AppendedAsync()).OfType<RunScheduled>().Last();
+
+        await _orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = second.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
+            "blocked", 0, CancellationToken.None);
+        await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
+
+        var third = (await AppendedAsync()).OfType<RunScheduled>().Last();
+        Assert.Equal(first.Input.SessionId, third.Input.SessionId);
+        Assert.Equal(first.RunId, third.Input.ResumeRunId); // the anchor, not run 2
+    }
+
+    [Fact]
+    public async Task A_parked_non_triage_task_resumes_with_a_fresh_session()
+    {
+        var workflow = await RunCommandAsync(Command()); // coder — not in profile_resume_session
+        var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
+
+        await _orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["provide db"] },
+            "blocked", 0, CancellationToken.None);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
+
+        var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
+        Assert.NotEqual(first.Input.SessionId, resumed.Input.SessionId);
+        Assert.Null(resumed.Input.ResumeRunId);
     }
 
     [Fact]

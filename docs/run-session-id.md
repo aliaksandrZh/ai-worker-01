@@ -149,11 +149,15 @@ branch and reopens its own session, which is the desired idempotent recovery.
    The discovered path must reference the new session id; the Bridge reports the same path in
    terminal payloads (`sessionFilePath`).
 
-## Restoring a session (future)
+## Restoring a session (session-continuation resumes)
 
-`pi --session <path|id>` reopens a session by file path or id. The terminal payloads already carry
-`sessionFilePath`; persisting it on the run row when the terminal is acknowledged is all a restore
-path needs on top of this change.
+Profiles flagged `true` in system.json's `profile_resume_session` resume a parked Task by
+CONTINUING the previous Run's pi session: the Orchestrator's resume clones the previous run's
+`SessionId` into the new run's input plus a `ResumeRunId` pointer, and the worker mounts that
+run tree's `session/` directory — pi reopens
+the session by id inside it. Everything else (workspace, logs, spool, input.json) stays the new
+run tree's; auto-retry always regenerates a fresh session id and clears the pointer. The
+`sessionFilePath` in the terminal payloads remains diagnosability only.
 
 ## Gotchas
 

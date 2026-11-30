@@ -1,7 +1,9 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
+using PiAgent.Persistence;
 
 namespace PiAgent.Orchestration.State.Postgres;
 
@@ -9,7 +11,9 @@ namespace PiAgent.Orchestration.State.Postgres;
 /// Orchestration state in Postgres (raw SQL, snake_case). Shares the unit-of-work
 /// transaction with the EventLog store so a state change and its announcing events
 /// commit atomically. Idempotent DDL at startup — the formal baseline lands with the
-/// stage-3 schema reset (docs/adr/0004).
+/// stage-3 schema reset (docs/adr/0004). Read-side conveniences query through the
+/// shared EF model (Persistence's AppDbContext), enlisted in the same unit-of-work
+/// transaction.
 /// </summary>
 public sealed class PostgresOrchestrationState : IOrchestrationState
 {
@@ -17,12 +21,14 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly EventQueueStore _eventStore;
+    private readonly IDbContextFactory<AppDbContext> _ef;
 
     public PostgresOrchestrationState(
-        NpgsqlDataSource dataSource, EventQueueStore eventStore)
+        NpgsqlDataSource dataSource, EventQueueStore eventStore, IDbContextFactory<AppDbContext> ef)
     {
         _dataSource = dataSource;
         _eventStore = eventStore;
+        _ef = ef;
     }
 
     public IOrchestrationUnitOfWorkFactory Factory => _factory ??= new PgFactory(this);
@@ -238,6 +244,24 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             r => new RunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
                 JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!),
             $"run {runId} not found", ct);
+
+    public async Task<RunRow?> GetLatestRunAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var pg = (PgUnitOfWork)uow;
+        var context = await _ef.CreateDbContextAsync(ct);
+        await using var _ = context;
+        context.Database.SetDbConnection(pg.Connection);
+        context.Database.UseTransaction(pg.Transaction);
+        var latest = await context.Runs.AsNoTracking()
+            .Where(r => r.TaskId == taskId)
+            .OrderByDescending(r => r.Id)
+            .Select(r => new { r.Id, r.TaskId, r.Status, r.Input })
+            .FirstOrDefaultAsync(ct);
+        return latest is null
+            ? null
+            : new RunRow(latest.Id, latest.TaskId, latest.Status,
+                JsonSerializer.Deserialize<RunInput>(latest.Input, JsonOptions)!);
+    }
 
     public Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
         ExecAsync(uow, "UPDATE orch_run SET status = @status WHERE id = @id",

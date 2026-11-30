@@ -3,6 +3,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
 using PiAgent.GithubSync;
 using PiAgent.Orchestration;
+using PiAgent.Persistence;
 using PiAgent.RunWorker;
 using PiAgent.Publisher;
 using PiAgent.Platform.Http;
@@ -15,6 +16,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddPiJsonLogging("app-host");
 builder.Services.AddEventLog(builder.Configuration);
+builder.Services.AddPiPersistence(builder.Configuration); // the shared EF model the Orchestration read side queries
 builder.Services.AddOrchestrator(builder.Configuration);
 builder.Services.AddPublisher(builder.Configuration);
 builder.Services.AddGithubSync(builder.Configuration);

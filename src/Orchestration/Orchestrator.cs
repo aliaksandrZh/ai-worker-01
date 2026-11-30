@@ -287,8 +287,9 @@ public sealed class Orchestrator(
             // auto-retry: a new Run of the same Task (docs/orchestrator.md §4)
             await state.SetTaskStatusAsync(task.Id, TaskStatuses.Queued, uow, ct);
             // auto-retry regenerates the session id: a retry must not inherit (and on a reused
-            // tree, resume) the failed run's pi session — one id for the row AND the event
-            var retryInput = run.Input with { SessionId = Guid.NewGuid().ToString("N") };
+            // tree, resume) the failed run's pi session — one id for the row AND the event. The
+            // continuation pointer resets with it: the retry is a fresh session by construction.
+            var retryInput = run.Input with { SessionId = Guid.NewGuid().ToString("N"), ResumeRunId = null };
             var newRunId = await state.CreateRunAsync(task.Id, retryInput, uow, ct);
             await log.AppendAsync(new RunScheduled
             {
@@ -598,8 +599,10 @@ public sealed class Orchestrator(
     /// RunInput v2 (docs/run-worker.md "Run input (pointers v2)"): every pointer is filled
     /// from Workflow/Task state at run_scheduled — the PR a review runs against, the agent
     /// branch a fix round continues, the configured default branch, and the review head pin.
+    /// resumeRunId — the previous Run whose pi session this Run continues (session-continuation
+    /// resumes only): the SessionId is inherited, the worker mounts that run tree's session dir.
     /// </summary>
-    private async Task CreateRunAndScheduleAsync(WorkflowRow workflow, long taskId, string? commandText, string? agentBranch, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task CreateRunAndScheduleAsync(WorkflowRow workflow, long taskId, string? commandText, string? agentBranch, IOrchestrationUnitOfWork uow, CancellationToken ct, long? resumeRunId = null)
     {
         var task = await state.GetTaskAsync(taskId, uow, ct);
         var input = new RunInput
@@ -616,8 +619,21 @@ public sealed class Orchestrator(
             ReviewHeadSha = task.Type is TaskTypes.Review ? workflow.HeadSha : null,
         };
         // the globally unique pi session id (docs/run-session-id.md): generated here, persisted on
-        // the run row and the run_scheduled event — they must agree
-        input = input with { SessionId = Guid.NewGuid().ToString("N") };
+        // the run row and the run_scheduled event — they must agree. A session-continuation run
+        // instead inherits the previous run's id (and names it via ResumeRunId); a previous run
+        // without a session id (legacy row) falls back to a fresh id.
+        if (resumeRunId is { } prevRunId
+            && await state.GetRunAsync(prevRunId, uow, ct) is { } prev
+            && prev.Input.SessionId is { } inherited)
+        {
+            // the anchor is the SESSION HOME — the run whose tree holds the session file (the
+            // first run of the continuation chain); later hops inherit it, the mount stays fixed
+            input = input with { SessionId = inherited, ResumeRunId = prev.Input.ResumeRunId ?? prevRunId };
+        }
+        else
+        {
+            input = input with { SessionId = Guid.NewGuid().ToString("N") };
+        }
         var runId = await state.CreateRunAsync(taskId, input, uow, ct);
         await log.AppendAsync(new RunScheduled
         {
@@ -655,8 +671,15 @@ public sealed class Orchestrator(
         var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, ct);
         await state.SetTaskStatusAsync(task.Id, TaskStatuses.Queued, uow, ct);
         // a resumed Task continues where it parked — an Implement Task continues the agent branch
-        await CreateRunAndScheduleAsync(workflow, task.Id, null, workflow.AgentBranch, uow, ct);
+        // (profile's resume_session: continue → the previous Run's pi session continues too)
+        long? resumeRunId = ContinuesPreviousSession(CommandRegistry.ProfileFor(task.Type))
+            ? (await state.GetLatestRunAsync(task.Id, uow, ct))?.Id
+            : null;
+        await CreateRunAndScheduleAsync(workflow, task.Id, null, workflow.AgentBranch, uow, ct, resumeRunId);
     }
+
+    private bool ContinuesPreviousSession(string profile) =>
+        Options.ProfileResumeSession.TryGetValue(profile, out var cont) && cont;
 
     private async Task RestartPlanAsync(WorkflowRow workflow, UserDecision decision, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {

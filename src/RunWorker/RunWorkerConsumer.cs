@@ -113,6 +113,12 @@ public sealed class RunWorkerConsumer(
             ? runOptions.WorkspaceHostRoot
             : runOptions.WorkspaceRoot;
 
+        // session-continuation (profile's resume_session: continue): the run input names the
+        // previous run — its tree's session directory is mounted so pi reopens the inherited
+        // session by id. The container user is global (RunWorkerOptions), so the previous
+        // tree's chown already made the directory writable for this container.
+        var sessionRunId = scheduled.Input.ResumeRunId ?? scheduled.RunId;
+
         var plan = new ContainerPlan(
             Name: containerName,
             Image: $"{entry.Image}:{runOptions.ImageTag}",
@@ -120,7 +126,7 @@ public sealed class RunWorkerConsumer(
             Binds:
             [
                 $"{workspaceHostRoot}/run-{scheduled.RunId}/{RunTree.WorkspaceDirName}:/workspace",
-                $"{workspaceHostRoot}/run-{scheduled.RunId}/session:/session",
+                $"{workspaceHostRoot}/run-{sessionRunId}/session:/session",
                 $"{workspaceHostRoot}/run-{scheduled.RunId}/logs:/logs",
                 $"{workspaceHostRoot}/run-{scheduled.RunId}/spool:/spool",
                 // the run input (pointers v2): one file, the Bridge renders the prompt from it
