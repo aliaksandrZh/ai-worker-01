@@ -30,7 +30,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         _fx = fx;
         _log = fx.Log;
         _state = new PostgresOrchestrationState(
-            fx.DataSource, fx.Log, NullLogger<PostgresOrchestrationState>.Instance);
+            fx.DataSource, fx.Log);
         _orchestrator = new Orchestrator(
             _state, _log, _log, Options.Create(new OrchestrationOptions
             {
