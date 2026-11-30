@@ -3,7 +3,7 @@
  * Communication-channel MCP server (the agent's ONE channel to the Orchestrator/User).
  *
  * Exposes ONLY the communication tools the agent's agent.json manifest lists (intersection
- * with the fixed 11-name vocabulary of docs/flows/tools.md — context tools are served by
+ * with the fixed 12-name vocabulary of docs/flows/tools.md — context tools are served by
  * other MCP servers, unknown manifest names are ignored). The server is "mute": a call is a
  * signal — it talks to nothing and publishes nothing to GitHub (publication is the
  * Orchestrator's act). Every argument payload is validated with zod against the tools.md
