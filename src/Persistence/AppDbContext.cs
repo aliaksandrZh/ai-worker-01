@@ -116,6 +116,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.HasIndex(x => x.WorkflowId).HasDatabaseName("ix_events_workflow");
             entity.HasIndex(x => x.TaskId).HasDatabaseName("ix_events_task");
             entity.HasIndex(x => x.RunId).HasDatabaseName("ix_events_run");
+            // ux_events_type_event_id ((payload ->> 'eventId')) is an expression index the Fluent API
+            // cannot declare; it lives only in the raw SQL of the initial migration. EF diffs models,
+            // not the live schema, so it must not be added to the snapshot by hand.
+
             entity.HasOne<WorkflowEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.WorkflowId)
