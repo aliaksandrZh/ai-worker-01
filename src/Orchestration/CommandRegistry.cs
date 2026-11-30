@@ -11,6 +11,7 @@ public static class CommandRegistry
 {
     public static readonly IReadOnlyDictionary<string, string> CommandToTaskType = new Dictionary<string, string>
     {
+        ["triage"] = TaskTypes.Triage,
         ["plan"] = TaskTypes.Plan,
         ["code"] = TaskTypes.Implement,
         ["review"] = TaskTypes.Review,
@@ -34,6 +35,7 @@ public static class CommandRegistry
     /// <summary>Agent profile per flow stage (the container's agent).</summary>
     public static string ProfileFor(string taskType) => taskType switch
     {
+        TaskTypes.Triage => "triage",
         TaskTypes.Plan => "planner",
         TaskTypes.Implement => "coder",
         TaskTypes.Review => "reviewer",

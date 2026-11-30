@@ -120,6 +120,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("submit_requirements",
+        """{"requirements":"## Clarified requirements"}""", nameof(RequirementsSubmitted))]
     [InlineData("request_clarification",
         """{"question":"which env?","context":"staging is ambiguous"}""", nameof(ClarificationRequested))]
     [InlineData("mcp__communication__report_blocker",
@@ -156,8 +158,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     [Fact]
     public void Map_covers_the_communication_carrier_of_the_tool_catalog()
     {
-        // the contract: agents/_runtime/tools.json carrier "communication" — eleven names;
-        // ten ride the map, report_completion is the Bridge's settle mandate (terminal route)
+        // the contract: agents/_runtime/tools.json carrier "communication" — twelve names;
+        // eleven ride the map, report_completion is the Bridge's settle mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
@@ -166,7 +168,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             .Select(t => t.Name)
             .ToHashSet();
 
-        Assert.Equal(11, documented.Count);
+        Assert.Equal(12, documented.Count);
         Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
     }
 
@@ -175,7 +177,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         // via the seatbelt: an unknown name is garbage, every mapped name is not
         foreach (var name in new[]
                  {
-                     "save_plan", "request_clarification", "report_blocker", "submit_review_comments",
+                     "submit_requirements", "save_plan", "request_clarification", "report_blocker", "submit_review_comments",
                      "request_decision", "report_bug", "report_env_issue", "request_criteria_clarification",
                      "report_tests_passed", "submit_pr_description",
                  })

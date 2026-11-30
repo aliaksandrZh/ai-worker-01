@@ -117,6 +117,12 @@ public static class ToolEventAdapter
     private static readonly IReadOnlyDictionary<string, Func<JsonElement, RunEntry, IEvent>> Map =
         new Dictionary<string, Func<JsonElement, RunEntry, IEvent>>(StringComparer.Ordinal)
         {
+            ["submit_requirements"] = (args, entry) =>
+            {
+                var p = Payload<RequirementsPayload>(args);
+                var (owner, repo, item) = Envelope(entry);
+                return new RequirementsSubmitted { Owner = owner, Repo = repo, ItemNumber = item, Requirements = p.Requirements };
+            },
             ["save_plan"] = (args, entry) =>
             {
                 var p = Payload<PlanPayload>(args);

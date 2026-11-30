@@ -4,6 +4,15 @@ using System.Text.Json;
 
 /// <summary>events.md "Agent tool events" — every communication tool call produces exactly one event.</summary>
 
+/// <summary>submit_requirements → clarified requirements are published as an issue comment.</summary>
+public sealed record RequirementsSubmitted : RepositoryEvent
+{
+    public required long ItemNumber { get; init; }
+    public required string Requirements { get; init; }
+
+    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
+}
+
 /// <summary>save_plan → the plan is published as an issue comment, approval step runs.</summary>
 public sealed record PlanSaved : RepositoryEvent
 {
@@ -121,6 +130,12 @@ public sealed record PrDescriptionSubmitted : RepositoryEvent
 // Worker's tool-event adapter (docs/run-worker.md route tool) adds the envelope from the
 // Run context and appends the typed event to the root item's stream. Required members
 // make a form that does not match the contract shape deterministic garbage at the seatbelt.
+
+/// <summary>submit_requirements args (docs/flows tools.md signature).</summary>
+public sealed record RequirementsPayload
+{
+    public required string Requirements { get; init; }
+}
 
 /// <summary>save_plan args (docs/flows tools.md signature).</summary>
 public sealed record PlanPayload

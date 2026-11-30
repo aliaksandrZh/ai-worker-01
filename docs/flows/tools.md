@@ -3,7 +3,7 @@
 > **Status: contract.** The tool set, signatures and availability below are fixed for the
 > flows rework. The machine declaration of the catalog (names, carriers, field specs) is
 > [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the eleven communication
-> tool names are the Runtime Bridge's `tool`-route vocabulary (see
+> twelve communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed
 > call and turns it into exactly one event.
 >
@@ -92,6 +92,12 @@
 - **Used by:** all agents
 - **Stage:** end of every flow
 
+### `submit_requirements`
+- **Purpose:** Submit the clarified requirements. The Orchestrator publishes them as a comment on the issue; no other flow is started.
+- **Signature:** `submit_requirements(requirements) → void`
+- **Used by:** Triage
+- **Stage:** Triage — after the user confirms the shared understanding
+
 ### `save_plan` [explicit]
 - **Purpose:** Save or update the plan: scope and acceptance criteria. The Orchestrator
   publishes the plan **as a comment in the issue** (agents never write to GitHub) and
@@ -104,8 +110,8 @@
 - **Purpose:** Request missing information from the User via the Orchestrator. Blocks the
   agent until an `@bot /resume` command resumes the flow as a new Run.
 - **Signature:** `request_clarification(question, context?) → void`
-- **Used by:** Planner
-- **Stage:** Plan — not enough information (C1)
+- **Used by:** Planner, Triage
+- **Stage:** Plan / Triage — missing information
 
 ### `report_blocker` [explicit]
 - **Purpose:** Report a blocker that the Coder cannot resolve independently: cause,
@@ -180,24 +186,25 @@ flow resumes on a user event* — but they are deliberately four separate tools,
 
 ## Tool availability per agent
 
-| Tool | Planner | Coder | Review Agent | Testing Agent |
-|---|:---:|:---:|:---:|:---:|
-| `github_issue_read` | ✅ | ✅ | ✅ | ✅ |
-| `github_comments_read` | ✅ | ✅ | ✅ | ✅ |
-| `github_pr_read` | ✅ | ✅ | ✅ | ✅ |
-| `github_pr_diff` | — | — | ✅ | — |
-| `web_search` | ✅ | ✅ | — | — |
-| `report_completion` | ✅ | ✅ | ✅ | ✅ |
-| `save_plan` | ✅ | — | — | — |
-| `request_clarification` | ✅ | — | — | — |
-| `report_blocker` | — | ✅ | — | — |
-| `submit_review_comments` | — | — | ✅ | — |
-| `request_decision` | — | — | ✅ | — |
-| `report_bug` | — | — | — | ✅ |
-| `report_env_issue` | — | — | — | ✅ |
-| `request_criteria_clarification` | — | — | — | ✅ |
-| `report_tests_passed` | — | — | — | ✅ |
-| `submit_pr_description` | — | ✅ | — | — |
+| Tool | Triage | Planner | Coder | Review Agent | Testing Agent |
+|---|:---:|:---:|:---:|:---:|:---:|
+| `github_issue_read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `github_comments_read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `github_pr_read` | — | ✅ | ✅ | ✅ | ✅ |
+| `github_pr_diff` | — | — | — | ✅ | — |
+| `web_search` | — | ✅ | ✅ | — | — |
+| `report_completion` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `submit_requirements` | ✅ | — | — | — | — |
+| `save_plan` | — | ✅ | — | — | — |
+| `request_clarification` | ✅ | ✅ | — | — | — |
+| `report_blocker` | — | — | ✅ | — | — |
+| `submit_review_comments` | — | — | — | ✅ | — |
+| `request_decision` | — | — | — | ✅ | — |
+| `report_bug` | — | — | — | — | ✅ |
+| `report_env_issue` | — | — | — | — | ✅ |
+| `request_criteria_clarification` | — | — | — | — | ✅ |
+| `report_tests_passed` | — | — | — | — | ✅ |
+| `submit_pr_description` | — | — | ✅ | — | — |
 
 ## Possible consolidation
 

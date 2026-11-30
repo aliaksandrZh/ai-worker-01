@@ -47,6 +47,7 @@ flow in `waiting_for_human`; the matching user event (`@bot /resume` command /
 
 | Event | Produced by tool | Effect |
 |---|---|---|
+| `requirements_submitted` | `submit_requirements` | publishes the clarified requirements as an issue comment; the standalone Triage task completes without starting another flow |
 | `plan_saved` | `save_plan` | publishes the plan as a comment in the issue, runs the approval step |
 | `clarification_requested` | `request_clarification` | `waiting_for_human`, routes the answer back to the Planner |
 | `blocker_reported` | `report_blocker` | `waiting_for_human` |
@@ -73,6 +74,8 @@ key, riding the root item's stream.
 Labels are never written — AI-scope labels are read-only triggers.
 
 ## Run lifecycle events
+
+Triage is a standalone command-triggered task: its completion publishes the clarified requirements and does not schedule another flow stage.
 
 Every accepted event that needs agent work — a `user_command`, a resuming
 `@bot /resume` command or `user_decision`, `pr_updated`, a converging board/label trigger, a chaining

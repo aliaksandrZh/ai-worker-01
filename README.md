@@ -42,7 +42,7 @@ One comment travels like this:
 
 1. **Trigger** — GithubSync pulls the configured repos (cursor-diff, no webhooks, tombstones
    for deletions) and detects triggers **at the edge**: a bot-mention slash command
-   (`/plan`, `/code`, …), an AI-scope label (`AI:Plan`/`AI:Code`/`AI:Review`/`AI:Test`), or a
+   (`/triage`, `/plan`, `/code`, …), an AI-scope label (`AI:Plan`/`AI:Code`/`AI:Review`/`AI:Test`), or a
    board-column transition configured in `deploy/config/projects.yaml`. The author's
    permission travels in the `user_command` payload (ADR-0006) — the Orchestrator has zero
    GitHub knowledge. Review-loop caps and re-run rules are Orchestrator/board policy, not
@@ -57,7 +57,7 @@ One comment travels like this:
    by `clone_mode`: plain / fix-round branch / pinned review).
 4. **Execute** — the Runtime Bridge launches pi in `--mode rpc` and streams. Agents do
    their work with read-only GitHub tools + built-in file/git capabilities and talk back
-   **only through communication tools** (`save_plan`, `report_blocker`,
+   **only through communication tools** (`submit_requirements`, `save_plan`, `report_blocker`,
    `submit_review_comments`, `submit_pr_description`, `report_tests_passed`,
    `report_completion`, …): each observed, error-free call becomes exactly one `tool`
    callback → one typed event on the root item's stream (dedup by deterministic `eventId`;
