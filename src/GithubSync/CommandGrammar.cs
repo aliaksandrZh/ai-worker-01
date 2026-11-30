@@ -20,20 +20,19 @@ public static partial class CommandGrammar
     [GeneratedRegex("`[^`]*`")]
     private static partial Regex InlineCodeSpanRegex();
 
-    [GeneratedRegex(@"^\s*(?<mention>\S+)\s+/(?<command>\S+)(?<trailing>.*)$")]
+    [GeneratedRegex(@"^(?<prefix>.*?)(?<mention>\S+)\s+/(?<command>\S+)(?<trailing>.*)$")]
     private static partial Regex DirectiveRegex();
 
-    /// <summary>Every directive line of the comment, in order. The bot login must appear in
-    /// the FIRST non-empty line (the comment is addressed to the bot) — a login arriving
-    /// later, on a comment that does not open with it, is not a directive.</summary>
+    /// <summary>Every directive line of the comment, in order. A directive line is any
+    /// non-empty line outside code fences and blockquotes that carries the bot login
+    /// (word-bounded) and matches the directive regex — text may precede the mention, but
+    /// the command token must follow it; lines without the login are context.</summary>
     public static IReadOnlyList<Parsed> ParseAll(string body, string botLogin)
     {
         var masked = InlineCodeSpanRegex().Replace(body, m => new string(' ', m.Length));
         var lines = masked.Split('\n');
 
         var inFence = false;
-        var firstLine = (string?)null;
-        var mentionSeen = false;
         var commands = new List<Parsed>();
 
         foreach (var raw in lines)
@@ -51,17 +50,11 @@ public static partial class CommandGrammar
             if (string.IsNullOrWhiteSpace(line))
                 continue;
 
-            if (firstLine is null)
-            {
-                firstLine = line;
-                mentionSeen = ContainsLogin(line, botLogin);
-                if (!mentionSeen)
-                    break; // the first non-empty line is what matters — not addressed to the bot
-            }
-            else if (!ContainsLogin(line, botLogin))
-            {
+            if (line.TrimStart().StartsWith('>'))
+                continue; // blockquote is not a directive
+
+            if (!ContainsLogin(line, botLogin))
                 continue; // a non-directive line (e.g. a paragraph under /plan) — not a command
-            }
 
             var match = DirectiveRegex().Match(line);
             if (!match.Success || !match.Groups["mention"].Value.Contains(botLogin, StringComparison.Ordinal))

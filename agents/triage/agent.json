@@ -2,7 +2,8 @@
   "name": "triage",
   "clone_mode": "none",
   "tools": ["issue_read", "report_completion", "request_clarification", "submit_requirements"],
-  "prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",
+  "system_prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",
+  "initial_prompt": "/opt/pi-agent/profile/INITIAL_PROMPT.md",
   "forward_progress_events": [],
   "resources": { "cpu": 2.0, "memory": "2GiB" }
 }

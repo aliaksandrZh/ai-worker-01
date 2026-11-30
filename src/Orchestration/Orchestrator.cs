@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PiAgent.Events;
@@ -731,6 +733,9 @@ public sealed class Orchestrator(
     /// failed before provisioning, deterministically, and a GitHub comment would only feed the
     /// poller's resume loop (docs/incident-2026-11-26-follow-ups.md Block 2.2.1).
     /// </summary>
+    private static string Sha256(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
     private static bool IsImageMissingCause(string? cause) =>
         cause is not null && cause.StartsWith("image missing", StringComparison.Ordinal);
 
@@ -744,7 +749,9 @@ public sealed class Orchestrator(
             WorkflowId = workflow.Id,
             TaskId = sourceEvent?.TaskId,
             RunId = sourceEvent?.RunId,
-            IdempotencyKey = $"notification:{workflow.Id}:{body}",
+            // the body is free text and can exceed the b-tree index limit (2704 bytes),
+            // which would fail the marker insert and replay the publish on every retry
+            IdempotencyKey = $"notification:{workflow.Id}:{Sha256(body)}",
             Body = body,
         }, uow.Events, ct);
 
@@ -758,7 +765,7 @@ public sealed class Orchestrator(
             Repo = repo,
             EntityNumber = itemNumber,
             WorkflowId = workflowId,
-            IdempotencyKey = $"rejected:{owner}/{repo}#{itemNumber}:{reason}",
+            IdempotencyKey = $"rejected:{owner}/{repo}#{itemNumber}:{Sha256(reason)}",
             Body = $"command rejected: {reason}",
         }, uow.Events, ct);
     }

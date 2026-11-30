@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace PiAgent.Events.Delivery;
 
@@ -49,6 +50,14 @@ public sealed class EventConsumerRunner<TConsumer>(
                             consumer.Name, claimed.Event.GetType().Name);
                         await queue.PoisonAsync(claimed.Id, ex.ToString(), stoppingToken);
                     }
+                    catch (PostgresException ex) when (IsPermanentSqlState(ex.SqlState))
+                    {
+                        // retrying a permanent SQL failure re-runs side effects already done
+                        // (e.g. a GitHub comment published before the marker insert failed)
+                        logger.LogError(ex, "consumer {consumer} poisoned {event} on permanent SQL error",
+                            consumer.Name, claimed.Event.GetType().Name);
+                        await queue.PoisonAsync(claimed.Id, ex.ToString(), stoppingToken);
+                    }
                     catch (Exception ex)
                     {
                         logger.LogWarning(ex, "consumer {consumer} failed {event} (attempt {attempt})",
@@ -72,4 +81,13 @@ public sealed class EventConsumerRunner<TConsumer>(
                 await Task.Delay(interval, stoppingToken);
         }
     }
+
+    /// <summary>SQLSTATE classes that will fail identically on every retry:
+    /// data exception, constraint violation, syntax/undefined, program limit
+    /// (e.g. "index row size exceeds btree maximum"), feature not supported.
+    /// Connection and serialization classes (08, 40, 53, 55, 57) stay retryable.</summary>
+    private static bool IsPermanentSqlState(string sqlState) =>
+        sqlState.StartsWith("22") || sqlState.StartsWith("23") ||
+        sqlState.StartsWith("42") || sqlState.StartsWith("54") ||
+        sqlState.StartsWith("0A");
 }

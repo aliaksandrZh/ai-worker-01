@@ -1,6 +1,6 @@
 FROM agent-runtime-base:latest
 
-COPY agent.json profile.yaml APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
+COPY agent.json profile.yaml APPEND_SYSTEM.md INITIAL_PROMPT.md settings.json models.json /opt/pi-agent/profile/
 COPY skills/ /opt/pi-agent/profile/skills/
 RUN node /opt/agent-runtime/communication-channel/dist/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
