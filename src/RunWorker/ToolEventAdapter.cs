@@ -16,7 +16,7 @@ public sealed record ToolCallback(string EventId, string ToolName, JsonElement A
 
 /// <summary>
 /// The static tool→event map (docs/run-worker.md "Communication tool callbacks (route
-/// tool)"): each of the ten payload-carrying communication tools of docs/flows/tools.md
+/// tool)"): each of the eleven payload-carrying communication tools of docs/flows/tools.md
 /// translates into exactly one typed event — the payload record from the call's args plus
 /// the envelope from the Run context — appended to the root item's stream (not Global).
 /// The agent's tool manifest is not dragged into .NET: the map is contract-checked

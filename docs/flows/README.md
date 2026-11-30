@@ -4,7 +4,7 @@
 > ([tools.md](tools.md)), and the events that drive them ([events.md](events.md)).
 > Triage is a standalone, command-triggered flow; it does not enter the fixed **plan → development → review → testing** pipeline. Review and fixing may
 > cycle — a round cap exists, the Orchestrator owns it, and it is not modeled in the
-> diagrams. The component that drives all four flows is described in
+> diagrams. The component that drives all flows is described in
 > [../orchestrator.md](../orchestrator.md).
 
 | # | Flow | Agent | Doc | Entry | Exit signal |
