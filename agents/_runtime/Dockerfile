@@ -3,7 +3,7 @@
 # zod inlined, no runtime dependencies), the ONE shared entry, and the tool set every agent
 # carries (git, ripgrep, distro Python). Agent profiles are slim layers over this base: their
 # delta is data (agent.json + the prompt) plus coder's heavy toolchain. Per-agent mcp.json is
-# generated at build from agent.json by the generator baked below (dist/generate-mcpjson.mjs).
+# generated at build from agent.json by the generator baked below (mcp/generate-mcpjson.mjs).
 # Non-root posture: the base stays root — each profile layer bakes its profile files, chowns
 # /opt/pi-agent/profile and drops to USER node.
 ARG PI_VERSION=1.6.0
@@ -14,14 +14,14 @@ ARG GH_MCP_VERSION=v2.2.0
 # mcp.json (GITHUB_TOOLS — the server refuses unknown names at startup, fail-closed).
 FROM ghcr.io/github/github-mcp-server:${GH_MCP_VERSION} AS gh-mcp
 
-# Builder: the MCP server bundle (npm ci + npm run build; the generator CLI is
-# bundled too so profile builds never need node_modules in the final image).
-FROM node:24-bookworm-slim AS channel-build
-COPY communication-channel/package.json communication-channel/package-lock.json /build/channel/
-COPY tools.json /build/tools.json
-WORKDIR /build/channel
+# Builder: the MCP server and its manifest generator. Both are bundled so profile builds
+# never need node_modules in the final image.
+FROM node:24-bookworm-slim AS runtime-build
+COPY package.json package-lock.json /build/runtime/
+COPY tools.json /build/runtime/tools.json
+WORKDIR /build/runtime
 RUN npm ci
-COPY communication-channel/src /build/channel/src
+COPY src/mcp /build/runtime/src/mcp
 RUN npm run build
 
 FROM node:24-bookworm-slim
