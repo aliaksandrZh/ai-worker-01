@@ -36,7 +36,7 @@ Outside `src/` (repo root):
 | path | what |
 |---|---|
 | `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json`, `routing.json`, `projects.json` (`//` comments allowed) — mounted read-only at the config root |
-| `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge modules, the communication-channel server, the ONE entry, the base Dockerfile |
+| `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
 
@@ -110,7 +110,7 @@ task build-agents          # agent-runtime-base:latest, then agent-<profile>:lat
 ```
 
 The shared runtime is assembled once as `agent-runtime-base` from `agents/_runtime/`
-(pinned pi + bridge + the communication-channel bundle built at image build + the ONE
+(pinned pi + Bridge + MCP bundle built at image build + the ONE
 entry; OCI label `pi.version`). Each profile is a slim layer over it: `agent.json` + the
 baked prompt (+ the .NET SDK for the coder); `mcp.json` is generated from the manifest at
 build. The stub agent (also on the base) drives the failure/human levers

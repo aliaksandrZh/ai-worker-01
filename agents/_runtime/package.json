@@ -1,0 +1,15 @@
+{
+  "name": "agent-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared runtime for Pi agents: Runtime Bridge and communication MCP server.",
+  "type": "module",
+  "scripts": {
+    "build": "mkdir -p dist/mcp && esbuild src/mcp/server.mjs --bundle --format=esm --platform=node --outfile=dist/mcp/server.mjs && esbuild src/mcp/generate-mcpjson.mjs --bundle --format=esm --platform=node --outfile=dist/mcp/generate-mcpjson.mjs",
+    "test": "node --test test/bridge/*.test.mjs test/mcp/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "zod": "^3.24.0"
+  }
+}

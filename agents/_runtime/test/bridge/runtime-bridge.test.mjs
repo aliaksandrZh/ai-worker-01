@@ -1,8 +1,8 @@
 /**
  * Node test suite for the Runtime Bridge + stub agent. The shared bridge source lives at
- * * agents/_runtime/bridge/ (single copy, merged into every profile's pinned build snapshot — see
+ * agents/_runtime/src/bridge/ is merged into every profile's pinned build snapshot — see
  * ConfigSnapshotBuilder); the stub CLI it drives stays baked in the stub profile. Runs with:
- *   node --test agents/_runtime/bridge/runtime-bridge.test.mjs
+ *   node --test agents/_runtime/test/bridge/runtime-bridge.test.mjs
  * (no npm dependencies)
  */
 import test from "node:test";
@@ -12,16 +12,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSy
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { EventMapper, isSuccessfulToolEnd, normalizeToolName } from "./events.mjs";
-import { openSpool } from "./spool.mjs";
-import { RpcCorrelator, promptDisposition } from "./rpc.mjs";
-import { openLogs } from "./logs.mjs";
-import { Trio } from "./logs.mjs";
-import { completionNudgePrompt, renderPrompt } from "./prompt.mjs";
-import { completedTerminal, gitFacts } from "./terminal.mjs";
+import { EventMapper, isSuccessfulToolEnd, normalizeToolName } from "../../src/bridge/events.mjs";
+import { openSpool } from "../../src/bridge/spool.mjs";
+import { RpcCorrelator, promptDisposition } from "../../src/bridge/rpc.mjs";
+import { openLogs } from "../../src/bridge/logs.mjs";
+import { Trio } from "../../src/bridge/logs.mjs";
+import { completionNudgePrompt, renderPrompt } from "../../src/bridge/prompt.mjs";
+import { completedTerminal, gitFacts } from "../../src/bridge/terminal.mjs";
 
 // The stub CLI lives in the stub profile (only agent that bakes it); cross-reference kept explicit.
-const AGENT = fileURLToPath(new URL("../../stub/stub-agent/pi-stub.mjs", import.meta.url));
+const AGENT = fileURLToPath(new URL("../../../stub/stub-agent/pi-stub.mjs", import.meta.url));
 
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -534,7 +534,7 @@ test("stub agent crash behavior: fail reports an error line and exits non-zero",
 
 // ---- graceful stop ----
 
-import { cancelledTerminal, listChildPids } from "./stop.mjs";
+import { cancelledTerminal, listChildPids } from "../../src/bridge/stop.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { dirname } from "node:path";
@@ -656,7 +656,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   const port = fake.server.address().port;
 
   const bridge = spawn(process.execPath, [
-    fileURLToPath(new URL("./bridge.mjs", import.meta.url)),
+    fileURLToPath(new URL("../../src/bridge/bridge.mjs", import.meta.url)),
   ], {
     env: {
       ...process.env,
@@ -723,7 +723,7 @@ function spawnE2eBridge({ runId, dirs, port, behavior, forwardEvents = [],
                           manifest, extraEnv = {} }) {
   writeFileSync(join(dirs.profileDir, "agent.json"),
     JSON.stringify(manifest ?? { name: "stub", forward_progress_events: forwardEvents, tools }));
-  return spawn(process.execPath, [fileURLToPath(new URL("./bridge.mjs", import.meta.url))], {
+  return spawn(process.execPath, [fileURLToPath(new URL("../../src/bridge/bridge.mjs", import.meta.url))], {
     env: {
       ...process.env,
       PI_RUN_ID: runId,
@@ -1168,7 +1168,7 @@ test("bridge MCP probe: a failed server fails the run before the task prompt, wi
   const port = fake.server.address().port;
 
   const bridge = spawn(process.execPath, [
-    fileURLToPath(new URL("./bridge.mjs", import.meta.url)),
+    fileURLToPath(new URL("../../src/bridge/bridge.mjs", import.meta.url)),
   ], {
     env: {
       ...process.env,

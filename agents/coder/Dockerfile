@@ -32,9 +32,9 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
 
 COPY agent.json APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
 COPY git-credential-pat-file /usr/local/bin/git-credential-pat-file
-RUN node /opt/agent-runtime/communication-channel/dist/generate-mcpjson.mjs \
+RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
-      --bundle /opt/agent-runtime/communication-channel/dist/server.mjs \
+      --bundle /opt/agent-runtime/mcp/server.mjs \
       --manifest-arg /opt/pi-agent/profile/agent.json \
       -o /opt/pi-agent/profile/mcp.json
 
