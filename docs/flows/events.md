@@ -49,7 +49,7 @@ flow in `waiting_for_human`; the matching user event (`@bot /resume` command /
 |---|---|---|
 | `requirements_submitted` | `submit_requirements` | publishes the clarified requirements as an issue comment; the standalone Triage task completes without starting another flow |
 | `plan_saved` | `save_plan` | publishes the plan as a comment in the issue, runs the approval step |
-| `clarification_requested` | `request_clarification` | `waiting_for_human`, routes the answer back to the Planner |
+| `clarification_requested` | `request_clarification` | `waiting_for_human`, resumes the parked Planner or Triage Task |
 | `blocker_reported` | `report_blocker` | `waiting_for_human` |
 | `review_comments_submitted` | `submit_review_comments` | publishes the comments to the PR, starts a fixing Coder Run |
 | `review_decision_requested` | `request_decision` | `waiting_for_human` |
