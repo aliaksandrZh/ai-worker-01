@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events;
@@ -19,32 +18,9 @@ public sealed class RunRegistryStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly NpgsqlDataSource _dataSource;
-    private readonly ILogger<RunRegistryStore> _logger;
-
-    public RunRegistryStore(IOptions<EventLogOptions> options, ILogger<RunRegistryStore> logger)
+    public RunRegistryStore(IOptions<EventLogOptions> options)
     {
         _dataSource = NpgsqlDataSource.Create(options.Value.ConnectionString);
-        _logger = logger;
-    }
-
-    /// <summary>Idempotent bootstrap DDL. The FK target `orch_run` is the Orchestrator
-    /// module's table — its store bootstraps first (SchemaBootstrap order in the app host).
-    /// A row is never deleted: finished_at marks the run settled, null keeps it in flight.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct = default)
-    {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS run_container (
-                run_id         bigint PRIMARY KEY REFERENCES orch_run(id),
-                container_id   text   NOT NULL,
-                callback_token text   NOT NULL,
-                workflow_id    bigint NOT NULL,
-                started_at     timestamptz NOT NULL,
-                finished_at    timestamptz
-            );
-            """;
-        await using var cmd = _dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-        _logger.LogInformation("run container registry schema ensured");
     }
 
     /// <summary>The provisioning fact: the run's container exists and carries the token.

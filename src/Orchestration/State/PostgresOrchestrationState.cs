@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
@@ -18,14 +17,12 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly EventQueueStore _eventStore;
-    private readonly ILogger<PostgresOrchestrationState> _logger;
 
     public PostgresOrchestrationState(
-        NpgsqlDataSource dataSource, EventQueueStore eventStore, ILogger<PostgresOrchestrationState> logger)
+        NpgsqlDataSource dataSource, EventQueueStore eventStore)
     {
         _dataSource = dataSource;
         _eventStore = eventStore;
-        _logger = logger;
     }
 
     public IOrchestrationUnitOfWorkFactory Factory => _factory ??= new PgFactory(this);
@@ -54,50 +51,6 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             await Transaction.DisposeAsync();
             await Connection.DisposeAsync();
         }
-    }
-
-    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct)
-    {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS orch_workflow (
-                id             bigserial PRIMARY KEY,
-                owner          text   NOT NULL,
-                repo           text   NOT NULL,
-                item_number    bigint NOT NULL,
-                node_id        text,
-                status         text   NOT NULL,
-                plan_approved  boolean NOT NULL DEFAULT false,
-                review_rounds  int    NOT NULL DEFAULT 0,
-                agent_branch   text,
-                head_sha       text,
-                head_pr_number bigint,
-                created_at     timestamptz NOT NULL DEFAULT now(),
-                UNIQUE (owner, repo, item_number)
-            );
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS agent_branch text;
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS head_sha text;
-            ALTER TABLE orch_workflow ADD COLUMN IF NOT EXISTS head_pr_number bigint;
-            CREATE TABLE IF NOT EXISTS orch_task (
-                id          bigserial PRIMARY KEY,
-                workflow_id bigint NOT NULL REFERENCES orch_workflow,
-                seq         int    NOT NULL,
-                type        text   NOT NULL,
-                status      text   NOT NULL,
-                created_at  timestamptz NOT NULL DEFAULT now(),
-                UNIQUE (workflow_id, seq)
-            );
-            CREATE TABLE IF NOT EXISTS orch_run (
-                id         bigserial PRIMARY KEY,
-                task_id    bigint NOT NULL REFERENCES orch_task,
-                status     text   NOT NULL,
-                input      jsonb  NOT NULL,
-                created_at timestamptz NOT NULL DEFAULT now()
-            );
-            """;
-        await using var cmd = _dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-        _logger.LogInformation("orchestration schema ensured");
     }
 
     private async Task<T> QueryRequiredAsync<T>(IOrchestrationUnitOfWork uow, string sql, Action<NpgsqlParameterCollection> bind,

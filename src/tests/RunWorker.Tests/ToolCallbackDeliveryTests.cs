@@ -36,7 +36,6 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
     private async Task ResetAsync()
     {
         await _fx.ResetCoreAsync();
-        await RunContainerSchema.EnsureAsync(_fx);
         await RunContainerSchema.ResetAsync(_fx);
         await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3);
     }

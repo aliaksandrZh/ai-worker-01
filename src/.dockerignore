@@ -9,6 +9,8 @@
 !PiAgent.slnx
 !Platform/
 !Platform/**
+!Persistence/
+!Persistence/**
 !Events/
 !Events/**
 !Orchestration/

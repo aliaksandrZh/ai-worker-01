@@ -1,10 +1,8 @@
 name: pi-agent-control-plane
 
-# Event-driven composition (ADR-0002..0006): postgres → app-host (the single long-running
-# service: EventLog + Orchestrator + Publisher + GithubSync + RunWorker consumers, gated by
-# the Workers: section) + the observability stack.
-# Schema is owned by the modules' idempotent bootstrap DDL (EnsureSchemaAsync at startup) —
-# no migrator step. PostgreSQL additionally published on 127.0.0.1 only, for local pgAdmin.
+# Event-driven composition (ADR-0002..0006): postgres → one-shot migrator → app-host
+# (the single long-running service with all EventLog consumers) + the observability stack.
+# PostgreSQL is additionally published on 127.0.0.1 only, for local pgAdmin.
 
 services:
   postgres:
@@ -24,6 +22,18 @@ services:
       timeout: 3s
       retries: 12
       start_period: 5s
+
+  migrator:
+    build:
+      context: ../src
+      dockerfile: Dockerfile
+      args: { SERVICE: Migrator }
+    restart: "no"
+    environment:
+      ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:-pi_agent};Username=${POSTGRES_USER:-pi_agent};Password=${POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   app-host:
     build:
@@ -72,6 +82,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz"]
       interval: 10s

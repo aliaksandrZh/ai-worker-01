@@ -29,19 +29,7 @@ public sealed class PostgresPublishMarkerStore(NpgsqlDataSource dataSource, ILog
         logger.LogDebug("publish marker {key} written", idempotencyKey);
     }
 
-    /// <summary>Idempotent DDL for the marker table.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct)
-    {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS publish_marker (
-                key          text PRIMARY KEY,
-                published_at timestamptz NOT NULL DEFAULT now()
-            );
-            """;
-        await using var cmd = dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
+    /// <summary>Fallback transaction used for standalone marker inserts.</summary>
     private sealed class NullEventTransaction : IEventTransaction
     {
         public static readonly NullEventTransaction Instance = new();

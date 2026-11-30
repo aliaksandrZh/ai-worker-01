@@ -9,7 +9,7 @@
 > The transport is a **Postgres Event Log** (`docs/eventlog.md`): at-least-once, per-stream
 > order, visibility timeout, dead-letter. Agents read GitHub themselves and communicate
 > only through **communication tools** — each call is exactly one event; the schema is
-> owned by modules' idempotent bootstrap DDL. Flow docs: `docs/flows/`; component
+> owned centrally by `PiAgent.Persistence` and evolved through EF Core migrations. Flow docs: `docs/flows/`; component
 > contracts: `docs/{orchestrator,eventlog,run-worker,publisher,github-sync}.md`.
 
 A control plane that runs specialized pi coding agents on GitHub Issues and Pull Requests: users
@@ -80,7 +80,7 @@ See `src/README.md` for the full walkthrough; the short version:
 mkdir -p secrets               # sync PAT: its login must equal github.bot_login
 printf '<pat>' > secrets/github-sync-pat.txt
 printf '<write-pat>' > secrets/github-write-pat.txt
-task stack                     # postgres + app-host (bootstrap DDL at startup) + logging stack
+task stack                     # postgres + one-shot migrator + app-host + logging stack
 task build-agents              # agent-runtime-base + agent-<profile>:latest (idempotent)
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 ```

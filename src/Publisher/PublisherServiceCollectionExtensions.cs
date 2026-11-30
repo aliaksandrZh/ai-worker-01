@@ -43,15 +43,6 @@ public static class PublisherServiceCollectionExtensions
         services.AddSingleton<PublisherConsumer>();
         services.AddSingleton<IEventConsumer>(sp => sp.GetRequiredService<PublisherConsumer>());
         services.AddHostedService<EventConsumerRunner<PublisherConsumer>>();
-        services.AddHostedService<PublisherSchemaBootstrap>();
         return services;
     }
-}
-
-/// <summary>Idempotent marker-table DDL before the consumer starts.</summary>
-internal sealed class PublisherSchemaBootstrap(PostgresPublishMarkerStore markers) : IHostedService
-{
-    public Task StartAsync(CancellationToken cancellationToken) => markers.EnsureSchemaAsync(cancellationToken);
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

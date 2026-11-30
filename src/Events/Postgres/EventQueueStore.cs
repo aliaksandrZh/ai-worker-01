@@ -22,56 +22,6 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         _logger = logger;
     }
 
-    /// <summary>Idempotent bootstrap DDL; safe to call on every host start.</summary>
-    public async Task EnsureSchemaAsync(CancellationToken ct)
-    {
-        const string ddl = """
-            CREATE TABLE IF NOT EXISTS events (
-                id            bigserial PRIMARY KEY,
-                stream        text        NOT NULL,
-                type          text        NOT NULL,
-                payload       jsonb       NOT NULL,
-                not_before    timestamptz,
-                created_at    timestamptz NOT NULL DEFAULT now(),
-                processed_at  timestamptz,
-                claimed_until timestamptz,
-                attempts      int         NOT NULL DEFAULT 0,
-                workflow_id   bigint REFERENCES orch_workflow(id) ON DELETE RESTRICT,
-                task_id       bigint REFERENCES orch_task(id) ON DELETE RESTRICT,
-                run_id        bigint REFERENCES orch_run(id) ON DELETE RESTRICT,
-                causation_id  bigint
-            );
-            CREATE INDEX IF NOT EXISTS ix_events_claim
-                ON events (stream, id) WHERE processed_at IS NULL;
-            -- callback dedup (docs/run-worker.md): only rows carrying the Bridge's
-            -- deterministic eventId participate; other types keep NULL keys (never equal).
-            CREATE UNIQUE INDEX IF NOT EXISTS ux_events_type_event_id
-                ON events (type, (payload->>'eventId'));
-            -- Correlation metadata is stored in dedicated columns, not in the JSON payload.
-            CREATE INDEX IF NOT EXISTS ix_events_workflow ON events (workflow_id);
-            CREATE INDEX IF NOT EXISTS ix_events_task     ON events (task_id);
-            CREATE INDEX IF NOT EXISTS ix_events_run      ON events (run_id);
-            CREATE TABLE IF NOT EXISTS dead_letter (
-                id          bigserial PRIMARY KEY,
-                stream      text   NOT NULL,
-                type        text   NOT NULL,
-                payload     jsonb  NOT NULL,
-                attempts    int    NOT NULL,
-                last_error  text,
-                dead_at     timestamptz NOT NULL DEFAULT now(),
-                workflow_id bigint REFERENCES orch_workflow(id) ON DELETE RESTRICT,
-                task_id     bigint REFERENCES orch_task(id) ON DELETE RESTRICT,
-                run_id      bigint REFERENCES orch_run(id) ON DELETE RESTRICT
-            );
-            CREATE INDEX IF NOT EXISTS ix_dead_letter_workflow ON dead_letter (workflow_id);
-            CREATE INDEX IF NOT EXISTS ix_dead_letter_task     ON dead_letter (task_id);
-            CREATE INDEX IF NOT EXISTS ix_dead_letter_run      ON dead_letter (run_id);
-            """;
-        await using var cmd = _dataSource.CreateCommand(ddl);
-        await cmd.ExecuteNonQueryAsync(ct);
-        _logger.LogInformation("event log schema ensured");
-    }
-
     // ---- producer side ---------------------------------------------------------
 
     public async Task<long> AppendAsync<TEvent>(TEvent evt, CancellationToken ct) where TEvent : IEvent

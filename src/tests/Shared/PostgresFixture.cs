@@ -1,10 +1,12 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
-using PiAgent.Orchestration.State.Postgres;
+using PiAgent.Persistence;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -13,7 +15,7 @@ namespace PiAgent.Tests.Postgres;
 /// <summary>
 /// The EventLog contract against the real Postgres adapter — there is no second
 /// (in-memory) implementation to keep in parity. One container per test assembly
-/// (shared through the collection fixture); schemas bootstrap once, tables truncate
+/// (shared through the collection fixture); migrations apply once, tables truncate
 /// between tests. Compiled into every test assembly that drives the log.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
@@ -22,6 +24,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public EventQueueStore Log { get; private set; } = null!;
     public NpgsqlDataSource DataSource { get; private set; } = null!;
+    public IDbContextFactory<AppDbContext> ContextFactory { get; private set; } = null!;
 
     /// <summary>The container's real connection string — NpgsqlDataSource.ConnectionString
     /// masks the password, so stores building their own data source take this one.</summary>
@@ -35,26 +38,20 @@ public sealed class PostgresFixture : IAsyncLifetime
         Log = new EventQueueStore(
             Options.Create(new EventLogOptions { ConnectionString = _container.GetConnectionString() }),
             NullLogger<EventQueueStore>.Instance);
-        var orchestration = new PostgresOrchestrationState(
-            DataSource, Log, NullLogger<PostgresOrchestrationState>.Instance);
-        await orchestration.EnsureSchemaAsync(CancellationToken.None);
-        await Log.EnsureSchemaAsync(CancellationToken.None);
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(ConnectionString)
+            .Options;
+        ContextFactory = new PooledDbContextFactory<AppDbContext>(options);
+        await using var context = await ContextFactory.CreateDbContextAsync();
+        await context.Database.MigrateAsync();
     }
 
-    /// <summary>Clean slate for the next test: the log and, when its schema exists, the
-    /// publisher markers. Orchestration tables are the orchestration tests' own business
-    /// (their schema, their reset).</summary>
+    /// <summary>Reset event and publisher rows between tests. Orchestration tests reset
+    /// their workflow, task, run, and run-container rows separately.</summary>
     public async Task ResetCoreAsync(CancellationToken ct = default)
     {
-        await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter RESTART IDENTITY");
+        await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter, publish_marker RESTART IDENTITY");
         await cmd.ExecuteNonQueryAsync(ct);
-
-        await using var probe = DataSource.CreateCommand("SELECT to_regclass('publish_marker')::text");
-        if (await probe.ExecuteScalarAsync(ct) is string { Length: > 0 })
-        {
-            await using var marker = DataSource.CreateCommand("TRUNCATE publish_marker RESTART IDENTITY");
-            await marker.ExecuteNonQueryAsync(ct);
-        }
     }
 
     public async Task SeedCorrelationAsync(long workflowId, long taskId, long runId, CancellationToken ct = default)

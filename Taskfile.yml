@@ -2,10 +2,13 @@ version: 3
 
 tasks:
   stack:
-    desc: 'Run the pi-agent control plane (postgres, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
+    desc: 'Run the pi-agent control plane (postgres, one-shot migrator, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up migrator
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
 
   stack-rebuild:
     desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task stack` after)
@@ -30,7 +33,7 @@ tasks:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d postgres --wait
 
   dev-app:
-    desc: Run the app host on the host (schema is bootstrapped idempotently at startup)
+    desc: Run the app host on the host (apply EF migrations first)
     deps: [dev-db]
     env:
       ConnectionStrings__DefaultDb: Host=localhost;Database=pi_agent;Username=pi_agent;Password=change-me
@@ -45,6 +48,7 @@ tasks:
       Workers__GithubSync__Enabled: "true"
       Workers__RunWorker__Enabled: "false"
     cmds:
+      - dotnet run --project src/Hosts/Migrator --no-launch-profile
       - dotnet run --project src/Hosts/AppHost --no-launch-profile
 
   build-agents:

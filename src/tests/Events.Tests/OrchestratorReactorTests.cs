@@ -30,7 +30,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         _fx = fx;
         _log = fx.Log;
         _state = new PostgresOrchestrationState(
-            fx.DataSource, fx.Log, NullLogger<PostgresOrchestrationState>.Instance);
+            fx.DataSource, fx.Log);
         _orchestrator = new Orchestrator(
             _state, _log, _log, Options.Create(new OrchestrationOptions
             {
@@ -44,11 +44,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await _state.EnsureSchemaAsync(CancellationToken.None);
         await _fx.ResetCoreAsync();
         // the state machine's tables too — a previous test's workflow must not survive
         await using var cmd = _fx.DataSource.CreateCommand(
-            "TRUNCATE events, dead_letter, orch_run, orch_task, orch_workflow RESTART IDENTITY");
+            "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY");
         await cmd.ExecuteNonQueryAsync();
     }
 
