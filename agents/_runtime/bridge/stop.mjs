@@ -19,16 +19,19 @@ export const SIGTERM_GRACE_MS = 5_000;
 
 /**
  * Builds the terminal `cancelled` spool entry (step 7). Deterministic id, scoped by the pi session
- * id (docs/run-session-id.md): a redelivery after a bridge restart can never duplicate (the
- * spool/runtime API both key on it), and a stale spool terminal from a previous DB lifetime of the
- * same run id gets a different id — and carries its sessionId for the worker's guard to reject.
+ * id AND the run id (docs/run-session-id.md): a redelivery after a bridge restart can never
+ * duplicate (the spool/runtime API both key on it); a stale spool terminal from a previous DB
+ * lifetime of the same run id gets a different id; and — because a continued session reuses one
+ * session id across resumed runs — the run id keeps two DIFFERENT runs' terminals distinct, so
+ * the dedup never swallows a later run's terminal as an earlier run's redelivery. The body still
+ * carries the sessionId for the worker's guard to reject foreign bodies.
  */
-export function cancelledTerminal(sessionId, reason, sessionFilePath = null) {
+export function cancelledTerminal(sessionId, runId, reason, sessionFilePath = null) {
   return {
-    id: `evt-${sessionId}-cancelled`,
+    id: `evt-${sessionId}-${runId}-cancelled`,
     route: "cancelled",
     body: {
-      eventId: `evt-${sessionId}-cancelled`,
+      eventId: `evt-${sessionId}-${runId}-cancelled`,
       occurredAt: new Date().toISOString(),
       sessionId,
       ...(reason ? { reason } : {}),
