@@ -49,7 +49,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 {
     public Type[] Consumes { get; } =
     [
-        typeof(PlanSaved), typeof(ClarificationRequested), typeof(BlockerReported),
+        typeof(RequirementsSubmitted), typeof(PlanSaved), typeof(ClarificationRequested), typeof(BlockerReported),
         typeof(ReviewDecisionRequested), typeof(EnvIssueReported), typeof(CriteriaClarificationRequested),
         typeof(ReviewCommentsSubmitted), typeof(BugReported), typeof(TestsPassed),
         typeof(ProjectItemChanged), typeof(PrUpdated), typeof(PrPublished), typeof(PublishFailed),
@@ -59,6 +59,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 
     public Task HandleAsync(IEvent evt, int attempt, long causationId, CancellationToken ct) => evt switch
     {
+        RequirementsSubmitted requirements => core.HandleRequirementsSubmittedAsync(requirements, causationId, ct),
         PlanSaved plan => core.HandlePlanSavedAsync(plan, causationId, ct),
         ReviewCommentsSubmitted comments => core.HandleReviewCommentsSubmittedAsync(comments, causationId, ct),
         BugReported bug => core.HandleBugReportedAsync(bug, causationId, ct),

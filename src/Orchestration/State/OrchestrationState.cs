@@ -26,6 +26,7 @@ public sealed record RunRow(long Id, long TaskId, string Status, RunInput Input)
 /// <summary>Task types = flow stages (docs/orchestrator.md §3).</summary>
 public static class TaskTypes
 {
+    public const string Triage = "triage";
     public const string Plan = "plan";
     public const string Implement = "implement";
     public const string Review = "review";

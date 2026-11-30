@@ -5,6 +5,7 @@
 // pipeline scenarios).
 {
   "rules": [
+    { "task_type": "triage", "profile": "triage", "priority": 1, "enabled": true },
     { "task_type": "plan", "profile": "planner", "priority": 1, "enabled": true },
     { "task_type": "implement", "profile": "coder", "priority": 1, "enabled": true },
     { "task_type": "review", "profile": "reviewer", "priority": 1, "enabled": true }
