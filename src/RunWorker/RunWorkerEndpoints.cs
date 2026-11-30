@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.DependencyInjection;
 using PiAgent.Events;
 
 namespace PiAgent.RunWorker;
@@ -16,11 +15,8 @@ public static class RunWorkerEndpoints
 {
     public static WebApplication MapAgentEventsEndpoint(this WebApplication app, RunRegistryStore store, IEventLog log)
     {
-        // .NET 10 minimal-API binding body-binds a bare ILogger parameter instead of resolving
-        // it from DI — resolve the logger from RequestServices like /readyz does.
-        app.MapPost("/events", async (HttpContext http, CancellationToken ct) =>
+        app.MapPost("/events", async (HttpContext http, ILogger logger, CancellationToken ct) =>
         {
-            var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("PiAgent.RunWorker");
             if (!http.Request.Headers.TryGetValue("X-Run-Token", out var token))
                 return Results.Unauthorized();
 
