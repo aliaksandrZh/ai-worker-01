@@ -67,7 +67,12 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         // content-fingerprinted eventIds of its records (docs/github-sync.md). ON CONFLICT DO
         // NOTHING keeps the row unique and the existing row's id is returned, so no consumer
         // sees a duplicate. The eventId is read from the typed payload — the same value the
-        // unique index reads from the serialized JSON.
+        // unique indexes read from the serialized JSON. The key is SCOPED by the run (docs/
+        // run-session-id.md): a continued session reuses one pi session id across resumed runs,
+        // so a run-less (type, eventId) key would swallow a later run's terminal as an earlier
+        // run's redelivery — run-scoped events dedup on (type, run_id, eventId), run-less ones
+        // (the sync fingerprints) keep the global key. Both partial indexes are caught by the
+        // target-less ON CONFLICT; the redelivered lookup mirrors the scope via NOT DISTINCT.
         var payload = EventRegistry.Serialize(evt);
         var root = evt as RootEvent;
         // correlation (docs/event-correlation.md): the event carries what it knows at
@@ -76,12 +81,13 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             WITH inserted AS (
                 INSERT INTO events (stream, type, payload, workflow_id, task_id, run_id, causation_id)
                 VALUES (@stream, @type, @payload::jsonb, @workflow_id, @task_id, @run_id, @causation_id)
-                ON CONFLICT (type, (payload->>'eventId')) DO NOTHING
+                ON CONFLICT DO NOTHING
                 RETURNING id
             ), redelivered AS (
                 SELECT id FROM events
                 WHERE type = @type AND @event_id::text IS NOT NULL
                                    AND payload->>'eventId' = @event_id
+                                   AND run_id IS NOT DISTINCT FROM @run_id
             )
             SELECT id FROM inserted
             UNION ALL

@@ -224,10 +224,14 @@ test("completedTerminal carries summary, git facts and session path — never ar
   const workspace = tempDir("ws-");
   execFileSync("git", ["init", "-q", "-b", "agent/pipe-stub", workspace]);
   execFileSync("git", ["-C", workspace, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "k"]);
-  const terminal = completedTerminal("sess-run-1", "/session/run-1.jsonl", "s", gitFacts(workspace));
+  const terminal = completedTerminal("sess-run-1", 1, "/session/run-1.jsonl", "s", gitFacts(workspace));
   assert.equal(terminal.route, "completed");
-  assert.equal(terminal.id, "evt-sess-run-1-terminal");
-  assert.equal(terminal.body.eventId, "evt-sess-run-1-terminal");
+  assert.equal(terminal.id, "evt-sess-run-1-1-terminal");
+  assert.equal(terminal.body.eventId, "evt-sess-run-1-1-terminal");
+  // two runs of ONE continued session must get DIFFERENT terminal ids — the dedup must not
+  // swallow the later run's terminal as the earlier run's redelivery (the run-12 incident)
+  const laterRun = completedTerminal("sess-run-1", 2, "/session/run-1.jsonl", "s", gitFacts(workspace));
+  assert.notEqual(laterRun.body.eventId, terminal.body.eventId);
   assert.equal(terminal.body.sessionId, "sess-run-1"); // the guard key (docs/run-session-id.md)
   assert.equal(terminal.body.sessionFilePath, "/session/run-1.jsonl");
   assert.equal(terminal.body.result.summary, "s");
@@ -238,7 +242,7 @@ test("completedTerminal carries summary, git facts and session path — never ar
 
   // a fact-less workspace: null pointers, still a valid terminal without a session path
   const bareWorkspace = tempDir("ws-bare-");
-  const bare = completedTerminal("sess-run-2", null, "run completed", gitFacts(bareWorkspace));
+  const bare = completedTerminal("sess-run-2", 2, null, "run completed", gitFacts(bareWorkspace));
   assert.equal(bare.body.result.summary, "run completed");
   assert.equal(bare.body.result.branch, null);
   assert.equal(bare.body.result.commitSha, null);
@@ -536,15 +540,15 @@ import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 
 test("cancelledTerminal: deterministic id, reason and session path carried", () => {
-  const entry = cancelledTerminal("sess-run-7", "stop_requested", "/session/2026-11-21T15-31-18-187Z_run-7.jsonl");
-  assert.equal(entry.id, "evt-sess-run-7-cancelled");
+  const entry = cancelledTerminal("sess-run-7", 7, "stop_requested", "/session/2026-11-21T15-31-18-187Z_run-7.jsonl");
+  assert.equal(entry.id, "evt-sess-run-7-7-cancelled");
   assert.equal(entry.route, "cancelled");
-  assert.equal(entry.body.eventId, "evt-sess-run-7-cancelled");
+  assert.equal(entry.body.eventId, "evt-sess-run-7-7-cancelled");
   assert.equal(entry.body.sessionId, "sess-run-7"); // the guard key (docs/run-session-id.md)
   assert.equal(entry.body.reason, "stop_requested");
   assert.equal(entry.body.sessionFilePath, "/session/2026-11-21T15-31-18-187Z_run-7.jsonl");
   // the session path is absent when the handshake never discovered one
-  const bare = cancelledTerminal("sess-run-8", null);
+  const bare = cancelledTerminal("sess-run-8", 8, null);
   assert.equal(bare.body.sessionFilePath, undefined);
   assert.equal(bare.body.reason, undefined);
 });
@@ -691,7 +695,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   assert.equal(fake.cancelledBodies.length, 1);
   assert.deepEqual(fake.completedBodies, []);
   const cancelled = fake.cancelledBodies[0];
-  assert.equal(cancelled.eventId, `evt-sess-${runId}-cancelled`);
+  assert.equal(cancelled.eventId, `evt-sess-${runId}-${runId}-cancelled`);
   assert.equal(cancelled.sessionId, `sess-${runId}`); // the terminal is instance-scoped
   assert.equal(cancelled.reason, "container stopped");
   assert.match(cancelled.sessionFilePath ?? "", /\.jsonl$/); // the discovered session path rides along
@@ -982,7 +986,7 @@ test("bridge end-to-end completion mandate: the observed report_completion settl
   assert.deepEqual(fake.failedBodies, []);
   assert.equal(fake.completedBodies.length, 1);
   const completed = fake.completedBodies[0];
-  assert.equal(completed.eventId, `evt-sess-${runId}-terminal`);
+  assert.equal(completed.eventId, `evt-sess-${runId}-${runId}-terminal`);
   assert.equal(completed.sessionId, `sess-${runId}`); // the terminal is instance-scoped
   assert.match(completed.sessionFilePath ?? "", /\.jsonl$/); // the discovered session path rides along
   assert.equal(typeof completed.result.summary, "string");

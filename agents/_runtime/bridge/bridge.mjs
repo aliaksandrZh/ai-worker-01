@@ -262,12 +262,13 @@ function terminalRejected(result) {
 
 function terminalBody(code, message) {
   return {
-    // terminal ids are scoped by the session id (docs/run-session-id.md): a stale spool
-    // terminal from a previous life of the same run id never collides with this run's
-    id: `evt-${sessionId}-failed`,
+    // terminal ids are scoped by the session id AND the run id (docs/run-session-id.md): a stale
+    // spool terminal from a previous life never collides, and a continued session's later runs
+    // stay distinct from earlier runs' terminals — the dedup must not swallow them
+    id: `evt-${sessionId}-${runId}-failed`,
     route: "failed",
     body: {
-      eventId: `evt-${sessionId}-failed`,
+      eventId: `evt-${sessionId}-${runId}-failed`,
       occurredAt: new Date().toISOString(),
       sessionId,
       ...(sessionFilePath ? { sessionFilePath } : {}),
@@ -477,7 +478,7 @@ async function main() {
       clearInterval(heartbeatTimer);
       clearInterval(flushTimer);
       mapper.flushAggregated();
-      spool.append(cancelledTerminal(sessionId, stopSignal?.reason ?? "stop_requested", sessionFilePath));
+      spool.append(cancelledTerminal(sessionId, runId, stopSignal?.reason ?? "stop_requested", sessionFilePath));
     }
     await finishWait();
   }
@@ -657,7 +658,7 @@ async function main() {
       `agent process exited (code ${agentExitCode}) after settling — reported by the Runtime Bridge`);
   }
 
-  spool.append(completedTerminal(sessionId, sessionFilePath, summary, gitFacts(workspace)));
+  spool.append(completedTerminal(sessionId, runId, sessionFilePath, summary, gitFacts(workspace)));
   await finishWait();
 }
 

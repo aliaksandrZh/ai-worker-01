@@ -9,12 +9,16 @@
  */
 import { execFileSync } from "node:child_process";
 
-export function completedTerminal(sessionId, sessionFilePath, summary, facts) {
+export function completedTerminal(sessionId, runId, sessionFilePath, summary, facts) {
+  // the terminal id is scoped by the session AND the run (docs/run-session-id.md): a continued
+  // session reuses one pi session id across resumed runs, so the session alone cannot make two
+  // runs' terminals distinct — the dedup would swallow the later run's terminal as an earlier
+  // run's redelivery. The run id separates them; a redelivery of THIS run repeats verbatim.
   return {
-    id: `evt-${sessionId}-terminal`,
+    id: `evt-${sessionId}-${runId}-terminal`,
     route: "completed",
     body: {
-      eventId: `evt-${sessionId}-terminal`,
+      eventId: `evt-${sessionId}-${runId}-terminal`,
       occurredAt: new Date().toISOString(),
       sessionId,
       ...(sessionFilePath ? { sessionFilePath } : {}),

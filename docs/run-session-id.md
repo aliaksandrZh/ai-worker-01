@@ -182,17 +182,24 @@ run-5 incident).
 
 Three coordinated changes close that hole:
 
-1. **Terminal ids are scoped by the session id.** Every terminal builder — `cancelledTerminal`
-   (`agents/_runtime/bridge/stop.mjs`), `completedTerminal` (`agents/_runtime/bridge/terminal.mjs`),
-   and the Bridge's failure terminal (`terminalBody` in `agents/_runtime/bridge/bridge.mjs`) —
-   takes the pi session id instead of the run id: ids become `evt-<sessionId>-cancelled` /
-   `-terminal` / `-failed`, and each terminal body now carries `sessionId`. A stale spool entry
-   from a previous lifetime can therefore never collide with this run's terminal, and its body
-   self-identifies as foreign. Non-terminal entries (tool callbacks, events, heartbeats) keep
-   their existing run-id-scoped eventIds — and since the strict guard (below) requires sessionId
-   on every callback, the Bridge's `post()` stamps it into **every** outgoing body at the single
-   delivery choke point (`agents/_runtime/bridge/bridge.mjs`): a body that already names a
-   session keeps its own, everything else gains the run's session id.
+1. **Terminal ids are scoped by the session id AND the run id.** Every terminal builder —
+   `cancelledTerminal` (`agents/_runtime/bridge/stop.mjs`), `completedTerminal`
+   (`agents/_runtime/bridge/terminal.mjs`), and the Bridge's failure terminal (`terminalBody` in
+   `agents/_runtime/bridge/bridge.mjs`) — ids are `evt-<sessionId>-<runId>-cancelled` /
+   `-terminal` / `-failed`, and each terminal body now carries `sessionId`. Two reasons for the
+   double scope: a stale spool entry from a previous lifetime can never collide with this run's
+   terminal, and — because a CONTINUED session reuses one pi session id across resumed runs —
+   the run id keeps two different runs' terminals distinct, so the EventLog dedup never swallows
+   a later run's terminal as an earlier run's redelivery (the run-12 incident). Belt and
+   suspenders: the store's dedup key is scoped by the run too — `ux_events_run_event_id
+   (type, run_id, payload->>'eventId')` for run-scoped events, the global `(type, eventId)` key
+   remains for run-less events only (the git-sync content fingerprints; migration
+   `20261130000000_DedupScopeRunId`). Terminal bodies self-identify as foreign via `sessionId`
+   (the worker's strict guard, below). Non-terminal entries (tool callbacks, events, heartbeats)
+   keep their run-id-scoped eventIds — and since the strict guard requires sessionId on every
+   callback, the Bridge's `post()` stamps it into **every** outgoing body at the single delivery
+   choke point (`agents/_runtime/bridge/bridge.mjs`): a body that already names a session keeps
+   its own, everything else gains the run's session id.
 
 2. **The Bridge opens pi with the session id** (step 4) and declares `PI_SESSION_ID` fail-closed
    like `PI_RUN_ID`.
