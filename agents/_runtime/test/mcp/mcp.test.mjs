@@ -54,7 +54,7 @@ const call = (name, args) => ({ jsonrpc: "2.0", id: 3, method: "tools/call", par
 test("registers only the manifest's communication tools; unlisted and unknown names are not registered", () => {
   const dir = tempDir("comm-");
   try {
-    // coder profile: context tools + 3 of the 11; save_plan/request_decision are NOT listed,
+    // coder profile: context tools + 3 of the 12; save_plan/request_decision are NOT listed,
     // "stale_tool" is not in the vocabulary at all.
     const manifest = writeManifest(dir, [
       "issue_read", "add_issue_comment",          // context (GitHub MCP server's)
@@ -183,13 +183,13 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 11 bridge-route names (contract with docs/run-worker.md)", () => {
+test("the vocabulary is exactly the 12 bridge-route names (contract with docs/run-worker.md)", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
       "report_completion", "save_plan", "request_clarification", "report_blocker",
       "submit_review_comments", "request_decision", "report_bug", "report_env_issue",
-      "request_criteria_clarification", "report_tests_passed", "submit_pr_description",
+      "request_criteria_clarification", "report_tests_passed", "submit_pr_description", "submit_requirements",
     ].sort(),
   );
   assert.equal(ESCALATION_TOOLS.size, 5);
