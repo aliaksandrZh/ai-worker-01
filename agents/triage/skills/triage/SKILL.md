@@ -1,9 +1,9 @@
 ---
-name: clarify-requirements
+name: triage
 description: Clarify a GitHub issue through an adaptive requirements interview and publish a confirmed, implementation-independent requirements description.
 ---
 
-# Clarify Requirements
+# Triage
 
 Turn the issue into a clear, agreed-upon description of what the user needs.
 
