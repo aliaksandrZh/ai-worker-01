@@ -24,6 +24,7 @@
   "orphan_quarantine_period": "24h",
   "profile_secrets": {
     "coder": ["github-write-pat.txt"],
+    "triage": ["github-read-pat.txt"],
     "planner": ["github-read-pat.txt"],
     "reviewer": ["github-read-pat.txt"],
     "stub": []
