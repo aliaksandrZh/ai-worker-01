@@ -113,6 +113,26 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_session_continuation_run_mounts_the_previous_run_trees_session_dir()
+    {
+        // provisioning must create the previous run tree's session dir before binding it
+        var prevDir = RunTree.Ensure(_workspace, runId: 5, containerUserId: 0,
+            PlannerInput() with { SessionId = "old-session" });
+        Assert.True(Directory.Exists(Path.Combine(prevDir, "session")));
+
+        await StartRunAsync(PlannerInput() with
+        {
+            SessionId = "old-session", // the inherited id (the Orchestrator clones it)
+            ResumeRunId = 5,
+        });
+
+        Assert.Contains($"{_workspace}/run-5/session:/session", _docker.LastPlan!.Binds);
+        Assert.DoesNotContain(_docker.LastPlan.Binds, b => b.StartsWith($"{_workspace}/run-7/session:"));
+        Assert.Contains($"{_workspace}/run-7/workspace:/workspace", _docker.LastPlan.Binds); // workspace stays its own tree
+        Assert.Contains("PI_SESSION_ID=old-session", _docker.LastPlan.Env);
+    }
+
+    [Fact]
     public async Task Profile_secrets_bind_read_only_into_the_agent_container()
     {
         var secretsDir = Path.Combine(_workspace, "secrets");

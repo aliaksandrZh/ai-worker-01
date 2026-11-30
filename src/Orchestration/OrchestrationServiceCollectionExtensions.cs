@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -32,6 +33,9 @@ public static class OrchestrationServiceCollectionExtensions
                 if (o.ProfileSecrets.Count == 0)
                     o.ProfileSecrets = ReadProfileSecrets(
                         configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
+                if (o.ProfileResumeSession.Count == 0)
+                    o.ProfileResumeSession = ReadProfileResumeSession(
+                        configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
             });
         services.AddOrchestrationState(configuration);
 
@@ -55,11 +59,10 @@ public static class OrchestrationServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Profile secret NAMES from the configuration plane's system.json (`profile_secrets:` —
-    /// the frozen agents/&lt;name&gt;/profile.yaml `secrets:` lists): names only, values never
-    /// enter configuration. An absent key = a profile without secret mounts; a malformed name
-    /// fails startup (the config plane is the schema authority). The name grammar mirrors
-    /// Platform's ProfileSecretName (the worker's runtime validator).
+    /// Profile secret NAMES from the configuration plane's system.json (`profile_secrets:`):
+    /// names only, values never enter configuration. An absent key = a profile without secret
+    /// mounts; a malformed name fails startup (the config plane is the schema authority). The
+    /// name grammar mirrors Platform's ProfileSecretName (the worker's runtime validator).
     /// </summary>
     private static IReadOnlyDictionary<string, IReadOnlyList<string>> ReadProfileSecrets(string configDir)
     {
@@ -84,10 +87,23 @@ public static class OrchestrationServiceCollectionExtensions
         return secrets;
     }
 
-    /// <summary>The narrow system.json subset the Orchestrator reads (profile_secrets).</summary>
+    /// <summary>
+    /// Profiles that continue the previous Run's pi session on a parked-Task resume
+    /// (system.json `profile_resume_session`). An absent profile resumes fresh.
+    /// </summary>
+    private static IReadOnlyDictionary<string, bool> ReadProfileResumeSession(string configDir)
+    {
+        var root = ConfigJson.Read<SystemJsonRoot>(Path.Combine(configDir, "system.json"));
+        return root?.ProfileResumeSession is { Count: > 0 } resume
+            ? new Dictionary<string, bool>(resume)
+            : new Dictionary<string, bool>();
+    }
+
+    /// <summary>The narrow system.json subset the Orchestrator reads (profile_secrets, profile_resume_session).</summary>
     private sealed class SystemJsonRoot
     {
         public Dictionary<string, List<string>> ProfileSecrets { get; init; } = [];
+        public Dictionary<string, bool> ProfileResumeSession { get; init; } = [];
     }
 
     private static readonly Regex SecretNamePattern = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
@@ -103,7 +119,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton(new NpgsqlDataSourceBuilder(connectionString).Build());
         services.AddSingleton(sp => new PostgresOrchestrationState(
             sp.GetRequiredService<NpgsqlDataSource>(),
-            sp.GetRequiredService<EventQueueStore>()));
+            sp.GetRequiredService<EventQueueStore>(),
+            sp.GetRequiredService<IDbContextFactory<Persistence.AppDbContext>>()));
         services.AddSingleton<IOrchestrationState>(sp => sp.GetRequiredService<PostgresOrchestrationState>());
     }
 }

@@ -30,7 +30,7 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_NOLOGO=1 \
     PATH="/usr/share/dotnet:/usr/share/dotnet/tools:${PATH}"
 
-COPY agent.json profile.yaml APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
+COPY agent.json APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
 COPY git-credential-pat-file /usr/local/bin/git-credential-pat-file
 RUN node /opt/agent-runtime/communication-channel/dist/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \

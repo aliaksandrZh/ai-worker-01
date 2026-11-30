@@ -82,10 +82,10 @@ mkdir -p secrets && printf '<your-pat>' > secrets/github-sync-pat.txt   # gitign
 printf '<your-write-pat>' > secrets/github-write-pat.txt               # the Publisher's single write path
 ```
 
-Agent profiles name their own secrets in `profile.yaml` (`secrets:`) — the Orchestrator
-freezes the names into the Run at scheduling and the Run Worker binds the host files
-read-only at `/run/secrets/<name>`: read-only PAT for planner/reviewer, the write PAT for
-the coder (git push only, ADR-0001 carve-out). Missing secret file → fail-closed
+Agent profiles name their own secrets in `deploy/config/system.json` (`profile_secrets`) —
+the Orchestrator freezes the names into the Run at scheduling and the Run Worker binds the
+host files read-only at `/run/secrets/<name>`: read-only PAT for planner/reviewer, the write
+PAT for the coder (git push only, ADR-0001 carve-out). Missing secret file → fail-closed
 (`run_failed`, cause `secret_missing`).
 
 ## Ports and exposure

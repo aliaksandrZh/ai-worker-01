@@ -34,11 +34,19 @@ public sealed class OrchestrationOptions
     public string DefaultBranchFallback { get; set; } = "main";
 
     /// <summary>
-    /// Profile secret NAMES per agent profile (the config plane's frozen copy of
-    /// agents/&lt;name&gt;/profile.yaml `secrets:`): frozen into run_scheduled; the Run Worker
-    /// binds the host-managed files read-only at /run/secrets/&lt;name&gt;. Only names travel
-    /// through configuration — values never do.
+    /// Profile secret NAMES per agent profile (config plane `profile_secrets`): frozen into
+    /// run_scheduled; the Run Worker binds the host-managed files read-only at
+    /// /run/secrets/&lt;name&gt;. Only names travel through configuration — values never do.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ProfileSecrets { get; set; } =
         new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>
+    /// Profiles that resume a parked Task by continuing the previous Run's pi session
+    /// (config plane `profile_resume_session`): the resumed Run inherits the previous
+    /// Run's SessionId and the worker mounts its session directory. Profiles absent
+    /// from the map (or listed false) resume with a fresh session — the default.
+    /// </summary>
+    public IReadOnlyDictionary<string, bool> ProfileResumeSession { get; set; } =
+        new Dictionary<string, bool>();
 }

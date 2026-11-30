@@ -37,6 +37,8 @@ public static class RunWorkerEndpoints
             switch (payload.Route)
             {
                 case "completed":
+                case "failed":
+                case "cancelled":
                 case "tool":
                     await log.AppendAsync(
                         new AgentCallback

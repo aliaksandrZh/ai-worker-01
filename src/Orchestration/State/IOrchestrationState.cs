@@ -74,6 +74,9 @@ public interface IOrchestrationState
 
     Task<RunRow> GetRunAsync(long runId, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
+    /// <summary>The Task's most recent run of any status (session-continuation resumes) — null before the Task's first run.</summary>
+    Task<RunRow?> GetLatestRunAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct);
+
     Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     /// <summary>Runs of the Task still in flight (for the stop path).</summary>

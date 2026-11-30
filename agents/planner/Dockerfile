@@ -6,7 +6,7 @@
 # act, triggered by a communication-tool call.
 FROM agent-runtime-base:latest
 
-COPY agent.json profile.yaml APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
+COPY agent.json APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
 RUN node /opt/agent-runtime/communication-channel/dist/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
       --bundle /opt/agent-runtime/communication-channel/dist/server.mjs \

@@ -23,13 +23,21 @@ public sealed record RunInput : RepositoryEvent
     public required string? ReviewHeadSha { get; init; }
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// The previous Run of the same Task whose pi session this Run continues
+    /// (profile's `resume_session: continue`): the worker mounts that run tree's
+    /// session directory and pi reopens the session by the inherited SessionId.
+    /// Null on a fresh-session run — every Run keeps its own workspace, logs and spool.
+    /// </summary>
+    public long? ResumeRunId { get; init; }
+
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
 /// <summary>
 /// Orchestrator, after admitting any event — the Run is queued. Secrets carries the
-/// profile's secret NAMES (config plane `profile_secrets`, the frozen profile.yaml
-/// `secrets:` list): the worker binds the host-managed files read-only at
+/// profile's secret NAMES (config plane `profile_secrets`): the worker binds the
+/// host-managed files read-only at
 /// `/run/secrets/<name>` — names travel through configuration, values never do.
 /// </summary>
 public sealed record RunScheduled : RootEvent
