@@ -5,7 +5,7 @@ The standalone Triage flow turns a GitHub issue into confirmed requirements. It 
 ```mermaid
 flowchart TD
     A["@bot /triage"] --> B["Triage agent reads issue and comments"]
-    B --> C["Load clarify-requirements + grilling skills"]
+    B --> C["Load triage + grilling skills"]
     C --> D{"Unresolved decisions?"}
     D -->|Yes| E["request_clarification"]
     E --> F["Orchestrator publishes questions and parks Task"]
