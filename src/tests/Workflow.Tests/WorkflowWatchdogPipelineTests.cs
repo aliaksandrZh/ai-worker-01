@@ -207,6 +207,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             scheduled, attempt: 1, causationId: 3, CancellationToken.None);
 
         Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        _provisioner.NextSnapshot = new ContainerSnapshot(
+            "exited", 0, false, DateTime.UtcNow.AddMinutes(-1));
 
         var callback = new AgentCallback
         {
