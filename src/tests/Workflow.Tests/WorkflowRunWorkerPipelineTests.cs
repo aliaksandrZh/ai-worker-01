@@ -82,6 +82,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
+                WorkflowTestServices.UseSharedEventLog(services, _fx);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
                 services.AddPublisher(context.Configuration);
@@ -405,7 +406,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Cancelled, final.Workflow.Status);
         Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
-        Assert.Contains("fake-container-" + run.RunId, _provisioner.StoppedContainers);
+        Assert.Contains(_provisioner.StoppedContainers,
+            container => container == $"fake-container-pi-session-{run.RunId}");
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
     }
