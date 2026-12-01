@@ -1,0 +1,166 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PiAgent.Events;
+using PiAgent.Events.Delivery;
+using PiAgent.Events.Postgres;
+using PiAgent.Tests.Postgres;
+using Xunit;
+
+namespace PiAgent.Workflow.Tests;
+
+/// <summary>
+/// Exercises the production EventConsumerRunner and PostgreSQL queue together.
+/// Only the consumer's business handler is deterministic test code.
+/// </summary>
+[Collection("PostgresLog")]
+public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
+{
+    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
+    private readonly PostgresFixture _fx;
+
+    public WorkflowEventDeliveryPipelineTests(PostgresFixture fx) => _fx = fx;
+
+    public async Task InitializeAsync() => await _fx.ResetCoreAsync();
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task Hosted_consumer_redelivers_a_transient_failure_and_acknowledges_the_retry()
+    {
+        const long commentId = 88001;
+        var consumer = new ProbeConsumer(failFirstAttempt: true, alwaysFail: false);
+        using var host = CreateHost(consumer, maxAttempts: 3);
+        await _fx.Log.AppendAsync(Comment(commentId), CancellationToken.None);
+
+        await host.StartAsync();
+        try
+        {
+            await EventuallyAsync(
+                async () => await ReadAttemptsAsync(consumer),
+                attempts => attempts.SequenceEqual([1, 2]),
+                "hosted consumer to fail once and succeed on redelivery",
+                attempts => $"attempts: [{string.Join(", ", attempts)}]");
+
+            await EventuallyAsync(
+                () => _fx.PendingCountAsync(),
+                count => count == 0,
+                "EventLog to acknowledge the successfully retried event",
+                count => $"pending events: {count}");
+
+            Assert.Empty(await _fx.Log.ListDeadLettersAsync(10, CancellationToken.None));
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Hosted_consumer_moves_an_exhausted_event_to_dead_letter_and_replay_resets_attempt()
+    {
+        const long commentId = 88002;
+        var consumer = new ProbeConsumer(failFirstAttempt: false, alwaysFail: true);
+        using var host = CreateHost(consumer, maxAttempts: 2);
+        await _fx.Log.AppendAsync(Comment(commentId), CancellationToken.None);
+
+        await host.StartAsync();
+        IReadOnlyList<DeadLetterEntry> dead;
+        try
+        {
+            dead = await EventuallyAsync(
+                () => _fx.Log.ListDeadLettersAsync(10, CancellationToken.None),
+                entries => entries.Count == 1,
+                "hosted consumer to exhaust retries and dead-letter the event",
+                entries => $"dead-letter entries: {entries.Count}");
+
+            Assert.Equal(2, dead[0].Attempts);
+            Assert.Equal(nameof(CommentChanged), dead[0].Type);
+            Assert.Equal([1, 2], (await ReadAttemptsAsync(consumer)).ToArray());
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+
+        Assert.True(await _fx.Log.ReplayDeadLetterAsync(dead[0].Id, CancellationToken.None));
+        var replayed = Assert.Single(await _fx.Log.ClaimAsync(
+            [nameof(CommentChanged)], 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(1, replayed.Attempt);
+        Assert.Equal(commentId, Assert.IsType<CommentChanged>(replayed.Event).CommentId);
+        await _fx.Log.AckAsync(replayed.Id, CancellationToken.None);
+        Assert.Empty(await _fx.Log.ListDeadLettersAsync(10, CancellationToken.None));
+        Assert.Equal(0, await _fx.PendingCountAsync());
+    }
+
+    private IHost CreateHost(ProbeConsumer consumer, int maxAttempts) =>
+        Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders())
+            .ConfigureServices(services =>
+            {
+                services.AddSingleton<IEventQueue>(_fx.Log);
+                services.AddSingleton(Options.Create(new EventLogOptions
+                {
+                    PollIntervalSeconds = 1,
+                    VisibilityTimeoutSeconds = 30,
+                    MaxAttempts = maxAttempts,
+                    Batch = 10,
+                }));
+                services.AddSingleton(consumer);
+                services.AddHostedService<EventConsumerRunner<ProbeConsumer>>();
+            })
+            .Build();
+
+    private static CommentChanged Comment(long commentId) => new()
+    {
+        Owner = "workflow-tests",
+        Repo = "event-delivery",
+        ItemNumber = commentId,
+        CommentId = commentId,
+        Author = "tester",
+        Body = "delivery test",
+        Deleted = false,
+    };
+
+    private static Task<int[]> ReadAttemptsAsync(ProbeConsumer consumer) =>
+        Task.FromResult(consumer.Attempts.ToArray());
+
+    private static async Task<T> EventuallyAsync<T>(
+        Func<Task<T>> read,
+        Func<T, bool> predicate,
+        string description,
+        Func<T, string> format)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var last = default(T)!;
+        do
+        {
+            last = await read();
+            if (predicate(last))
+                return last;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        while (stopwatch.Elapsed < WaitTimeout);
+
+        throw new TimeoutException(
+            $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+    }
+
+    private sealed class ProbeConsumer(bool failFirstAttempt, bool alwaysFail)
+        : EventConsumer<CommentChanged>
+    {
+        public ConcurrentQueue<int> Attempts { get; } = new();
+
+        protected override Task HandleAsync(
+            CommentChanged evt, int attempt, long causationId, CancellationToken ct)
+        {
+            Attempts.Enqueue(attempt);
+            if (alwaysFail || (failFirstAttempt && attempt == 1))
+                throw new InvalidOperationException("deterministic delivery failure");
+            return Task.CompletedTask;
+        }
+    }
+}
