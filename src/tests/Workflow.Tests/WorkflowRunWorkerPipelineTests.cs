@@ -1080,7 +1080,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(TaskStatuses.Succeeded, finalState.Task.Status);
         Assert.Equal(TaskTypes.TestDesign,
             (await ReadStateAsync(state, finalScheduled[^1].RunId!.Value)).Task.Type);
-        Assert.Single(_github.PullRequests);
+        Assert.Equal(3, _github.PullRequests.Count);
         await EventuallyAsync(
             () => Task.FromResult(_github.Reviews.Count),
             count => count == 3,
