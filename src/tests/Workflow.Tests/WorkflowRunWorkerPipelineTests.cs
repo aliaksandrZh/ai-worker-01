@@ -228,6 +228,164 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Single(_provisioner.StoppedContainers);
     }
 
+    [Fact]
+    public async Task A_failed_run_retries_with_a_fresh_session_and_the_retry_can_complete()
+    {
+        const long itemNumber = 202;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var firstRun = await StartPlanRunAsync(itemNumber);
+
+        await log.AppendAsync(FailedCallback(firstRun, "workflow-retry-failure-1"), CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Orchestrator to schedule one retry",
+            events => $"RunScheduled count for item {itemNumber}: {events.Length}");
+
+        var retry = scheduled[1];
+        Assert.Equal(firstRun.TaskId, retry.TaskId);
+        Assert.NotEqual(firstRun.RunId, retry.RunId);
+        Assert.NotEqual(firstRun.Input.SessionId, retry.Input.SessionId);
+        Assert.Null(retry.Input.ResumeRunId);
+        await WaitForRunProcessingAsync(retry);
+
+        await log.AppendAsync(CompletedCallback(retry, "workflow-retry-completed-2"), CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
+                .Where(e => e.RunId == retry.RunId).ToArray(),
+            events => events.Length == 1,
+            "Run Worker to complete the retry",
+            events => $"RunCompleted count for retry: {events.Length}");
+
+        var firstState = await EventuallyAsync(
+            () => ReadStateAsync(state, firstRun.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Failed,
+            "Orchestrator to persist the first Run failure",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+        var retryState = await EventuallyAsync(
+            () => ReadStateAsync(state, retry.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Succeeded
+                && value.Task.Status == TaskStatuses.Succeeded,
+            "Orchestrator to complete the retried Task",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        Assert.Equal(firstRun.TaskId, retry.TaskId);
+        Assert.Equal(TaskTypes.Plan, firstState.Task.Type);
+        Assert.Equal(WorkflowStatuses.Active, retryState.Workflow.Status);
+        Assert.Equal(2, _provisioner.Plans.Count);
+    }
+
+    [Fact]
+    public async Task A_run_failure_retry_limit_parks_the_task_without_scheduling_another_run()
+    {
+        const long itemNumber = 203;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var runs = new List<RunScheduled> { await StartPlanRunAsync(itemNumber) };
+
+        // MaxRunRetries defaults to 2: the initial Run plus two retries, then park.
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var current = runs[attempt - 1];
+            await log.AppendAsync(
+                FailedCallback(current, $"workflow-retry-limit-failure-{attempt}"),
+                CancellationToken.None);
+
+            if (attempt < 3)
+            {
+                var expectedCount = attempt + 1;
+                var scheduled = await EventuallyAsync(
+                    async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                        .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+                    events => events.Length == expectedCount,
+                    $"Orchestrator to schedule retry {attempt}",
+                    events => $"RunScheduled count for item {itemNumber}: {events.Length}");
+                runs = scheduled.ToList();
+                await WaitForRunProcessingAsync(runs[^1]);
+            }
+        }
+
+        var finalRun = runs[^1];
+        var finalState = await EventuallyAsync(
+            () => ReadStateAsync(state, finalRun.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Failed
+                && value.Task.Status == TaskStatuses.WaitingForHuman,
+            "Orchestrator to park the Task after exhausting retries",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        var scheduledRuns = (await _fx.AppendedAsync()).OfType<RunScheduled>()
+            .Count(e => e.Input.ItemNumber == itemNumber);
+        Assert.Equal(3, scheduledRuns);
+        Assert.Equal(3, await FailedRunCountAsync(state, finalRun.TaskId!.Value));
+        Assert.Equal(TaskStatuses.WaitingForHuman, finalState.Task.Status);
+    }
+
+    private async Task<RunScheduled> StartPlanRunAsync(long itemNumber)
+    {
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        await log.AppendAsync(Command(itemNumber), CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            $"Orchestrator to schedule a Run for item {itemNumber}",
+            events => $"RunScheduled count: {events.Length}");
+
+        var run = Assert.Single(scheduled);
+        await WaitForRunProcessingAsync(run);
+        return run;
+    }
+
+    private async Task WaitForRunProcessingAsync(RunScheduled run)
+    {
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunProcessing>()
+                .Count(e => e.RunId == run.RunId),
+            count => count == 1,
+            $"Run Worker to provision Run {run.RunId}",
+            count => $"RunProcessing count: {count}");
+    }
+
+    private async Task<int> FailedRunCountAsync(IOrchestrationState state, long taskId)
+    {
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        return (await state.ListRunsAsync(
+            taskId, RunStatuses.Failed, uow, CancellationToken.None)).Count;
+    }
+
+    private static AgentCallback FailedCallback(RunScheduled run, string eventId) => new()
+    {
+        RunId = run.RunId,
+        TaskId = run.TaskId,
+        WorkflowId = run.WorkflowId,
+        Route = "failed",
+        EventId = eventId,
+        Body = JsonSerializer.Serialize(new
+        {
+            sessionId = run.Input.SessionId,
+            error = "Simulated agent failure without report_completion.",
+        }),
+    };
+
+    private static AgentCallback CompletedCallback(RunScheduled run, string eventId) => new()
+    {
+        RunId = run.RunId,
+        TaskId = run.TaskId,
+        WorkflowId = run.WorkflowId,
+        Route = "completed",
+        EventId = eventId,
+        Body = JsonSerializer.Serialize(new
+        {
+            sessionId = run.Input.SessionId,
+            result = new { branch = (string?)null, commitSha = (string?)null },
+        }),
+    };
+
     private async Task<int> ProcessedPublishCommentCountAsync()
     {
         await using var command = _fx.DataSource.CreateCommand(
