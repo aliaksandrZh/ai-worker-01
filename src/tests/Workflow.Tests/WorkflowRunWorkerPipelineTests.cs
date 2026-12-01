@@ -355,6 +355,57 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Missing_profile_image_fails_before_provisioning_and_the_orchestrator_retries_when_it_is_available()
+    {
+        const long itemNumber = 208;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        _provisioner.ImageExists = false;
+
+        await log.AppendAsync(Command(itemNumber), CancellationToken.None);
+
+        var firstScheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the initial Run",
+            events => $"RunScheduled count: {events.Length}");
+        var firstRun = Assert.Single(firstScheduled);
+
+        var failures = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunFailed>()
+                .Where(e => e.RunId == firstRun.RunId).ToArray(),
+            events => events.Length == 1,
+            "Run Worker to fail before provisioning because the profile image is missing",
+            events => $"RunFailed count: {events.Length}");
+        Assert.Contains("image missing", Assert.Single(failures).Cause);
+        Assert.Empty(_provisioner.Plans);
+        Assert.Empty(_provisioner.StoppedContainers);
+
+        // Make the image available before the Orchestrator's retry reaches Run Worker.
+        _provisioner.ImageExists = true;
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Orchestrator to retry the provisioning failure",
+            events => $"RunScheduled count: {events.Length}");
+
+        var retry = scheduled[1];
+        Assert.Equal(firstRun.TaskId, retry.TaskId);
+        Assert.NotEqual(firstRun.RunId, retry.RunId);
+        await WaitForRunProcessingAsync(retry);
+
+        var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
+        var current = await ReadStateAsync(state, retry.RunId!.Value);
+        Assert.Equal(RunStatuses.Failed, previous.Run.Status);
+        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
+        Assert.Equal(RunStatuses.Processing, current.Run.Status);
+        Assert.Single(_provisioner.Plans);
+    }
+
+    [Fact]
     public async Task A_failed_run_retries_with_a_fresh_session_and_the_retry_can_complete()
     {
         const long itemNumber = 202;
@@ -583,9 +634,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             "Run Worker to acknowledge both terminal callback records",
             processed => $"both callbacks processed: {processed}");
 
-        var current = await ReadStateAsync(state, runId);
-        Assert.Equal(RunStatuses.Succeeded, current.Run.Status);
-        Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
+        var current = await EventuallyAsync(
+            () => ReadStateAsync(state, runId),
+            value => value.Run.Status == RunStatuses.Succeeded
+                && value.Task.Status == TaskStatuses.Succeeded,
+            "Orchestrator to process the single RunCompleted event",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
             .LoadUnfinishedAsync());
         Assert.Single(await _fx.AppendedAsync(),
@@ -788,9 +842,10 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         public ConcurrentQueue<ContainerPlan> Plans { get; } = new();
         public ConcurrentQueue<string> StoppedContainers { get; } = new();
+        public bool ImageExists { get; set; } = true;
 
         public Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken) =>
-            Task.FromResult(true);
+            Task.FromResult(ImageExists);
 
         public Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken)
         {
