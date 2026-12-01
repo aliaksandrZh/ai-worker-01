@@ -160,7 +160,7 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
                 events => $"processed comment ids: [{string.Join(", ", events)}]");
 
             Assert.DoesNotContain(88112, consumer.Processed);
-            Assert.Contains(88111, consumer.Processed);
+            Assert.True(consumer.FirstStarted.Task.IsCompleted);
 
             consumer.ReleaseFirst.TrySetResult();
 
