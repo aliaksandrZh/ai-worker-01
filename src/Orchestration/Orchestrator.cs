@@ -706,6 +706,13 @@ public sealed class Orchestrator(
             return;
         }
 
+        // A human decision resolves the parked Review/TestDesign task before the
+        // new Implement task is admitted. Leaving it waiting_for_human would make it
+        // remain the Workflow's active task (GetActiveTaskAsync returns the oldest one).
+        if (await state.GetActiveTaskAsync(workflow.Id, uow, ct)
+            is { Status: TaskStatuses.WaitingForHuman } parked)
+            await state.SetTaskStatusAsync(parked.Id, TaskStatuses.Succeeded, uow, ct);
+
         if (await SlotOccupiedAsync(workflow, uow, ct))
             return;
 
