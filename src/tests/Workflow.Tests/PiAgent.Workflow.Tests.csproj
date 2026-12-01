@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\Orchestration\PiAgent.Orchestration.csproj" />
     <ProjectReference Include="..\..\Persistence\PiAgent.Persistence.csproj" />
     <ProjectReference Include="..\..\RunWorker\PiAgent.RunWorker.csproj" />
+    <ProjectReference Include="..\..\Publisher\PiAgent.Publisher.csproj" />
   </ItemGroup>
 
 </Project>

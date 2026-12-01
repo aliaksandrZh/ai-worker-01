@@ -10,6 +10,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Publisher;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
 using PiAgent.Tests.Postgres;
@@ -27,6 +28,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
     private readonly PostgresFixture _fx;
     private readonly RecordingProvisioner _provisioner = new();
+    private readonly RecordingGithubWriteApi _github = new();
     private readonly string _workspaceRoot = Path.Combine(
         Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N"));
     private IHost? _host;
@@ -62,6 +64,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "true",
             ["Orchestrator:PlanApprovalRequired"] = "false",
             ["Orchestrator:ManualAcceptanceRequired"] = "false",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
@@ -80,7 +83,10 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 services.AddEventLog(context.Configuration);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
+                services.AddPublisher(context.Configuration);
                 services.AddRunWorker(context.Configuration);
+                services.RemoveAll<IGithubWriteApi>();
+                services.AddSingleton<IGithubWriteApi>(_github);
                 services.RemoveAll<IContainerProvisioner>();
                 services.AddSingleton<IContainerProvisioner>(_provisioner);
             })
@@ -164,11 +170,27 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             }),
         }, CancellationToken.None);
 
-        await EventuallyAsync(
+        var publishedComments = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<PublishComment>().ToArray(),
             events => events.Length == 1,
             "OrchestratorAgent to process PlanSaved",
             events => $"PublishComment count: {events.Length}");
+
+        await EventuallyAsync(
+            () => Task.FromResult(_github.Comments.Count),
+            count => count == 1,
+            "Publisher to publish the plan comment through the fake GitHub API",
+            count => $"GitHub comment calls: {count}");
+
+        // Re-appending the same publication intent must pass through the real Publisher
+        // consumer but must not repeat the external side effect (marker-key idempotency).
+        await log.AppendAsync(publishedComments[0], CancellationToken.None);
+        await EventuallyAsync(
+            ProcessedPublishCommentCountAsync,
+            count => count == 2,
+            "Publisher to acknowledge the duplicate publication event",
+            count => $"processed PublishComment count: {count}");
+        Assert.Single(_github.Comments);
 
         var workflow = await ReadWorkflowAsync(state, runScheduled.WorkflowId!.Value);
         Assert.True(workflow.PlanApproved);
@@ -204,6 +226,13 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
             .LoadUnfinishedAsync());
         Assert.Single(_provisioner.StoppedContainers);
+    }
+
+    private async Task<int> ProcessedPublishCommentCountAsync()
+    {
+        await using var command = _fx.DataSource.CreateCommand(
+            "SELECT COUNT(*) FROM events WHERE type = 'PublishComment' AND processed_at IS NOT NULL");
+        return (int)(long)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<(WorkflowRow Workflow, TaskRow Task, RunRow Run)> ReadStateAsync(
@@ -255,6 +284,34 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         throw new TimeoutException(
             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+    }
+
+    private sealed class RecordingGithubWriteApi : IGithubWriteApi
+    {
+        public List<PublishComment> Comments { get; } = [];
+        public List<PublishPr> PullRequests { get; } = [];
+        public List<PublishReview> Reviews { get; } = [];
+
+        public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
+        {
+            Comments.Add(evt);
+            return Task.FromResult(123L);
+        }
+
+        public Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
+        {
+            PullRequests.Add(evt);
+            return Task.FromResult(456L);
+        }
+
+        public Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct)
+        {
+            Reviews.Add(evt);
+            return Task.FromResult(789L);
+        }
+
+        public Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct) =>
+            Task.CompletedTask;
     }
 
     private sealed class RecordingProvisioner : IContainerProvisioner
