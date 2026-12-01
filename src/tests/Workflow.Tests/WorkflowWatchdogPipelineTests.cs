@@ -80,7 +80,7 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
-            ["RunWorker:RunTimeoutSeconds"] = "14400",
+            ["RunWorker:RunTimeoutSeconds"] = "0",
             ["RunWorker:StopGraceSeconds"] = "0",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
@@ -169,6 +169,61 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             value => value.Run.Status == RunStatuses.Failed
                 && value.Task.Status == TaskStatuses.WaitingForHuman,
             "Orchestrator to park the Task after watchdog failure with zero retry budget",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Equal(RunStatuses.Failed, final.Run.Status);
+        Assert.Equal(TaskStatuses.WaitingForHuman, final.Task.Status);
+        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is PublishComment notification
+                && notification.EntityNumber == itemNumber
+                && notification.Body.Contains("failed after 1 attempts", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Running_container_without_terminal_callback_is_failed_by_watchdog_timeout()
+    {
+        const long itemNumber = 502;
+        var orchestrator = _host!.Services.GetRequiredService<Orchestrator>();
+        var command = new UserCommand
+        {
+            Owner = "workflow-tests",
+            Repo = "watchdog-fixture",
+            ItemNumber = itemNumber,
+            Command = "/plan",
+            CommentId = itemNumber,
+            Author = "tester",
+            AuthorPermission = "write",
+            Text = "/plan",
+        };
+
+        await orchestrator.HandleUserCommandAsync(command, causationId: 2, CancellationToken.None);
+        var scheduled = Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>());
+        Assert.Equal("running", _provisioner.NextSnapshot.State);
+
+        await _host.Services.GetRequiredService<RunWorkerConsumer>().HandleAsync(
+            scheduled, attempt: 1, causationId: 2, CancellationToken.None);
+
+        Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        await _host.StartAsync();
+
+        var failed = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunFailed>()
+                .Where(e => e.RunId == scheduled.RunId).ToArray(),
+            events => events.Length == 1,
+            "Watchdog to fail a running container that never reported completion",
+            events => $"RunFailed count: {events.Length}");
+
+        Assert.Equal("watchdog timeout", Assert.Single(failed).Cause);
+        Assert.Equal(2, _provisioner.StoppedContainers.Count);
+
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, scheduled.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Failed
+                && value.Task.Status == TaskStatuses.WaitingForHuman,
+            "Orchestrator to park the Task after watchdog timeout with zero retry budget",
             value => $"Run={value.Run.Status}, Task={value.Task.Status}");
 
         Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
