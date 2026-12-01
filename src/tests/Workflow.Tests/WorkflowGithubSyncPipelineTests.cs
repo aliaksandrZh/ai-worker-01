@@ -172,6 +172,60 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Syncing_a_closed_issue_emits_item_closed_and_closes_the_existing_workflow()
+    {
+        const long itemNumber = 301;
+        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "GithubSync and Orchestrator to create the initial Workflow",
+            events => $"RunScheduled count: {events.Length}");
+        var run = Assert.Single(scheduled);
+
+        var initial = await ReadStateAsync(state, run.RunId!.Value);
+        Assert.Equal(WorkflowStatuses.Active, initial.Workflow.Status);
+        Assert.Equal(TaskStatuses.Queued, initial.Task.Status);
+        Assert.Equal(RunStatuses.Scheduled, initial.Run.Status);
+
+        var closedAt = DateTime.UtcNow.AddSeconds(5);
+        _github.Items[0] = new GithubItem(
+            itemNumber, IsPullRequest: false, "Integration test issue", "Fixture body",
+            "closed", [], closedAt);
+
+        var syncWorker = _host.Services.GetServices<IHostedService>()
+            .OfType<GithubSyncWorker>()
+            .Single();
+        await syncWorker.SyncRepoAsync(
+            new SyncConfig.RepoConfig("workflow-tests", "sync-fixture"),
+            CancellationToken.None);
+
+        var closed = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<ItemClosed>()
+                .Where(e => e.Number == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "GithubSync to emit the ItemClosed terminal event",
+            events => $"ItemClosed count: {events.Length}");
+        Assert.Equal("workflow-tests", Assert.Single(closed).Owner);
+        Assert.Equal("sync-fixture", closed[0].Repo);
+
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Closed
+                && value.Task.Status == TaskStatuses.Cancelled,
+            "Orchestrator to close the Workflow and cancel its queued Task",
+            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+
+        Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
+        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
+        Assert.Equal(RunStatuses.Scheduled, final.Run.Status);
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunStopRequested stop && stop.RunId == run.RunId);
+    }
+
+    [Fact]
     public async Task Ordinary_comments_and_bot_notifications_do_not_resume_a_parked_task()
     {
         const long itemNumber = 301;
@@ -238,6 +292,16 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         await using var finalUow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var finalTask = await state.GetTaskAsync(run.TaskId!.Value, finalUow, CancellationToken.None);
         Assert.Equal(TaskStatuses.WaitingForHuman, finalTask.Status);
+    }
+
+    private async Task<(WorkflowRow Workflow, TaskRow Task, RunRow Run)> ReadStateAsync(
+        IOrchestrationState state, long runId)
+    {
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var run = await state.GetRunAsync(runId, uow, CancellationToken.None);
+        var task = await state.GetTaskAsync(run.TaskId, uow, CancellationToken.None);
+        var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, CancellationToken.None);
+        return (workflow, task, run);
     }
 
     private static async Task<T> EventuallyAsync<T>(
