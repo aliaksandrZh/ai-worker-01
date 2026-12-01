@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
@@ -179,8 +180,8 @@ public sealed class WorkflowPlanApprovalPipelineTests : IAsyncLifetime
             "Orchestrator to reject implementation before plan approval",
             comment => $"rejection present: {comment is not null}");
         Assert.NotNull(rejection);
-        Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>()
-            .Where(e => e.Input.ItemNumber == itemNumber));
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
 
         await log.AppendAsync(new UserDecision
         {
@@ -199,8 +200,8 @@ public sealed class WorkflowPlanApprovalPipelineTests : IAsyncLifetime
             workflow => $"PlanApproved={workflow.PlanApproved}");
 
         // Approval only unlocks the gate. It must not autonomously create an Implement Run.
-        Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>()
-            .Where(e => e.Input.ItemNumber == itemNumber));
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
 
         await log.AppendAsync(Command(itemNumber, "/code", 3), CancellationToken.None);
 
