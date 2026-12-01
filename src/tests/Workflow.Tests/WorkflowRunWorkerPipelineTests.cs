@@ -445,7 +445,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
         Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
-        Assert.Contains("fake-container-" + run.RunId, _provisioner.StoppedContainers);
+        Assert.Contains(_provisioner.StoppedContainers,
+            container => container == $"fake-container-pi-session-{run.RunId}");
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
     }

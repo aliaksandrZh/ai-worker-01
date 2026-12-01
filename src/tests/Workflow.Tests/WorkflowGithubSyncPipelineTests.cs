@@ -209,9 +209,10 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             "Orchestrator to park the Task before checking new comments",
             task => $"Task status: {task.Status}");
 
+        var originalComment = _github.Comments[itemNumber][0];
         _github.Comments[itemNumber] =
         [
-            new GithubComment(9001, "tester", "@workflow-bot /plan", DateTime.UtcNow, DateTime.UtcNow),
+            originalComment,
             new GithubComment(9002, "tester", "A regular discussion comment.", DateTime.UtcNow, DateTime.UtcNow),
             new GithubComment(9003, "workflow-bot", "@workflow-bot /resume", DateTime.UtcNow, DateTime.UtcNow),
         ];
