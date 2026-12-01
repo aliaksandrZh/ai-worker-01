@@ -46,3 +46,10 @@ jobs:
 
       - name: Test
         run: dotnet test src/PiAgent.slnx --no-build
+
+      - name: Repeat workflow integration tests
+        run: |
+          for iteration in 1 2 3; do
+            echo "Workflow integration test pass ${iteration}/3"
+            dotnet test src/tests/Workflow.Tests/PiAgent.Workflow.Tests.csproj --no-build --no-restore
+          done
