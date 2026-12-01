@@ -97,7 +97,44 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
         Assert.Equal(0, await _fx.PendingCountAsync());
     }
 
-    private IHost CreateHost(ProbeConsumer consumer, int maxAttempts) =>
+    [Fact]
+    public async Task Hosted_consumer_restart_recovers_an_event_left_claimed_by_the_stopped_worker()
+    {
+        const long commentId = 88003;
+        var interrupted = new InterruptibleConsumer();
+        using var firstHost = CreateHost(interrupted, maxAttempts: 3, visibilityTimeoutSeconds: 1);
+        await _fx.Log.AppendAsync(Comment(commentId), CancellationToken.None);
+
+        await firstHost.StartAsync();
+        await interrupted.Started.Task.WaitAsync(WaitTimeout);
+        await firstHost.StopAsync();
+
+        var recovered = new ProbeConsumer(failFirstAttempt: false, alwaysFail: false);
+        using var restartedHost = CreateHost(recovered, maxAttempts: 3, visibilityTimeoutSeconds: 1);
+        await restartedHost.StartAsync();
+        try
+        {
+            await EventuallyAsync(
+                async () => await ReadAttemptsAsync(recovered),
+                attempts => attempts.SequenceEqual([2]),
+                "restarted consumer to recover the expired claim",
+                attempts => $"attempts: [{string.Join(", ", attempts)}]");
+
+            await EventuallyAsync(
+                () => _fx.PendingCountAsync(),
+                count => count == 0,
+                "restarted consumer to acknowledge the recovered event",
+                count => $"pending events: {count}");
+        }
+        finally
+        {
+            await restartedHost.StopAsync();
+        }
+
+        Assert.Empty(await _fx.Log.ListDeadLettersAsync(10, CancellationToken.None));
+    }
+
+    private IHost CreateHost(IEventConsumer consumer, int maxAttempts, int visibilityTimeoutSeconds = 30) =>
         Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureServices(services =>
@@ -106,7 +143,7 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
                 services.AddSingleton(Options.Create(new EventLogOptions
                 {
                     PollIntervalSeconds = 1,
-                    VisibilityTimeoutSeconds = 30,
+                    VisibilityTimeoutSeconds = visibilityTimeoutSeconds,
                     MaxAttempts = maxAttempts,
                     Batch = 10,
                 }));
@@ -148,6 +185,19 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
 
         throw new TimeoutException(
             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+    }
+
+    private sealed class InterruptibleConsumer : EventConsumer<CommentChanged>
+    {
+        public TaskCompletionSource Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task HandleAsync(
+            CommentChanged evt, int attempt, long causationId, CancellationToken ct)
+        {
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
     }
 
     private sealed class ProbeConsumer(bool failFirstAttempt, bool alwaysFail)
