@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -169,6 +170,69 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Ordinary_comments_and_bot_notifications_do_not_resume_a_parked_task()
+    {
+        const long itemNumber = 301;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "GithubSync and Orchestrator to produce the initial Run",
+            events => $"RunScheduled count: {events.Length}");
+        var run = Assert.Single(scheduled);
+
+        await log.AppendAsync(new BlockerReported
+        {
+            Owner = "workflow-tests",
+            Repo = "sync-fixture",
+            ItemNumber = itemNumber,
+            RunId = run.RunId,
+            TaskId = run.TaskId,
+            WorkflowId = run.WorkflowId,
+            Description = "A human decision is required",
+            Cause = "The agent cannot continue autonomously",
+            Options = ["Continue", "Change scope"],
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                return await state.GetTaskAsync(run.TaskId!.Value, uow, CancellationToken.None);
+            },
+            task => task.Status == TaskStatuses.WaitingForHuman,
+            "Orchestrator to park the Task before checking new comments",
+            task => $"Task status: {task.Status}");
+
+        _github.Comments[itemNumber] =
+        [
+            new GithubComment(9001, "tester", "@workflow-bot /plan", DateTime.UtcNow, DateTime.UtcNow),
+            new GithubComment(9002, "tester", "A regular discussion comment.", DateTime.UtcNow, DateTime.UtcNow),
+            new GithubComment(9003, "workflow-bot", "@workflow-bot /resume", DateTime.UtcNow, DateTime.UtcNow),
+        ];
+
+        var appended = await EventuallyAsync(
+            async () => await _fx.AppendedAsync(),
+            events => events.OfType<CommentChanged>().Count(e => e.ItemNumber == itemNumber) == 3,
+            "GithubSync to record the ordinary comment and bot notification",
+            events => $"CommentChanged count: {events.OfType<CommentChanged>().Count(e => e.ItemNumber == itemNumber)}");
+
+        Assert.Single(appended.OfType<UserCommand>(),
+            command => command.ItemNumber == itemNumber);
+        Assert.DoesNotContain(appended.OfType<UserCommand>(),
+            command => command.ItemNumber == itemNumber && command.Command == "resume");
+        Assert.Single(appended.OfType<RunScheduled>(),
+            e => e.Input.ItemNumber == itemNumber);
+
+        await using var finalUow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var finalTask = await state.GetTaskAsync(run.TaskId!.Value, finalUow, CancellationToken.None);
+        Assert.Equal(TaskStatuses.WaitingForHuman, finalTask.Status);
+    }
+
     private static async Task<T> EventuallyAsync<T>(
         Func<Task<T>> read,
         Func<T, bool> predicate,
@@ -195,7 +259,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
     private sealed class RecordingGithubReadApi : IGithubReadApi
     {
         public List<GithubItem> Items { get; } = [];
-        public Dictionary<long, IReadOnlyList<GithubComment>> Comments { get; } = [];
+        public ConcurrentDictionary<long, IReadOnlyList<GithubComment>> Comments { get; } = new();
         public string? LastPermissionLookupLogin { get; private set; }
 
         public Task<IReadOnlyList<GithubItem>> ListItemsAsync(
