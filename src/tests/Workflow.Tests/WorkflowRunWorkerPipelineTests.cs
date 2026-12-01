@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -130,10 +131,10 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         var runScheduled = Assert.Single(scheduled);
         Assert.Single(processing);
-        Assert.Single(_provisioner.Plans);
-        Assert.Equal("agent-planner:latest", _provisioner.Plans[0].Image);
+        var firstPlan = Assert.Single(_provisioner.Plans);
+        Assert.Equal("agent-planner:latest", firstPlan.Image);
         Assert.Contains(_workspaceRoot + "/run-" + runScheduled.RunId + "/workspace:/workspace",
-            _provisioner.Plans[0].Binds);
+            firstPlan.Binds);
 
         var runInput = runScheduled.Input;
         Assert.False(string.IsNullOrWhiteSpace(runInput.SessionId));
@@ -279,6 +280,20 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(agentBranch, publishPr.HeadBranch);
         Assert.Equal("main", publishPr.BaseBranch);
         Assert.Null(publishPr.PrNumber);
+
+        await EventuallyAsync(
+            () => Task.FromResult(_github.PullRequests.Count),
+            count => count == 1,
+            "Publisher to create the PR through the fake GitHub API",
+            count => $"GitHub PR creation calls: {count}");
+
+        var publishedPr = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
+                .Where(e => e.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Publisher to announce the actual PR number",
+            events => $"PrPublished count: {events.Length}");
+        Assert.Equal(456, Assert.Single(publishedPr).PrNumber);
         Assert.Single(_github.PullRequests);
 
         var scheduledWithReview = await EventuallyAsync(
@@ -664,25 +679,25 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
     private sealed class RecordingGithubWriteApi : IGithubWriteApi
     {
-        public List<PublishComment> Comments { get; } = [];
-        public List<PublishPr> PullRequests { get; } = [];
-        public List<PublishReview> Reviews { get; } = [];
+        public ConcurrentQueue<PublishComment> Comments { get; } = new();
+        public ConcurrentQueue<PublishPr> PullRequests { get; } = new();
+        public ConcurrentQueue<PublishReview> Reviews { get; } = new();
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
         {
-            Comments.Add(evt);
+            Comments.Enqueue(evt);
             return Task.FromResult(123L);
         }
 
         public Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
         {
-            PullRequests.Add(evt);
+            PullRequests.Enqueue(evt);
             return Task.FromResult(456L);
         }
 
         public Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct)
         {
-            Reviews.Add(evt);
+            Reviews.Enqueue(evt);
             return Task.FromResult(789L);
         }
 
@@ -692,15 +707,15 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
     private sealed class RecordingProvisioner : IContainerProvisioner
     {
-        public List<ContainerPlan> Plans { get; } = [];
-        public List<string> StoppedContainers { get; } = [];
+        public ConcurrentQueue<ContainerPlan> Plans { get; } = new();
+        public ConcurrentQueue<string> StoppedContainers { get; } = new();
 
         public Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken) =>
             Task.FromResult(true);
 
         public Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken)
         {
-            Plans.Add(plan);
+            Plans.Enqueue(plan);
             return Task.FromResult<string?>("fake-container-" + plan.Name);
         }
 
@@ -714,7 +729,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         public Task<bool> StopAsync(string container, CancellationToken cancellationToken)
         {
-            StoppedContainers.Add(container);
+            StoppedContainers.Enqueue(container);
             return Task.FromResult(true);
         }
 
