@@ -147,8 +147,8 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
                     MaxAttempts = maxAttempts,
                     Batch = 10,
                 }));
-                services.AddSingleton(consumer);
-                services.AddHostedService<EventConsumerRunner<ProbeConsumer>>();
+                services.AddSingleton<IEventConsumer>(consumer);
+                services.AddHostedService<EventConsumerRunner<IEventConsumer>>();
             })
             .Build();
 
