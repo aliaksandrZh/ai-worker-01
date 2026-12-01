@@ -139,7 +139,7 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
     {
         const long firstItem = 88101;
         const long independentItem = 88102;
-        var consumer = new StreamOrderingConsumer(firstItem);
+        var consumer = new StreamOrderingConsumer();
         using var firstHost = CreateHost(consumer, maxAttempts: 3, batch: 1);
         using var secondHost = CreateHost(consumer, maxAttempts: 3, batch: 1);
 
