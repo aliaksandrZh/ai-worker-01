@@ -217,7 +217,7 @@ public sealed class WorkflowPlanApprovalPipelineTests : IAsyncLifetime
         Assert.Equal("/code", implementRun.Input.Command);
         Assert.NotEqual(planRun.TaskId, implementRun.TaskId);
 
-        var final = await ReadStateAsync(state, planRun.WorkflowId!.Value);
+        var final = await ReadStateAsync(state, implementRun.RunId!.Value);
         Assert.True(final.Workflow.PlanApproved);
         Assert.Equal(TaskTypes.Implement, final.Task.Type);
         Assert.Equal(TaskStatuses.Queued, final.Task.Status);
