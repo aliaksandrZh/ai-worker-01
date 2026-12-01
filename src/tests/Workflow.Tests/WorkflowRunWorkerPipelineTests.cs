@@ -471,7 +471,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunProcessing>()
-                .Count(e => e.RunId == runId),
+                .Count(e => e.RunId == run.RunId),
             count => count == 1,
             $"Run Worker to provision Run {run.RunId}",
             count => $"RunProcessing count: {count}");
@@ -588,8 +588,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
             .LoadUnfinishedAsync());
-        Assert.Single((await _fx.AppendedAsync()).OfType<RunCompleted>()
-            .Where(e => e.RunId == runId));
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunCompleted completed && completed.RunId == runId);
     }
 
     [Fact]
