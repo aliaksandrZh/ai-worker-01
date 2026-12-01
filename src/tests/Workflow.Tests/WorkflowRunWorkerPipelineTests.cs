@@ -67,7 +67,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",
             ["Orchestrator:PlanApprovalRequired"] = "false",
-            ["Orchestrator:ManualAcceptanceRequired"] = "false",
+            ["Orchestrator:ManualAcceptanceRequired"] = "true",
             ["Orchestrator:MaxReviewRounds"] = "0",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
@@ -472,6 +472,87 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             .Count(e => e.Input.ItemNumber == itemNumber));
         Assert.Single(_github.PullRequests);
         Assert.Single(_github.Reviews);
+    }
+
+    [Fact]
+    public async Task Test_results_require_explicit_manual_acceptance()
+    {
+        const long itemNumber = 212;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber) with
+        {
+            Command = "/test",
+            Text = "/test",
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the TestDesign Run",
+            events => $"RunScheduled count: {events.Length}");
+        var testingRun = Assert.Single(scheduled);
+        Assert.Equal("testing", testingRun.Input.Profile);
+        await WaitForRunProcessingAsync(testingRun);
+
+        await log.AppendAsync(new TestsPassed
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            WorkflowId = testingRun.WorkflowId,
+            TaskId = testingRun.TaskId,
+            RunId = testingRun.RunId,
+            Summary = "All acceptance checks passed.",
+        }, CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(testingRun, "workflow-manual-acceptance-tests-completed"),
+            CancellationToken.None);
+
+        var awaitingAcceptance = await EventuallyAsync(
+            () => Task.FromResult(_github.Comments.FirstOrDefault(comment =>
+                comment.Body.Contains("awaiting manual acceptance", StringComparison.Ordinal))),
+            comment => comment is not null,
+            "Publisher to notify that tests passed and manual acceptance is required",
+            comment => $"acceptance notification published: {comment is not null}");
+        Assert.NotNull(awaitingAcceptance);
+
+        var completedRun = await EventuallyAsync(
+            () => ReadStateAsync(state, testingRun.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Succeeded
+                && value.Task.Status == TaskStatuses.Succeeded,
+            "Orchestrator to settle the TestDesign Run without completing the Workflow",
+            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+
+        Assert.Equal(WorkflowStatuses.Active, completedRun.Workflow.Status);
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
+
+        await log.AppendAsync(new UserDecision
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            Kind = DecisionKind.TestsAccepted,
+            Author = "tester",
+            Text = "Accepted",
+        }, CancellationToken.None);
+
+        var accepted = await EventuallyAsync(
+            () => Task.FromResult(_github.Comments.FirstOrDefault(comment =>
+                comment.Body.Contains("workflow completed", StringComparison.Ordinal))),
+            comment => comment is not null,
+            "Publisher to publish the final acceptance notification after TestsAccepted",
+            comment => $"final acceptance notification published: {comment is not null}");
+        Assert.NotNull(accepted);
+        Assert.Equal(2, _github.Comments.Count(comment => comment.EntityNumber == itemNumber));
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
+
+        var finalWorkflow = await ReadWorkflowAsync(state, testingRun.WorkflowId!.Value);
+        Assert.Equal(WorkflowStatuses.Active, finalWorkflow.Status);
     }
 
     [Fact]
