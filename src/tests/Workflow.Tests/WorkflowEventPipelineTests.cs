@@ -184,11 +184,12 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
 
         Assert.NotNull(workflow);
-        Assert.Single(await state.ListTasksAsync(workflow.Id, uow, CancellationToken.None));
-        Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.Equal(1, await state.CountTasksAsync(
+            workflow.Id, TaskTypes.Plan, uow, CancellationToken.None));
+        var active = await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None);
+        Assert.NotNull(active);
         Assert.Single(await state.ListRunsAsync(
-            (await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None))!.Id,
-            RunStatuses.Scheduled, uow, CancellationToken.None));
+            active.Id, RunStatuses.Scheduled, uow, CancellationToken.None));
     }
 
     private async Task<int> ProcessedUserCommandCountAsync()
