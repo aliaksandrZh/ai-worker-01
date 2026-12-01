@@ -594,6 +594,22 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             container => container == $"fake-container-pi-session-{run.RunId}");
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
+
+        // A terminal callback may arrive after cancellation has already won the race.
+        const string lateEventId = "workflow-cancelled-run-late-completion";
+        await log.AppendAsync(CompletedCallback(run, lateEventId), CancellationToken.None);
+        await EventuallyAsync(
+            () => IsCallbackProcessedAsync(run.RunId!.Value, lateEventId),
+            processed => processed,
+            "Run Worker to acknowledge the late completion callback",
+            processed => $"callback processed: {processed}");
+
+        var afterLateCallback = await ReadStateAsync(state, run.RunId!.Value);
+        Assert.Equal(RunStatuses.Cancelled, afterLateCallback.Run.Status);
+        Assert.Equal(TaskStatuses.Cancelled, afterLateCallback.Task.Status);
+        Assert.Equal(WorkflowStatuses.Cancelled, afterLateCallback.Workflow.Status);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunCompleted completed && completed.RunId == run.RunId);
     }
 
     [Fact]
