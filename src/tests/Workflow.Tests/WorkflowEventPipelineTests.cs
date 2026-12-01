@@ -143,7 +143,6 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             "both UserCommand events to be acknowledged",
             count => $"processed UserCommand count: {count}",
             WaitTimeout);
-        await secondHost.StopAsync();
 
         var appended = await _fx.AppendedAsync();
         Assert.Single(appended.OfType<RunScheduled>());
@@ -193,6 +192,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             "both instances to acknowledge the two commands in the same stream",
             count => $"processed UserCommand count: {count}",
             WaitTimeout);
+        await secondHost.StopAsync();
 
         var appended = await _fx.AppendedAsync();
         var scheduled = Assert.Single(appended.OfType<RunScheduled>());
