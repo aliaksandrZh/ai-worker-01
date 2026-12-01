@@ -184,8 +184,9 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             "GithubSync and Orchestrator to create the initial Workflow",
             events => $"RunScheduled count: {events.Length}");
         var run = Assert.Single(scheduled);
+        var runId = run.RunId!.Value;
 
-        var initial = await ReadStateAsync(state, run.RunId!.Value);
+        var initial = await ReadStateAsync(state, runId);
         Assert.Equal(WorkflowStatuses.Active, initial.Workflow.Status);
         Assert.Equal(TaskStatuses.Queued, initial.Task.Status);
         Assert.Equal(RunStatuses.Scheduled, initial.Run.Status);
@@ -212,7 +213,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal("sync-fixture", closed[0].Repo);
 
         var final = await EventuallyAsync(
-            () => ReadStateAsync(state, run.RunId.Value),
+            () => ReadStateAsync(state, runId),
             value => value.Workflow.Status == WorkflowStatuses.Closed
                 && value.Task.Status == TaskStatuses.Cancelled,
             "Orchestrator to close the Workflow and cancel its queued Task",
@@ -222,7 +223,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
         Assert.Equal(RunStatuses.Scheduled, final.Run.Status);
         Assert.Single(await _fx.AppendedAsync(),
-            e => e is RunStopRequested stop && stop.RunId == run.RunId);
+            e => e is RunStopRequested stop && stop.RunId == runId);
     }
 
     [Fact]
