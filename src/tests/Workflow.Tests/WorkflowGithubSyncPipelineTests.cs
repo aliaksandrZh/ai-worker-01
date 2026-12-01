@@ -102,6 +102,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
+                WorkflowTestServices.UseSharedEventLog(services, _fx);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
                 services.AddGithubSync(context.Configuration);
