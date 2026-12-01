@@ -215,11 +215,16 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             new GithubComment(9003, "workflow-bot", "@workflow-bot /resume", DateTime.UtcNow, DateTime.UtcNow),
         ];
 
-        var appended = await EventuallyAsync(
-            async () => await _fx.AppendedAsync(),
-            events => events.OfType<CommentChanged>().Count(e => e.ItemNumber == itemNumber) == 3,
-            "GithubSync to record the ordinary comment and bot notification",
-            events => $"CommentChanged count: {events.OfType<CommentChanged>().Count(e => e.ItemNumber == itemNumber)}");
+        var syncWorker = _host.Services.GetServices<IHostedService>()
+            .OfType<GithubSyncWorker>()
+            .Single();
+        await syncWorker.SyncRepoAsync(
+            new SyncConfig.RepoConfig("workflow-tests", "sync-fixture"),
+            CancellationToken.None);
+
+        var appended = await _fx.AppendedAsync();
+        Assert.Equal(3, appended.OfType<CommentChanged>()
+            .Count(e => e.ItemNumber == itemNumber));
 
         Assert.Single(appended.OfType<UserCommand>(),
             command => command.ItemNumber == itemNumber);
