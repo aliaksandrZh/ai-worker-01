@@ -158,6 +158,39 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Concurrent_commands_for_one_workflow_create_only_one_active_task_and_run()
+    {
+        const long itemNumber = 103;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var orchestrator = _host.Services.GetRequiredService<Orchestrator>();
+
+        var firstId = await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
+        var secondId = await log.AppendAsync(Command(itemNumber, commentId: 2), CancellationToken.None);
+
+        // Invoke two production Orchestrator handlers concurrently, bypassing the
+        // single-consumer polling loop so the database admission boundary is exercised.
+        await Task.WhenAll(
+            orchestrator.HandleUserCommandAsync(Command(itemNumber, commentId: 1), firstId, CancellationToken.None),
+            orchestrator.HandleUserCommandAsync(Command(itemNumber, commentId: 2), secondId, CancellationToken.None));
+
+        var appended = await _fx.AppendedAsync();
+        var scheduled = Assert.Single(appended.OfType<RunScheduled>());
+        Assert.Equal(itemNumber, scheduled.Input.ItemNumber);
+
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var workflow = await state.FindWorkflowAsync(
+            new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
+
+        Assert.NotNull(workflow);
+        Assert.Single(await state.ListTasksAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.Single(await state.ListRunsAsync(
+            (await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None))!.Id,
+            RunStatuses.Scheduled, uow, CancellationToken.None));
+    }
+
     private async Task<int> ProcessedUserCommandCountAsync()
     {
         await using var command = _fx.DataSource.CreateCommand(
