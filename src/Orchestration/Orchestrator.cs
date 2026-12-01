@@ -697,7 +697,11 @@ public sealed class Orchestrator(
     {
         if (workflow.ReviewRounds + 1 > Options.MaxReviewRounds)
         {
-            await ParkActiveTaskAsync(workflow, uow, ct);
+            if (sourceEvent?.TaskId is { } taskId)
+                await state.SetTaskStatusAsync(taskId, TaskStatuses.WaitingForHuman, uow, ct);
+            else
+                await ParkActiveTaskAsync(workflow, uow, ct);
+
             await NotifyAsync(workflow, "review round cap reached — review_loop_exhausted; a fresh command restarts the work", uow, ct, sourceEvent);
             return;
         }
