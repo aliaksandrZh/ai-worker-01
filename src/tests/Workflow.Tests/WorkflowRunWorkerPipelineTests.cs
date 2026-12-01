@@ -355,6 +355,84 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task User_cancel_stops_the_running_container_and_cancels_the_workflow_task_and_run()
+    {
+        const long itemNumber = 209;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartPlanRunAsync(itemNumber);
+
+        await log.AppendAsync(new UserCancel
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            Author = "tester",
+            Reason = "The work is no longer needed.",
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunStopRequested>()
+                .Count(e => e.RunId == run.RunId),
+            count => count == 1,
+            "Orchestrator to request stopping the cancelled Run",
+            count => $"RunStopRequested count: {count}");
+
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Cancelled
+                && value.Task.Status == TaskStatuses.Cancelled
+                && value.Run.Status == RunStatuses.Cancelled,
+            "Run Worker and Orchestrator to settle cancellation",
+            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+
+        Assert.Equal(WorkflowStatuses.Cancelled, final.Workflow.Status);
+        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
+        Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
+        Assert.Contains("fake-container-" + run.RunId, _provisioner.StoppedContainers);
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
+    }
+
+    [Fact]
+    public async Task Closing_the_issue_stops_the_running_container_and_closes_the_workflow()
+    {
+        const long itemNumber = 210;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartPlanRunAsync(itemNumber);
+
+        await log.AppendAsync(new ItemClosed
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            Number = itemNumber,
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunStopRequested>()
+                .Count(e => e.RunId == run.RunId),
+            count => count == 1,
+            "Orchestrator to request stopping the Run for a closed Issue",
+            count => $"RunStopRequested count: {count}");
+
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Closed
+                && value.Task.Status == TaskStatuses.Cancelled
+                && value.Run.Status == RunStatuses.Cancelled,
+            "Run Worker and Orchestrator to settle the closed Workflow",
+            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+
+        Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
+        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
+        Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
+        Assert.Contains("fake-container-" + run.RunId, _provisioner.StoppedContainers);
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
+    }
+
+    [Fact]
     public async Task Missing_profile_image_fails_before_provisioning_and_the_orchestrator_retries_when_it_is_available()
     {
         const long itemNumber = 208;
