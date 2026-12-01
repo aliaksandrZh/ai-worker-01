@@ -960,7 +960,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         const long itemNumber = 212;
         const string agentBranch = "agent/review-rounds-212";
-        var log = _host!.Services.GetRequiredService<IEventLog>();
+        _host!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OrchestrationOptions>>()
+            .Value.MaxReviewRounds = 3;
+        var log = _host.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
 
         await log.AppendAsync(Command(itemNumber) with
