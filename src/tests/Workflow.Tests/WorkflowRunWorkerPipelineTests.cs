@@ -1046,7 +1046,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
             await EventuallyAsync(
                 async () => (await _fx.AppendedAsync()).OfType<PublishReview>()
-                    .Count(e => e.ItemNumber == itemNumber),
+                    .Count(e => e.PrNumber == 456),
                 count => count == round,
                 $"Orchestrator to publish REQUEST_CHANGES for review round {round}",
                 count => $"PublishReview count: {count}");
@@ -1070,7 +1070,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal("testing", finalScheduled[^1].Input.Profile);
 
         var verdicts = (await _fx.AppendedAsync()).OfType<PublishReview>()
-            .Where(e => e.ItemNumber == itemNumber).ToArray();
+            .Where(e => e.PrNumber == 456).ToArray();
         Assert.Equal(3, verdicts.Length);
         Assert.Equal(new[] { "REQUEST_CHANGES", "REQUEST_CHANGES", "APPROVE" },
             verdicts.Select(e => e.Verdict).ToArray());
