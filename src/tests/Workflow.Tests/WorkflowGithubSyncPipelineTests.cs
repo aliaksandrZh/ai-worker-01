@@ -139,7 +139,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         {
             Owner: "workflow-tests",
             Repo: "sync-fixture",
-            ItemNumber: 301,
+            Number: 301,
         });
         Assert.Contains(appended, e => e is CommentChanged
         {
