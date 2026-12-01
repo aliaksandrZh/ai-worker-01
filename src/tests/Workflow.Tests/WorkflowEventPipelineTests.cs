@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
+using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
 using PiAgent.Tests.Postgres;
@@ -164,15 +165,33 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         const long itemNumber = 103;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var orchestrator = _host.Services.GetRequiredService<Orchestrator>();
+        using var secondHost = Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders())
+            .ConfigureServices(services =>
+            {
+                services.AddSingleton<IEventQueue>(_fx.Log);
+                services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new EventLogOptions
+                {
+                    PollIntervalSeconds = 1,
+                    VisibilityTimeoutSeconds = 30,
+                    MaxAttempts = 3,
+                    Batch = 1,
+                }));
+                services.AddSingleton(new OrchestratorInbound(orchestrator));
+                services.AddHostedService<EventConsumerRunner<OrchestratorInbound>>();
+            })
+            .Build();
 
-        var firstId = await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
-        var secondId = await log.AppendAsync(Command(itemNumber, commentId: 2), CancellationToken.None);
+        await secondHost.StartAsync();
+        await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
+        await log.AppendAsync(Command(itemNumber, commentId: 2), CancellationToken.None);
 
-        // Invoke two production Orchestrator handlers concurrently, bypassing the
-        // single-consumer polling loop so the database admission boundary is exercised.
-        await Task.WhenAll(
-            orchestrator.HandleUserCommandAsync(Command(itemNumber, commentId: 1), firstId, CancellationToken.None),
-            orchestrator.HandleUserCommandAsync(Command(itemNumber, commentId: 2), secondId, CancellationToken.None));
+        await EventuallyAsync(
+            ProcessedUserCommandCountAsync,
+            count => count == 2,
+            "both instances to acknowledge the two commands in the same stream",
+            count => $"processed UserCommand count: {count}",
+            WaitTimeout);
 
         var appended = await _fx.AppendedAsync();
         var scheduled = Assert.Single(appended.OfType<RunScheduled>());
