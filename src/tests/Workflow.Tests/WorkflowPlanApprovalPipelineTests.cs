@@ -162,7 +162,7 @@ public sealed class WorkflowPlanApprovalPipelineTests : IAsyncLifetime
         }, CancellationToken.None);
 
         await EventuallyAsync(
-            () => ReadStateAsync(state, planRun.WorkflowId!.Value),
+            () => ReadStateAsync(state, planRun.RunId!.Value),
             value => value.Workflow.PlanApproved == false
                 && value.Task.Status == TaskStatuses.Succeeded
                 && value.Run.Status == RunStatuses.Succeeded,
