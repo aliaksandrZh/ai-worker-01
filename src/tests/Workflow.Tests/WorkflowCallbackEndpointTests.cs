@@ -102,6 +102,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
             ["EventLog:Batch"] = "10",
         });
         builder.Services.AddEventLog(builder.Configuration);
+        builder.Services.AddSingleton<RunRegistryStore>();
 
         _app = builder.Build();
         _app.MapAgentEventsEndpoint(
