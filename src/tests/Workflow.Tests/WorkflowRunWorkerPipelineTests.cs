@@ -471,7 +471,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunProcessing>()
-                .Count(e => e.RunId == run.RunId),
+                .Count(e => e.RunId == runId),
             count => count == 1,
             $"Run Worker to provision Run {run.RunId}",
             count => $"RunProcessing count: {count}");
@@ -512,6 +512,85 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             result = new { branch, commitSha },
         }),
     };
+
+    [Fact]
+    public async Task A_callback_with_a_mismatched_session_is_ignored_while_the_run_is_active()
+    {
+        const long itemNumber = 206;
+        const string eventId = "workflow-mismatched-session-callback";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartPlanRunAsync(itemNumber);
+        var runId = run.RunId!.Value;
+
+        await log.AppendAsync(new AgentCallback
+        {
+            RunId = run.RunId,
+            TaskId = run.TaskId,
+            WorkflowId = run.WorkflowId,
+            Route = "completed",
+            EventId = eventId,
+            Body = JsonSerializer.Serialize(new
+            {
+                sessionId = "a-different-session",
+                result = new { branch = "agent/stale", commitSha = "deadbeef" },
+            }),
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            () => IsCallbackProcessedAsync(runId, eventId),
+            processed => processed,
+            "Run Worker to acknowledge the callback from a different session",
+            processed => $"callback processed: {processed}");
+
+        var current = await ReadStateAsync(state, runId);
+        Assert.Equal(RunStatuses.Processing, current.Run.Status);
+        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
+        Assert.Contains(
+            await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync(),
+            entry => entry.RunId == runId);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunCompleted completed && completed.RunId == runId);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunFailed failed && failed.RunId == runId);
+    }
+
+    [Fact]
+    public async Task Multiple_terminal_callbacks_for_one_run_settle_it_only_once()
+    {
+        const long itemNumber = 207;
+        const string firstEventId = "workflow-terminal-callback-first";
+        const string secondEventId = "workflow-terminal-callback-second";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartPlanRunAsync(itemNumber);
+        var runId = run.RunId!.Value;
+
+        await log.AppendAsync(CompletedCallback(run, firstEventId), CancellationToken.None);
+        await log.AppendAsync(CompletedCallback(run, secondEventId), CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
+                .Count(e => e.RunId == runId),
+            count => count == 1,
+            "Run Worker to settle the terminal callbacks exactly once",
+            count => $"RunCompleted count: {count}");
+
+        await EventuallyAsync(
+            async () => await IsCallbackProcessedAsync(runId, firstEventId)
+                && await IsCallbackProcessedAsync(runId, secondEventId),
+            processed => processed,
+            "Run Worker to acknowledge both terminal callback records",
+            processed => $"both callbacks processed: {processed}");
+
+        var current = await ReadStateAsync(state, runId);
+        Assert.Equal(RunStatuses.Succeeded, current.Run.Status);
+        Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
+        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
+            .LoadUnfinishedAsync());
+        Assert.Single((await _fx.AppendedAsync()).OfType<RunCompleted>()
+            .Where(e => e.RunId == runId));
+    }
 
     [Fact]
     public async Task Escalation_parks_the_task_and_resume_starts_a_fresh_run_without_accepting_a_stale_callback()
