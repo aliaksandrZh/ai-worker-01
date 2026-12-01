@@ -79,7 +79,8 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
 
             Assert.Equal(2, dead[0].Attempts);
             Assert.Equal(nameof(CommentChanged), dead[0].Type);
-            Assert.Equal([1, 2], (await ReadAttemptsAsync(consumer)).ToArray());
+            var attempts = await ReadAttemptsAsync(consumer);
+            Assert.Equal(new[] { 1, 2 }, attempts);
         }
         finally
         {
