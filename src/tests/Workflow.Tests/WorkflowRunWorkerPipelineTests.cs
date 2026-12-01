@@ -955,6 +955,133 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         return run;
     }
 
+    [Fact]
+    public async Task Review_and_fix_flow_completes_multiple_successful_iterations_before_testing()
+    {
+        const long itemNumber = 212;
+        const string agentBranch = "agent/review-rounds-212";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber) with
+        {
+            Command = "/code",
+            Text = "/code",
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the initial Implement Run",
+            events => $"RunScheduled count: {events.Length}");
+        var implementRun = Assert.Single(scheduled);
+        await WaitForRunProcessingAsync(implementRun);
+
+        async Task<RunScheduled> CompleteImplementAndGetReviewAsync(
+            RunScheduled current, int iteration)
+        {
+            await log.AppendAsync(
+                CompletedCallback(current, $"review-rounds-implement-{iteration}",
+                    agentBranch, $"review-rounds-head-{iteration}"),
+                CancellationToken.None);
+
+            await EventuallyAsync(
+                async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
+                    .Count(e => e.ItemNumber == itemNumber),
+                count => count == iteration,
+                $"Orchestrator to publish PR update for implementation round {iteration}",
+                count => $"PublishPr count: {count}");
+
+            await EventuallyAsync(
+                async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
+                    .Count(e => e.ItemNumber == itemNumber),
+                count => count == iteration,
+                $"Publisher to confirm PR update for implementation round {iteration}",
+                count => $"PrPublished count: {count}");
+
+            var next = await EventuallyAsync(
+                async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                    .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+                events => events.Length == iteration * 2,
+                $"Orchestrator to schedule Review round {iteration + 1}",
+                events => $"RunScheduled count: {events.Length}");
+            var review = next[^1];
+            Assert.Equal("reviewer", review.Input.Profile);
+            await WaitForRunProcessingAsync(review);
+            return review;
+        }
+
+        var reviewRun = await CompleteImplementAndGetReviewAsync(implementRun, 1);
+
+        for (var round = 1; round <= 2; round++)
+        {
+            await log.AppendAsync(new ReviewCommentsSubmitted
+            {
+                Owner = "workflow-tests",
+                Repo = "fixture",
+                ItemNumber = itemNumber,
+                PrNumber = 456,
+                WorkflowId = reviewRun.WorkflowId,
+                TaskId = reviewRun.TaskId,
+                RunId = reviewRun.RunId,
+                Comments =
+                [
+                    new ReviewFinding("src/App.cs", 40 + round, "high",
+                        $"Fix required in review round {round}."),
+                ],
+            }, CancellationToken.None);
+            await log.AppendAsync(
+                CompletedCallback(reviewRun, $"review-rounds-review-{round}"),
+                CancellationToken.None);
+
+            var afterFix = await EventuallyAsync(
+                async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                    .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+                events => events.Length == round * 2 + 1,
+                $"Orchestrator to schedule Implement after review round {round}",
+                events => $"RunScheduled count: {events.Length}");
+
+            await EventuallyAsync(
+                async () => (await _fx.AppendedAsync()).OfType<PublishReview>()
+                    .Count(e => e.ItemNumber == itemNumber),
+                count => count == round,
+                $"Orchestrator to publish REQUEST_CHANGES for review round {round}",
+                count => $"PublishReview count: {count}");
+
+            var nextImplement = afterFix[^1];
+            Assert.Equal("coder", nextImplement.Input.Profile);
+            await WaitForRunProcessingAsync(nextImplement);
+            reviewRun = await CompleteImplementAndGetReviewAsync(nextImplement, round + 1);
+        }
+
+        await log.AppendAsync(
+            CompletedCallback(reviewRun, "review-rounds-final-review-approved"),
+            CancellationToken.None);
+
+        var finalScheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 7,
+            "Orchestrator to schedule TestDesign after the final clean review",
+            events => $"RunScheduled count: {events.Length}");
+        Assert.Equal("testing", finalScheduled[^1].Input.Profile);
+
+        var verdicts = (await _fx.AppendedAsync()).OfType<PublishReview>()
+            .Where(e => e.ItemNumber == itemNumber).ToArray();
+        Assert.Equal(3, verdicts.Length);
+        Assert.Equal(new[] { "REQUEST_CHANGES", "REQUEST_CHANGES", "APPROVE" },
+            verdicts.Select(e => e.Verdict).ToArray());
+
+        var finalState = await ReadStateAsync(state, reviewRun.RunId!.Value);
+        Assert.Equal(2, finalState.Workflow.ReviewRounds);
+        Assert.Equal(TaskStatuses.Succeeded, finalState.Task.Status);
+        Assert.Equal(TaskTypes.TestDesign,
+            (await ReadStateAsync(state, finalScheduled[^1].RunId!.Value)).Task.Type);
+        Assert.Single(_github.PullRequests);
+        Assert.Equal(3, _github.Reviews.Count);
+    }
+
     private async Task WaitForRunProcessingAsync(RunScheduled run)
     {
         await EventuallyAsync(
