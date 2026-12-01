@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -182,6 +183,86 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Recorded_terminal_callback_wins_over_watchdog_grace_period()
+    {
+        const long itemNumber = 503;
+        const string eventId = "watchdog-recorded-terminal-callback";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var orchestrator = _host.Services.GetRequiredService<Orchestrator>();
+        var command = new UserCommand
+        {
+            Owner = "workflow-tests",
+            Repo = "watchdog-fixture",
+            ItemNumber = itemNumber,
+            Command = "/plan",
+            CommentId = itemNumber,
+            Author = "tester",
+            AuthorPermission = "write",
+            Text = "/plan",
+        };
+
+        await orchestrator.HandleUserCommandAsync(command, causationId: 3, CancellationToken.None);
+        var scheduled = Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>());
+        await _host.Services.GetRequiredService<RunWorkerConsumer>().HandleAsync(
+            scheduled, attempt: 1, causationId: 3, CancellationToken.None);
+
+        Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+
+        var callback = new AgentCallback
+        {
+            RunId = scheduled.RunId,
+            TaskId = scheduled.TaskId,
+            WorkflowId = scheduled.WorkflowId,
+            Route = "completed",
+            EventId = eventId,
+            Body = JsonSerializer.Serialize(new
+            {
+                sessionId = scheduled.Input.SessionId,
+                result = new { branch = "agent/watchdog-race", commitSha = "watchdog-race-sha" },
+            }),
+        };
+        await log.AppendAsync(callback, CancellationToken.None);
+
+        // Start the watchdog only after the terminal callback is durably recorded.
+        // The Run Worker consumer is deliberately not hosted here, so the callback remains
+        // pending while the watchdog performs its first sweep.
+        await _host.StartAsync();
+        await EventuallyAsync(
+            () => Task.FromResult(_provisioner.SnapshotReads),
+            reads => reads > 0,
+            "Watchdog to inspect the exited container",
+            reads => $"container snapshot reads: {reads}");
+
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunFailed failed && failed.RunId == scheduled.RunId);
+        Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+
+        await _host.Services.GetRequiredService<RunWorkerConsumer>().HandleAsync(
+            callback, attempt: 1, causationId: 4, CancellationToken.None);
+
+        var completed = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
+                .Where(e => e.RunId == scheduled.RunId).ToArray(),
+            events => events.Length == 1,
+            "Run Worker to settle the already-recorded terminal callback",
+            events => $"RunCompleted count: {events.Length}");
+
+        Assert.Single(completed);
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, scheduled.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Succeeded
+                && value.Task.Status == TaskStatuses.Succeeded,
+            "Orchestrator to complete the Run instead of accepting watchdog failure",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunFailed failed && failed.RunId == scheduled.RunId);
+    }
+
+    [Fact]
     public async Task Running_container_without_terminal_callback_is_failed_by_watchdog_timeout()
     {
         const long itemNumber = 502;
@@ -273,6 +354,7 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
     {
         public ContainerSnapshot NextSnapshot { get; set; } = new("running", null, null);
         public List<string> StoppedContainers { get; } = [];
+        public int SnapshotReads { get; private set; }
 
         public Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken) =>
             Task.FromResult(true);
@@ -285,8 +367,11 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             Task.FromResult(true);
 
         public Task<ContainerSnapshot> GetContainerStateAsync(
-            string container, CancellationToken cancellationToken) =>
-            Task.FromResult(NextSnapshot);
+            string container, CancellationToken cancellationToken)
+        {
+            SnapshotReads++;
+            return Task.FromResult(NextSnapshot);
+        }
 
         public Task<bool> StopAsync(string container, CancellationToken cancellationToken)
         {
