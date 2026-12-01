@@ -135,9 +135,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         // Head-of-line per stream: never claim an event while an older unprocessed event
         // of the same stream exists; skip rows other instances already claimed.
         const string sql = """
-            UPDATE events e
-            SET claimed_until = now() + make_interval(secs => @visibility), attempts = e.attempts + 1
-            WHERE e.id IN (
+            WITH candidates AS (
                 SELECT e2.id FROM events e2
                 WHERE e2.type = ANY(@types)
                   AND e2.processed_at IS NULL
@@ -147,8 +145,14 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                       SELECT 1 FROM events e3
                       WHERE e3.stream = e2.stream AND e3.id < e2.id
                         AND e3.type = ANY(@types) AND e3.processed_at IS NULL)
+                ORDER BY e2.id
                 LIMIT @batch
+                FOR UPDATE OF e2 SKIP LOCKED
             )
+            UPDATE events e
+            SET claimed_until = now() + make_interval(secs => @visibility), attempts = e.attempts + 1
+            FROM candidates c
+            WHERE e.id = c.id
             RETURNING e.id, e.stream, e.type, e.payload, e.attempts,
                       e.workflow_id, e.task_id, e.run_id
             """;
