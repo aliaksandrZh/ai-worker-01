@@ -759,6 +759,74 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Container_start_failure_fails_the_run_and_the_orchestrator_retries_successfully()
+    {
+        const long itemNumber = 210;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        _provisioner.StartReturnsRunning = false;
+
+        await log.AppendAsync(Command(itemNumber), CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the initial Run",
+            events => $"RunScheduled count: {events.Length}");
+        var firstRun = Assert.Single(scheduled);
+
+        var failures = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunFailed>()
+                .Where(e => e.RunId == firstRun.RunId).ToArray(),
+            events => events.Length == 1,
+            "Run Worker to report that the container did not reach running",
+            events => $"RunFailed count: {events.Length}");
+        Assert.Contains("container pi-session-", Assert.Single(failures).Cause);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunProcessing processing && processing.RunId == firstRun.RunId);
+        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+
+        _provisioner.StartReturnsRunning = true;
+
+        scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Orchestrator to retry the failed container start",
+            events => $"RunScheduled count: {events.Length}");
+
+        var retry = scheduled[1];
+        Assert.Equal(firstRun.TaskId, retry.TaskId);
+        Assert.NotEqual(firstRun.RunId, retry.RunId);
+        Assert.NotEqual(firstRun.Input.SessionId, retry.Input.SessionId);
+        await WaitForRunProcessingAsync(retry);
+
+        await log.AppendAsync(CompletedCallback(retry, "workflow-container-start-retry-completed"),
+            CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
+                .Where(e => e.RunId == retry.RunId).ToArray(),
+            events => events.Length == 1,
+            "Run Worker to complete the successfully started retry",
+            events => $"RunCompleted count: {events.Length}");
+
+        var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
+        var current = await EventuallyAsync(
+            () => ReadStateAsync(state, retry.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Succeeded
+                && value.Task.Status == TaskStatuses.Succeeded,
+            "Orchestrator to settle the retried Run and Task",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        Assert.Equal(RunStatuses.Failed, previous.Run.Status);
+        Assert.Equal(RunStatuses.Succeeded, current.Run.Status);
+        Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
+        Assert.Equal(2, _provisioner.Plans.Count);
+    }
+
+    [Fact]
     public async Task A_failed_run_retries_with_a_fresh_session_and_the_retry_can_complete()
     {
         const long itemNumber = 202;
@@ -1211,6 +1279,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         public ConcurrentQueue<string> StoppedContainers { get; } = new();
         public bool ImageExists { get; set; } = true;
         public Exception? CreateContainerException { get; set; }
+        public bool StartReturnsRunning { get; set; } = true;
 
         public Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken) =>
             Task.FromResult(ImageExists);
@@ -1229,7 +1298,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         public Task<bool> StartAndWaitRunningAsync(
             string container, TimeSpan timeout, CancellationToken cancellationToken) =>
-            Task.FromResult(true);
+            Task.FromResult(StartReturnsRunning);
 
         public Task<ContainerSnapshot> GetContainerStateAsync(
             string container, CancellationToken cancellationToken) =>
