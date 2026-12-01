@@ -1,0 +1,225 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using PiAgent.Events;
+using PiAgent.Events.Delivery;
+using PiAgent.GithubSync;
+using PiAgent.Orchestration;
+using PiAgent.Orchestration.State;
+using PiAgent.Persistence;
+using PiAgent.Tests.Postgres;
+using Xunit;
+
+namespace PiAgent.Workflow.Tests;
+
+/// <summary>
+/// Exercises the production GithubSync hosted worker and Orchestrator consumers.
+/// GitHub reads are deterministic and in-memory; no API calls or credentials are used.
+/// </summary>
+[Collection("PostgresLog")]
+public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+{
+    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
+    private readonly PostgresFixture _fx;
+    private readonly RecordingGithubReadApi _github = new();
+    private readonly string _configRoot = Path.Combine(
+        Path.GetTempPath(), "pi-agent-workflow-sync-tests", Guid.NewGuid().ToString("N"));
+    private IHost? _host;
+
+    public WorkflowGithubSyncPipelineTests(PostgresFixture fx)
+    {
+        _fx = fx;
+    }
+
+    public async Task InitializeAsync()
+    {
+        await using (var command = _fx.DataSource.CreateCommand("""
+            TRUNCATE TABLE
+                events,
+                dead_letter,
+                publish_marker,
+                run_container,
+                orch_run,
+                orch_task,
+                orch_workflow
+            RESTART IDENTITY CASCADE
+            """))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        Directory.CreateDirectory(_configRoot);
+        await File.WriteAllTextAsync(Path.Combine(_configRoot, "system.json"), """
+            {
+              "github": {
+                "bot_login": "workflow-bot"
+              }
+            }
+            """);
+        await File.WriteAllTextAsync(Path.Combine(_configRoot, "repositories.json"), """
+            {
+              "repositories": [
+                {
+                  "owner": "workflow-tests",
+                  "name": "sync-fixture",
+                  "enabled": true
+                }
+              ]
+            }
+            """);
+
+        var now = DateTime.UtcNow;
+        _github.Items.Add(new GithubItem(
+            301, IsPullRequest: false, "Integration test issue", "Fixture body",
+            "open", [], now));
+        _github.Comments[301] =
+        [
+            new GithubComment(9001, "tester", "@workflow-bot /plan", now, now),
+        ];
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["EventLog:PollIntervalSeconds"] = "1",
+            ["EventLog:VisibilityTimeoutSeconds"] = "30",
+            ["EventLog:MaxAttempts"] = "3",
+            ["EventLog:Batch"] = "10",
+            ["Workers:Orchestrator:Enabled"] = "true",
+            ["Workers:GithubSync:Enabled"] = "true",
+            ["Orchestrator:PlanApprovalRequired"] = "false",
+            ["Orchestrator:ManualAcceptanceRequired"] = "false",
+            ["PI_AGENT_CONFIG_DIR"] = _configRoot,
+        };
+
+        _host = Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders())
+            .ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(settings))
+            .ConfigureServices((context, services) =>
+            {
+                services.AddEventLog(context.Configuration);
+                services.AddPiPersistence(context.Configuration);
+                services.AddOrchestrator(context.Configuration);
+                services.AddGithubSync(context.Configuration);
+                services.RemoveAll<IGithubReadApi>();
+                services.AddSingleton<IGithubReadApi>(_github);
+            })
+            .Build();
+
+        await _host.StartAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_host is not null)
+        {
+            await _host.StopAsync();
+            _host.Dispose();
+            _host = null;
+        }
+
+        if (Directory.Exists(_configRoot))
+            Directory.Delete(_configRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task Synced_issue_command_flows_through_the_real_orchestrator_consumer()
+    {
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 1,
+            "GithubSync and Orchestrator to produce one RunScheduled event",
+            events => $"RunScheduled count: {events.Length}");
+
+        var appended = await _fx.AppendedAsync();
+        Assert.Contains(appended, e => e is ItemChanged
+        {
+            Owner: "workflow-tests",
+            Repo: "sync-fixture",
+            ItemNumber: 301,
+        });
+        Assert.Contains(appended, e => e is CommentChanged
+        {
+            Owner: "workflow-tests",
+            Repo: "sync-fixture",
+            ItemNumber: 301,
+            CommentId: 9001,
+        });
+
+        var command = Assert.Single(appended.OfType<UserCommand>());
+        Assert.Equal("plan", command.Command);
+        Assert.Equal("tester", _github.LastPermissionLookupLogin);
+        Assert.Equal("write", command.AuthorPermission);
+
+        var run = Assert.Single(scheduled);
+        Assert.Equal("workflow-tests", run.Input.Owner);
+        Assert.Equal("sync-fixture", run.Input.Repo);
+        Assert.Equal(301, run.Input.ItemNumber);
+        Assert.Equal("planner", run.Input.Profile);
+
+        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var workflow = await state.FindWorkflowAsync(
+            new ItemRef("workflow-tests", "sync-fixture", 301), uow, CancellationToken.None);
+        Assert.NotNull(workflow);
+        Assert.Equal(WorkflowStatuses.Active, workflow.Status);
+        Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
+    }
+
+    private static async Task<T> EventuallyAsync<T>(
+        Func<Task<T>> read,
+        Func<T, bool> predicate,
+        string description,
+        Func<T, string> format)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var last = default(T)!;
+
+        do
+        {
+            last = await read();
+            if (predicate(last))
+                return last;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        while (stopwatch.Elapsed < WaitTimeout);
+
+        throw new TimeoutException(
+            $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+    }
+
+    private sealed class RecordingGithubReadApi : IGithubReadApi
+    {
+        public List<GithubItem> Items { get; } = [];
+        public Dictionary<long, IReadOnlyList<GithubComment>> Comments { get; } = [];
+        public string? LastPermissionLookupLogin { get; private set; }
+
+        public Task<IReadOnlyList<GithubItem>> ListItemsAsync(
+            string owner, string repo, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GithubItem>>(Items);
+
+        public Task<IReadOnlyList<GithubComment>> ListCommentsAsync(
+            string owner, string repo, long itemNumber, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GithubComment>>(
+                Comments.TryGetValue(itemNumber, out var comments) ? comments : []);
+
+        public Task<string?> GetPullHeadShaAsync(
+            string owner, string repo, long prNumber, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<GithubReview>> ListReviewsAsync(
+            string owner, string repo, long prNumber, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GithubReview>>([]);
+
+        public Task<string?> GetPermissionAsync(
+            string owner, string repo, string login, CancellationToken ct)
+        {
+            LastPermissionLookupLogin = login;
+            return Task.FromResult<string?>("write");
+        }
+    }
+}
