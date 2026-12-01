@@ -68,6 +68,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:Publisher:Enabled"] = "true",
             ["Orchestrator:PlanApprovalRequired"] = "false",
             ["Orchestrator:ManualAcceptanceRequired"] = "false",
+            ["Orchestrator:MaxReviewRounds"] = "0",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
@@ -367,6 +368,108 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(RunStatuses.Succeeded, reviewState.Run.Status);
         Assert.Equal(TaskStatuses.Succeeded, reviewState.Task.Status);
         Assert.Equal(3, _provisioner.Plans.Count);
+        Assert.Single(_github.PullRequests);
+        Assert.Single(_github.Reviews);
+    }
+
+    [Fact]
+    public async Task Review_changes_park_the_review_task_when_the_review_round_cap_is_reached()
+    {
+        const long itemNumber = 211;
+        const string agentBranch = "agent/review-cap-211";
+        const string headSha = "review-cap-head-211";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber) with
+        {
+            Command = "/code",
+            Text = "/code",
+        }, CancellationToken.None);
+
+        var initial = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the initial Implement Run",
+            events => $"RunScheduled count: {events.Length}");
+        var implementRun = Assert.Single(initial);
+        Assert.Equal("coder", implementRun.Input.Profile);
+        await WaitForRunProcessingAsync(implementRun);
+
+        await log.AppendAsync(
+            CompletedCallback(implementRun, "workflow-review-cap-implement", agentBranch, headSha),
+            CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
+                .Any(e => e.ItemNumber == itemNumber),
+            published => published,
+            "Orchestrator to request PR publication",
+            published => $"PR publication requested: {published}");
+
+        await EventuallyAsync(
+            () => Task.FromResult(_github.PullRequests.Count),
+            count => count == 1,
+            "Publisher to create the PR",
+            count => $"GitHub PR calls: {count}");
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Publisher and Orchestrator to schedule Review",
+            events => $"RunScheduled count: {events.Length}");
+        var reviewRun = scheduled[1];
+        Assert.Equal("reviewer", reviewRun.Input.Profile);
+        await WaitForRunProcessingAsync(reviewRun);
+
+        await log.AppendAsync(new ReviewCommentsSubmitted
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            PrNumber = 456,
+            WorkflowId = reviewRun.WorkflowId,
+            TaskId = reviewRun.TaskId,
+            RunId = reviewRun.RunId,
+            Comments =
+            [
+                new ReviewFinding("src/App.cs", 42, "high", "The change introduces a regression."),
+            ],
+        }, CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(reviewRun, "workflow-review-cap-completed"),
+            CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishReview>()
+                .Any(e => e.RunId == reviewRun.RunId && e.Verdict == "REQUEST_CHANGES"),
+            published => published,
+            "Orchestrator to publish the requested changes verdict",
+            published => $"REQUEST_CHANGES published: {published}");
+
+        await EventuallyAsync(
+            () => Task.FromResult(_github.Reviews.Count),
+            count => count == 1,
+            "Publisher to submit the review changes",
+            count => $"GitHub review calls: {count}");
+
+        var final = await EventuallyAsync(
+            () => ReadStateAsync(state, reviewRun.RunId!.Value),
+            value => value.Task.Status == TaskStatuses.WaitingForHuman,
+            "Orchestrator to park the Review Task after the round cap",
+            value => $"Task={value.Task.Status}, Run={value.Run.Status}");
+
+        Assert.Equal(RunStatuses.Succeeded, final.Run.Status);
+        Assert.Equal(TaskTypes.Review, final.Task.Type);
+        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is PublishComment notification
+                && notification.EntityNumber == itemNumber
+                && notification.Body.Contains("review round cap reached", StringComparison.Ordinal));
+        Assert.Equal(2, (await _fx.AppendedAsync()).OfType<RunScheduled>()
+            .Count(e => e.Input.ItemNumber == itemNumber));
         Assert.Single(_github.PullRequests);
         Assert.Single(_github.Reviews);
     }
