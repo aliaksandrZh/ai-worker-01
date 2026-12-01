@@ -147,9 +147,8 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
         await _fx.Log.AppendAsync(Comment(firstItem, 88112), CancellationToken.None);
         await _fx.Log.AppendAsync(Comment(independentItem, 88113), CancellationToken.None);
 
-        await firstHost.StartAsync();
+        await Task.WhenAll(firstHost.StartAsync(), secondHost.StartAsync());
         await consumer.FirstStarted.Task.WaitAsync(WaitTimeout);
-        await secondHost.StartAsync();
 
         try
         {
