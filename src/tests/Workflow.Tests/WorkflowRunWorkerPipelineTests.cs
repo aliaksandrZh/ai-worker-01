@@ -386,6 +386,112 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         }),
     };
 
+    [Fact]
+    public async Task Escalation_parks_the_task_and_resume_starts_a_fresh_run_without_accepting_a_stale_callback()
+    {
+        const long itemNumber = 204;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var firstRun = await StartPlanRunAsync(itemNumber);
+
+        await log.AppendAsync(new AgentCallback
+        {
+            RunId = firstRun.RunId,
+            TaskId = firstRun.TaskId,
+            WorkflowId = firstRun.WorkflowId,
+            Route = "tool",
+            EventId = "workflow-escalation-tool-call",
+            Body = JsonSerializer.Serialize(new
+            {
+                sessionId = firstRun.Input.SessionId,
+                eventId = "workflow-escalation-tool-call",
+                toolName = "report_blocker",
+                args = new
+                {
+                    description = "The agent needs a human decision",
+                    cause = "The required environment is unavailable",
+                    options = new[] { "Restore the environment", "Change the approach" },
+                },
+            }),
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunStopRequested>()
+                .Where(e => e.RunId == firstRun.RunId).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to request stopping the escalated Run",
+            events => $"RunStopRequested count: {events.Length}");
+
+        var parked = await EventuallyAsync(
+            () => ReadStateAsync(state, firstRun.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Cancelled
+                && value.Task.Status == TaskStatuses.WaitingForHuman,
+            "Run Worker and Orchestrator to stop and park the escalated Run",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+
+        Assert.Equal(TaskTypes.Plan, parked.Task.Type);
+        Assert.Single(_provisioner.StoppedContainers);
+
+        await log.AppendAsync(Command(itemNumber) with
+        {
+            Command = "/resume",
+            Text = "/resume",
+            CommentId = itemNumber + 1000,
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Orchestrator to resume the parked Task with a new Run",
+            events => $"RunScheduled count: {events.Length}");
+
+        var resumedRun = scheduled[1];
+        Assert.Equal(firstRun.TaskId, resumedRun.TaskId);
+        Assert.NotEqual(firstRun.RunId, resumedRun.RunId);
+        Assert.NotEqual(firstRun.Input.SessionId, resumedRun.Input.SessionId);
+        Assert.Null(resumedRun.Input.ResumeRunId);
+        await WaitForRunProcessingAsync(resumedRun);
+
+        // A terminal callback from the previous Run can arrive after /resume. The old
+        // registry row is finished, so the Run Worker must acknowledge and ignore it.
+        const string staleEventId = "workflow-escalation-stale-terminal";
+        await log.AppendAsync(CompletedCallback(firstRun, staleEventId), CancellationToken.None);
+
+        await EventuallyAsync(
+            () => IsCallbackProcessedAsync(firstRun.RunId!.Value, staleEventId),
+            processed => processed,
+            "Run Worker to acknowledge the stale terminal callback",
+            processed => $"callback processed: {processed}");
+
+        var current = await ReadStateAsync(state, resumedRun.RunId!.Value);
+        Assert.Equal(RunStatuses.Processing, current.Run.Status);
+        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
+
+        var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
+        Assert.Equal(RunStatuses.Cancelled, previous.Run.Status);
+        Assert.Equal(resumedRun.TaskId, previous.Task.Id);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunCompleted { RunId: var runId } && runId == firstRun.RunId);
+    }
+
+    private async Task<bool> IsCallbackProcessedAsync(long runId, string eventId)
+    {
+        await using var command = _fx.DataSource.CreateCommand("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM events
+                WHERE type = 'AgentCallback'
+                  AND run_id = @run
+                  AND payload->>'eventId' = @event
+                  AND processed_at IS NOT NULL
+            )
+            """);
+        command.Parameters.AddWithValue("run", runId);
+        command.Parameters.AddWithValue("event", eventId);
+        return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
     private async Task<int> ProcessedPublishCommentCountAsync()
     {
         await using var command = _fx.DataSource.CreateCommand(
