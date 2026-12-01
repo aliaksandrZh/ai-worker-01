@@ -229,6 +229,117 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Implement_run_publishes_a_pr_then_review_approves_it_and_schedules_testing()
+    {
+        const long itemNumber = 205;
+        const string agentBranch = "agent/workflow-test-205";
+        const string headSha = "c0ffee205";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber) with
+        {
+            Command = "/code",
+            Text = "/code",
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the Implement Run",
+            events => $"RunScheduled count: {events.Length}");
+
+        var implementRun = Assert.Single(scheduled);
+        Assert.Equal("coder", implementRun.Input.Profile);
+        await WaitForRunProcessingAsync(implementRun);
+
+        await log.AppendAsync(new AgentCallback
+        {
+            RunId = implementRun.RunId,
+            TaskId = implementRun.TaskId,
+            WorkflowId = implementRun.WorkflowId,
+            Route = "completed",
+            EventId = "workflow-implement-completed",
+            Body = JsonSerializer.Serialize(new
+            {
+                sessionId = implementRun.Input.SessionId,
+                result = new { branch = agentBranch, commitSha = headSha },
+            }),
+        }, CancellationToken.None);
+
+        var publishedPrs = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
+                .Where(e => e.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to request PR publication after Implement completion",
+            events => $"PublishPr count: {events.Length}");
+
+        var publishPr = Assert.Single(publishedPrs);
+        Assert.Equal(agentBranch, publishPr.HeadBranch);
+        Assert.Equal("main", publishPr.BaseBranch);
+        Assert.Null(publishPr.PrNumber);
+        Assert.Single(_github.PullRequests);
+
+        var scheduledWithReview = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Publisher and Orchestrator to create the Review Run after PR publication",
+            events => $"RunScheduled count: {events.Length}");
+
+        var reviewRun = scheduledWithReview[1];
+        Assert.Equal("reviewer", reviewRun.Input.Profile);
+        Assert.Equal<long?>(456, reviewRun.Input.PrNumber);
+        Assert.Equal(headSha, reviewRun.Input.ReviewHeadSha);
+        await WaitForRunProcessingAsync(reviewRun);
+
+        var implementState = await ReadStateAsync(state, implementRun.RunId!.Value);
+        Assert.Equal(RunStatuses.Succeeded, implementState.Run.Status);
+        Assert.Equal(TaskStatuses.Succeeded, implementState.Task.Status);
+        Assert.Equal(agentBranch, implementState.Workflow.AgentBranch);
+        Assert.Equal(headSha, implementState.Workflow.HeadSha);
+        Assert.Equal<long?>(456, implementState.Workflow.HeadPrNumber);
+
+        await log.AppendAsync(CompletedCallback(reviewRun, "workflow-review-completed"), CancellationToken.None);
+
+        var publishedReviews = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishReview>().ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to publish an approval after a clean Review Run",
+            events => $"PublishReview count: {events.Length}");
+
+        var publishReview = Assert.Single(publishedReviews);
+        Assert.Equal(456, publishReview.PrNumber);
+        Assert.Equal("APPROVE", publishReview.Verdict);
+
+        await EventuallyAsync(
+            () => Task.FromResult(_github.Reviews.Count),
+            count => count == 1,
+            "Publisher to submit the review through the fake GitHub API",
+            count => $"GitHub review calls: {count}");
+
+        var scheduledWithTesting = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 3,
+            "Orchestrator to schedule the TestDesign Run after Review",
+            events => $"RunScheduled count: {events.Length}");
+
+        var testingRun = scheduledWithTesting[2];
+        Assert.Equal("testing", testingRun.Input.Profile);
+        Assert.NotEqual(reviewRun.TaskId, testingRun.TaskId);
+        await WaitForRunProcessingAsync(testingRun);
+
+        var reviewState = await ReadStateAsync(state, reviewRun.RunId!.Value);
+        Assert.Equal(RunStatuses.Succeeded, reviewState.Run.Status);
+        Assert.Equal(TaskStatuses.Succeeded, reviewState.Task.Status);
+        Assert.Equal(3, _provisioner.Plans.Count);
+        Assert.Single(_github.PullRequests);
+        Assert.Single(_github.Reviews);
+    }
+
+    [Fact]
     public async Task A_failed_run_retries_with_a_fresh_session_and_the_retry_can_complete()
     {
         const long itemNumber = 202;
@@ -372,7 +483,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         }),
     };
 
-    private static AgentCallback CompletedCallback(RunScheduled run, string eventId) => new()
+    private static AgentCallback CompletedCallback(
+        RunScheduled run, string eventId, string? branch = null, string? commitSha = null) => new()
     {
         RunId = run.RunId,
         TaskId = run.TaskId,
@@ -382,7 +494,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Body = JsonSerializer.Serialize(new
         {
             sessionId = run.Input.SessionId,
-            result = new { branch = (string?)null, commitSha = (string?)null },
+            result = new { branch, commitSha },
         }),
     };
 
