@@ -398,7 +398,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         await WaitForRunProcessingAsync(retry);
 
         var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
-        var current = await ReadStateAsync(state, retry.RunId!.Value);
+        var current = await EventuallyAsync(
+            () => ReadStateAsync(state, retry.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Processing
+                && value.Task.Status == TaskStatuses.Processing,
+            "Orchestrator to process RunProcessing for the retried Run",
+            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
         Assert.Equal(RunStatuses.Failed, previous.Run.Status);
         Assert.Equal(TaskStatuses.Processing, current.Task.Status);
         Assert.Equal(RunStatuses.Processing, current.Run.Status);
