@@ -296,6 +296,14 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(456, Assert.Single(publishedPr).PrNumber);
         Assert.Single(_github.PullRequests);
 
+        await log.AppendAsync(publishPr, CancellationToken.None);
+        await EventuallyAsync(
+            () => ProcessedPublicationCountAsync(nameof(PublishPr), publishPr.IdempotencyKey),
+            count => count == 2,
+            "Publisher to acknowledge duplicate PR publication without repeating the side effect",
+            count => $"processed PublishPr count: {count}");
+        Assert.Single(_github.PullRequests);
+
         var scheduledWithReview = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
                 .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
@@ -345,6 +353,14 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal("testing", testingRun.Input.Profile);
         Assert.NotEqual(reviewRun.TaskId, testingRun.TaskId);
         await WaitForRunProcessingAsync(testingRun);
+
+        await log.AppendAsync(publishReview, CancellationToken.None);
+        await EventuallyAsync(
+            () => ProcessedPublicationCountAsync(nameof(PublishReview), publishReview.IdempotencyKey),
+            count => count == 2,
+            "Publisher to acknowledge duplicate review publication without repeating the side effect",
+            count => $"processed PublishReview count: {count}");
+        Assert.Single(_github.Reviews);
 
         var reviewState = await ReadStateAsync(state, reviewRun.RunId!.Value);
         Assert.Equal(RunStatuses.Succeeded, reviewState.Run.Status);
@@ -833,6 +849,20 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         command.Parameters.AddWithValue("run", runId);
         command.Parameters.AddWithValue("event", eventId);
         return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<int> ProcessedPublicationCountAsync(string type, string idempotencyKey)
+    {
+        await using var command = _fx.DataSource.CreateCommand("""
+            SELECT COUNT(*)
+            FROM events
+            WHERE type = @type
+              AND payload->>'idempotencyKey' = @key
+              AND processed_at IS NOT NULL
+            """);
+        command.Parameters.AddWithValue("type", type);
+        command.Parameters.AddWithValue("key", idempotencyKey);
+        return (int)(long)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<int> ProcessedPublishCommentCountAsync()
