@@ -134,7 +134,56 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
         Assert.Empty(await _fx.Log.ListDeadLettersAsync(10, CancellationToken.None));
     }
 
-    private IHost CreateHost(IEventConsumer consumer, int maxAttempts, int visibilityTimeoutSeconds = 30) =>
+    [Fact]
+    public async Task Hosted_consumers_preserve_stream_order_without_blocking_independent_streams()
+    {
+        const long firstItem = 88101;
+        const long independentItem = 88102;
+        var consumer = new StreamOrderingConsumer(firstItem);
+        using var firstHost = CreateHost(consumer, maxAttempts: 3, batch: 1);
+        using var secondHost = CreateHost(consumer, maxAttempts: 3, batch: 1);
+
+        await _fx.Log.AppendAsync(Comment(firstItem, 88111), CancellationToken.None);
+        await _fx.Log.AppendAsync(Comment(firstItem, 88112), CancellationToken.None);
+        await _fx.Log.AppendAsync(Comment(independentItem, 88113), CancellationToken.None);
+
+        await firstHost.StartAsync();
+        await consumer.FirstStarted.Task.WaitAsync(WaitTimeout);
+        await secondHost.StartAsync();
+
+        try
+        {
+            await EventuallyAsync(
+                () => Task.FromResult(consumer.Processed.ToArray()),
+                events => events.Contains(88113),
+                "second consumer to process an independent stream while the first stream is blocked",
+                events => $"processed comment ids: [{string.Join(", ", events)}]");
+
+            Assert.DoesNotContain(88112, consumer.Processed);
+            Assert.Contains(88111, consumer.Processed);
+
+            consumer.ReleaseFirst.TrySetResult();
+
+            await EventuallyAsync(
+                () => Task.FromResult(consumer.Processed.ToArray()),
+                events => events.Length == 3,
+                "both consumers to finish the ordered stream and independent event",
+                events => $"processed comment ids: [{string.Join(", ", events)}]");
+
+            var processed = consumer.Processed.ToArray();
+            Assert.Equal(3, processed.Length);
+            Assert.True(Array.IndexOf(processed, 88111) < Array.IndexOf(processed, 88112));
+        }
+        finally
+        {
+            consumer.ReleaseFirst.TrySetResult();
+            await Task.WhenAll(firstHost.StopAsync(), secondHost.StopAsync());
+        }
+
+        Assert.Equal(0, await _fx.PendingCountAsync());
+    }
+
+    private IHost CreateHost(IEventConsumer consumer, int maxAttempts, int visibilityTimeoutSeconds = 30, int batch = 10) =>
         Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureServices(services =>
@@ -145,12 +194,23 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
                     PollIntervalSeconds = 1,
                     VisibilityTimeoutSeconds = visibilityTimeoutSeconds,
                     MaxAttempts = maxAttempts,
-                    Batch = 10,
+                    Batch = batch,
                 }));
                 services.AddSingleton<IEventConsumer>(consumer);
                 services.AddHostedService<EventConsumerRunner<IEventConsumer>>();
             })
             .Build();
+
+    private static CommentChanged Comment(long itemNumber, long commentId) => new()
+    {
+        Owner = "workflow-tests",
+        Repo = "event-delivery",
+        ItemNumber = itemNumber,
+        CommentId = commentId,
+        Author = "tester",
+        Body = "delivery test",
+        Deleted = false,
+    };
 
     private static CommentChanged Comment(long commentId) => new()
     {
@@ -185,6 +245,27 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
 
         throw new TimeoutException(
             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+    }
+
+    private sealed class StreamOrderingConsumer : EventConsumer<CommentChanged>
+    {
+        public TaskCompletionSource FirstStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirst { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<long> Processed { get; } = new();
+
+        protected override async Task HandleAsync(
+            CommentChanged evt, int attempt, long causationId, CancellationToken ct)
+        {
+            if (evt.CommentId == 88111)
+            {
+                FirstStarted.TrySetResult();
+                await ReleaseFirst.Task.WaitAsync(ct);
+            }
+
+            Processed.Enqueue(evt.CommentId);
+        }
     }
 
     private sealed class InterruptibleConsumer : EventConsumer<CommentChanged>
