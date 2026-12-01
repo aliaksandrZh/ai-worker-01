@@ -192,6 +192,100 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             active.Id, RunStatuses.Scheduled, uow, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Review_accept_risk_decision_completes_the_parked_review_and_schedules_testing()
+    {
+        const long itemNumber = 104;
+        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
+        long workflowId;
+        long reviewTaskId;
+
+        await using (var uow = await state.Factory.BeginAsync(null, CancellationToken.None))
+        {
+            var workflow = await state.GetOrCreateWorkflowAsync(
+                new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
+            workflowId = workflow.Id;
+            reviewTaskId = await state.CreateTaskAsync(
+                workflowId, TaskTypes.Review, uow, CancellationToken.None);
+            await state.SetTaskStatusAsync(
+                reviewTaskId, TaskStatuses.WaitingForHuman, uow, CancellationToken.None);
+            await uow.Events.CommitAsync(CancellationToken.None);
+        }
+
+        await _host.Services.GetRequiredService<IEventLog>().AppendAsync(new UserDecision
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            Kind = DecisionKind.ReviewAcceptRisk,
+            Author = "tester",
+            Text = "Accept the remaining risk",
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "ReviewAcceptRisk to schedule the TestDesign Run",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+
+        Assert.Equal("testing", Assert.Single(scheduled).Input.Profile);
+        await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
+        Assert.Equal(TaskStatuses.Succeeded,
+            (await state.GetTaskAsync(reviewTaskId, read, CancellationToken.None)).Status);
+        Assert.Equal(TaskTypes.TestDesign,
+            (await state.GetActiveTaskAsync(workflowId, read, CancellationToken.None))!.Type);
+    }
+
+    [Fact]
+    public async Task Review_fixes_decision_starts_a_new_implementation_round()
+    {
+        const long itemNumber = 105;
+        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
+        long workflowId;
+        long reviewTaskId;
+
+        await using (var uow = await state.Factory.BeginAsync(null, CancellationToken.None))
+        {
+            var workflow = await state.GetOrCreateWorkflowAsync(
+                new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
+            workflowId = workflow.Id;
+            reviewTaskId = await state.CreateTaskAsync(
+                workflowId, TaskTypes.Review, uow, CancellationToken.None);
+            await state.SetTaskStatusAsync(
+                reviewTaskId, TaskStatuses.WaitingForHuman, uow, CancellationToken.None);
+            await uow.Events.CommitAsync(CancellationToken.None);
+        }
+
+        await _host.Services.GetRequiredService<IEventLog>().AppendAsync(new UserDecision
+        {
+            Owner = "workflow-tests",
+            Repo = "fixture",
+            ItemNumber = itemNumber,
+            Kind = DecisionKind.ReviewFixes,
+            Author = "tester",
+            Text = "Please implement the requested fixes",
+        }, CancellationToken.None);
+
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "ReviewFixes to schedule a new Implement Run",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+
+        Assert.Equal("coder", Assert.Single(scheduled).Input.Profile);
+        await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
+        Assert.Equal(TaskStatuses.WaitingForHuman,
+            (await state.GetTaskAsync(reviewTaskId, read, CancellationToken.None)).Status);
+        var workflow = await state.GetWorkflowAsync(workflowId, read, CancellationToken.None);
+        Assert.Equal(1, workflow.ReviewRounds);
+        Assert.Equal(TaskTypes.Implement,
+            (await state.GetActiveTaskAsync(workflowId, read, CancellationToken.None))!.Type);
+    }
+
     private async Task<int> ProcessedUserCommandCountAsync()
     {
         await using var command = _fx.DataSource.CreateCommand(
