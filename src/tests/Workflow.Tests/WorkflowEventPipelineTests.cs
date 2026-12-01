@@ -280,8 +280,8 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
         Assert.Equal(TaskStatuses.WaitingForHuman,
             (await state.GetTaskAsync(reviewTaskId, read, CancellationToken.None)).Status);
-        var workflow = await state.GetWorkflowAsync(workflowId, read, CancellationToken.None);
-        Assert.Equal(1, workflow.ReviewRounds);
+        var reviewWorkflow = await state.GetWorkflowAsync(workflowId, read, CancellationToken.None);
+        Assert.Equal(1, reviewWorkflow.ReviewRounds);
         Assert.Equal(TaskTypes.Implement,
             (await state.GetActiveTaskAsync(workflowId, read, CancellationToken.None))!.Type);
     }
