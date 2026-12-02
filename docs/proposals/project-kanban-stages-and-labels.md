@@ -126,19 +126,37 @@ Examples:
 
 `needs-approval` is not part of Matt Pocock's canonical vocabulary. It should be added only if we agree that an explicit approval marker is useful on the tracker/board.
 
-### 2.4 Wayfinder labels — what kind of planning ticket is this?
+### 2.4 Wayfinder — planning a large, uncertain effort
 
-Matt Pocock's Wayfinder skill uses a separate label namespace:
+Wayfinder is a planning workflow for work that is too large or uncertain to fit into one agent session. Its purpose is to find the route to a clearly named destination (for example, a specification, a locked architectural decision, or a particular change) before execution begins. It is not a second implementation queue and should not be required for every issue.
 
-| Label | Meaning |
-|---|---|
-| `wayfinder:map` | The shared map for a large/uncertain effort |
-| `wayfinder:research` | A research/knowledge-gathering decision ticket |
-| `wayfinder:prototype` | A prototype used to make a decision concrete |
-| `wayfinder:grilling` | A human-in-the-loop clarification/decision ticket |
-| `wayfinder:task` | A prerequisite task that must be completed before a decision |
+Wayfinder creates a shared map on the issue tracker:
 
-These labels identify a Wayfinder artifact or ticket kind. They are not triage disposition and do not describe implementation progress. A Wayfinder ticket should not automatically receive `ready-for-agent`; its type and blocking relationships determine how it is worked.
+- One parent issue labelled wayfinder:map is the canonical map for the effort.
+- Its child issues are decision tickets. Each asks one question or describes one investigation whose resolution removes uncertainty on the route to the destination.
+- The map is an index, not a second place where decisions are duplicated. It records the destination, context/notes, decisions already made with links to their tickets, areas that are in scope but not yet specific enough to ticket, and work explicitly ruled out of scope.
+- Native blocking relationships connect dependent decision tickets. The available frontier consists of open, unblocked, unclaimed tickets. A session claims a ticket by assigning it to itself before starting work.
+- A resolved ticket receives a resolution comment and is closed. The map is updated with a short decision summary and a link to the ticket. Newly clear questions become new tickets; unresolved future questions remain in the map's "Not yet specified" section.
+
+A Wayfinder ticket must have exactly one wayfinder:<type> label. These labels are workflow gates, not decorative categories: the label determines how the ticket must be handled, even if its body is ambiguous.
+
+| Label | Mode | Required way of working |
+|---|---|---|
+| wayfinder:research | AFK | Research facts in documentation, external APIs, or local knowledge sources. Record conclusions and sources so the decision can be made from evidence. |
+| wayfinder:prototype | HITL | Build a cheap, concrete, throwaway artifact (for example, a rough UI, outline, or logic stub) for the human to react to. A prose description alone is not a prototype. |
+| wayfinder:grilling | HITL | Resolve the question through conversation with the human, asking focused questions and waiting for their answers. The agent must not provide the human's decision on their behalf. |
+| wayfinder:task | HITL or AFK | Complete prerequisite work that blocks a decision but does not itself decide, research, or prototype anything (for example, provision access or move data so its shape can be inspected). The agent does it where possible; otherwise it gives the human a precise checklist. |
+
+HITL means human in the loop: the ticket is only resolved after the human has participated in the decision or reacted to the artifact. AFK means the agent can complete the work independently. Research tickets are the exception to the usual one-ticket-per-session rule and may be delegated to fresh-context subagents in parallel.
+
+Wayfinder has two distinct modes:
+
+1. **Chart the map.** Establish the destination first, then explore the decision space breadth-first. Create the map and only the tickets that can be stated precisely now; connect their blockers; leave later questions in "Not yet specified". Research tickets may be dispatched to independent subagents. Charting stops after the map and initial tickets are created; it does not silently continue into implementation or resolve human decisions.
+2. **Work through the map.** Select an unblocked, unclaimed ticket, claim it, and follow its labelled workflow. Resolve one decision ticket per session (except parallel research), record the resolution, close it, update the map, and create newly actionable tickets as the fog clears.
+
+A Wayfinder map and its decision tickets use only their wayfinder:* labels. They do not receive triage labels such as needs-triage, needs-info, or ready-for-agent: they are planning/decision artifacts, not implementation requests waiting in the ordinary triage queue. After the route is clear, the resulting specification or delivery work can move into the normal to-spec / to-tickets / implementation flow.
+
+Wayfinder artifacts are separate from ordinary implementation tickets. In particular, wayfinder:task is a prerequisite to making a decision, not an implementation slice that delivers part of the destination.
 
 ### 2.5 Labels we should not add by default
 
@@ -238,17 +256,28 @@ A human wait does not automatically imply a new Kanban column. The card normally
 
 ## 5. Work-item decomposition and the board
 
-The Matt Pocock skills use more than one tracker artifact:
+The Matt Pocock skills use several related but distinct tracker artifacts and workflows:
 
 - The original request captures the user's problem and discussion.
-- `/to-spec` may publish a durable implementation specification.
-- `/to-tickets` may split the spec into child issues representing complete, independently verifiable vertical slices.
-- Blocking relationships form a task graph. A ticket is available when all of its blockers are complete.
-- `/wayfinder` may create a map issue and decision tickets before the destination is sufficiently clear.
+- /wayfinder is an optional planning workflow for a large or uncertain effort. Its map and child decision tickets resolve the unknowns that prevent the destination from being specified.
+- /to-spec can publish a durable specification once the intended outcome is understood.
+- /to-tickets can split that specification into child issues representing complete, independently verifiable vertical slices.
+- Blocking relationships form a delivery task graph. A ticket is available when all of its blockers are complete.
+- /implement-spec works the ready frontier of that delivery graph; these implementation tickets are not Wayfinder decision tickets.
 
-This means a Workflow, a tracker Work Item, an Orchestrator Task, and a Run must not be assumed to be the same thing.
+The distinction is important:
 
-**Recommendation for discussion:** a board card represents a tracker Work Item (root request, spec/map where appropriate, or child implementation ticket), not an individual Run. Parent/child and blocking links preserve the structure between cards. Whether the board should show both parent and child items, or only delivery tickets, is an open decision.
+| Artifact | What it represents | Typical label / relationship |
+|---|---|---|
+| Original request | The user's initial problem or desired outcome | Ordinary triage/category labels |
+| Wayfinder map | Shared index of the destination, decisions, and remaining uncertainty | wayfinder:map |
+| Wayfinder decision ticket | One research, prototype, human decision, or prerequisite needed to clarify the route | Exactly one wayfinder:research, wayfinder:prototype, wayfinder:grilling, or wayfinder:task |
+| Specification | Agreed description of the intended result | Published by /to-spec, when useful |
+| Delivery ticket | A vertical slice of implementation with explicit acceptance criteria and blockers | Ordinary tracker labels/disposition; linked into the delivery task graph |
+| Orchestrator Task | A unit of work scheduled and tracked by the control plane | Internal Task status |
+| Run | One execution attempt for an Orchestrator Task | Internal Run status |
+
+**Recommendation for discussion:** a board card represents a tracker Work Item, never an individual Run. However, Wayfinder maps and decision tickets should not automatically be treated as delivery cards: they are temporary planning artifacts with their own gated workflow. We need to decide whether to show them on the same board, a separate planning view, or only through their parent/child links. Delivery tickets created after the destination is clear belong to the normal Kanban process.
 
 ## 6. Provider independence
 
@@ -276,6 +305,9 @@ This PR intentionally asks for agreement instead of implementing the model. The 
 6. **Board card granularity:** Show root request/spec/map and child tickets on the same board, or show only implementation tickets?
 7. **Done policy:** Does Done require acceptance criteria satisfied and the PR/MR merged (where applicable), or is successful verification sufficient even before merge?
 8. **Cancelled and wontfix:** Keep both out of the active six-column board, with `wontfix` remaining a tracker disposition and `cancelled` remaining a Workflow lifecycle status?
+
+9. **Wayfinder adoption:** Use Wayfinder only for efforts whose destination or decision path is too large/uncertain for one planning session, rather than forcing every request through a map?
+10. **Wayfinder board visibility:** Should Wayfinder maps and decision tickets appear on the same Kanban board, a separate planning view, or only through their parent/child relationships?
 
 ## References
 
