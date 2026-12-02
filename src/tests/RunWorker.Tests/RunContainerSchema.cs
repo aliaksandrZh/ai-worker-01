@@ -17,7 +17,6 @@ internal static class RunContainerSchema
     /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
     {
-        await Exec(fx, "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY", ct);
         await SeedRunAsync(fx, runId: 7, taskId: 3, ct: ct);
     }
 

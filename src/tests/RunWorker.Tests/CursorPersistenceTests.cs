@@ -25,7 +25,7 @@ public sealed class EventLogFingerprintTests : IAsyncLifetime
         _store = fx.Log;
     }
 
-    public Task InitializeAsync() => _fx.ResetCoreAsync();
+    public Task InitializeAsync() => _fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static ItemChanged ItemChanged(string eventId) => new ItemChanged

@@ -26,7 +26,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
 
     private async Task ResetAsync()
     {
-        await _fx.ResetCoreAsync();
+        await _fx.ResetAsync();
         await RunContainerSchema.ResetAsync(_fx);
         await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3, input: InputJson());
     }

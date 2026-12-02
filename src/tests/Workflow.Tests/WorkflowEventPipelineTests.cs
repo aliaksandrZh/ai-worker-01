@@ -33,20 +33,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await using (var command = _fx.DataSource.CreateCommand("""
-            TRUNCATE TABLE
-                events,
-                dead_letter,
-                publish_marker,
-                run_container,
-                orch_run,
-                orch_task,
-                orch_workflow
-            RESTART IDENTITY CASCADE
-            """))
-        {
-            await command.ExecuteNonQueryAsync();
-        }
+        await _fx.ResetAsync();
 
         var settings = new Dictionary<string, string?>
         {

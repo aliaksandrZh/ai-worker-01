@@ -23,7 +23,7 @@ public sealed class DeliverySemanticsTests : IAsyncLifetime
         _store = fx.Log;
     }
 
-    public Task InitializeAsync() => _fx.ResetCoreAsync();
+    public Task InitializeAsync() => _fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
     private sealed class RecordingConsumer(params string[] failUntilAttempt) : EventConsumer<CommentChanged>

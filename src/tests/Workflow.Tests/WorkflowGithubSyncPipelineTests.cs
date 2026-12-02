@@ -37,20 +37,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await using (var command = _fx.DataSource.CreateCommand("""
-            TRUNCATE TABLE
-                events,
-                dead_letter,
-                publish_marker,
-                run_container,
-                orch_run,
-                orch_task,
-                orch_workflow
-            RESTART IDENTITY CASCADE
-            """))
-        {
-            await command.ExecuteNonQueryAsync();
-        }
+        await _fx.ResetAsync();
 
         Directory.CreateDirectory(_configRoot);
         await File.WriteAllTextAsync(Path.Combine(_configRoot, "system.json"), """
