@@ -45,5 +45,12 @@ jobs:
         run: dotnet build src/PiAgent.slnx --no-restore
 
       - name: Test
-        run: dotnet test src/PiAgent.slnx --no-build
+        run: dotnet test src/PiAgent.slnx --no-build --logger "trx" --results-directory TestResults
 
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dotnet-test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
