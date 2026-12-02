@@ -48,6 +48,7 @@ flow in `waiting_for_human`; the matching user event (`@bot /resume` command /
 | Event | Produced by tool | Effect |
 |---|---|---|
 | `requirements_submitted` | `submit_requirements` | publishes the clarified requirements as an issue comment; the standalone Triage task completes without starting another flow |
+| `specs_submitted` | `submit_specs` | publishes the Tech Lead's implementation spec as an issue comment; the standalone to_spec task completes without starting another flow |
 | `plan_saved` | `save_plan` | publishes the plan as a comment in the issue, runs the approval step |
 | `clarification_requested` | `request_clarification` | `waiting_for_human`, resumes the parked Planner or Triage Task |
 | `blocker_reported` | `report_blocker` | `waiting_for_human` |

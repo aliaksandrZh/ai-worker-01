@@ -360,6 +360,32 @@ public sealed class Orchestrator(
         await uow.Events.CommitAsync(ct);
     }
 
+    public async Task HandleSpecsSubmittedAsync(SpecsSubmitted evt, long causationId, CancellationToken ct)
+    {
+        await using var uow = await state.Factory.BeginAsync(causationId, ct);
+        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
+        if (workflow is not null && evt.TaskId is { } taskId)
+        {
+            var task = await state.GetTaskAsync(taskId, uow, ct);
+            if (task.WorkflowId == workflow.Id && task.Type is TaskTypes.ToSpec)
+            {
+                await log.AppendAsync(new PublishComment
+                {
+                    Kind = PublishCommentKind.Notification,
+                    Owner = evt.Owner,
+                    Repo = evt.Repo,
+                    EntityNumber = evt.ItemNumber,
+                    WorkflowId = workflow.Id,
+                    TaskId = taskId,
+                    RunId = evt.RunId,
+                    IdempotencyKey = $"specs:{workflow.Id}:{taskId}:{evt.RunId}",
+                    Body = evt.Specs,
+                }, uow.Events, ct);
+            }
+        }
+        await uow.Events.CommitAsync(ct);
+    }
+
     public async Task HandleRequirementsSubmittedAsync(RequirementsSubmitted evt, long causationId, CancellationToken ct)
     {
         await using var uow = await state.Factory.BeginAsync(causationId, ct);
@@ -378,7 +404,7 @@ public sealed class Orchestrator(
                     WorkflowId = workflow.Id,
                     TaskId = taskId,
                     RunId = evt.RunId,
-                    IdempotencyKey = $"triage:{workflow.Id}:{taskId}",
+                    IdempotencyKey = $"triage:{workflow.Id}:{taskId}:{evt.RunId}",
                     Body = evt.Requirements,
                 }, uow.Events, ct);
             }

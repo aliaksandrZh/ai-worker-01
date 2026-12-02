@@ -183,13 +183,14 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 12 bridge-route names (contract with docs/run-worker.md)", () => {
+test("the vocabulary is exactly the 13 bridge-route names (contract with docs/run-worker.md)", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
       "report_completion", "save_plan", "request_clarification", "report_blocker",
       "submit_review_comments", "request_decision", "report_bug", "report_env_issue",
       "request_criteria_clarification", "report_tests_passed", "submit_pr_description", "submit_requirements",
+      "submit_specs",
     ].sort(),
   );
   assert.equal(ESCALATION_TOOLS.size, 5);

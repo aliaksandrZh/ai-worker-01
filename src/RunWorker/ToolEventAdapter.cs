@@ -123,6 +123,12 @@ public static class ToolEventAdapter
                 var (owner, repo, item) = Envelope(entry);
                 return new RequirementsSubmitted { Owner = owner, Repo = repo, ItemNumber = item, Requirements = p.Requirements };
             },
+            ["submit_specs"] = (args, entry) =>
+            {
+                var p = Payload<SpecsPayload>(args);
+                var (owner, repo, item) = Envelope(entry);
+                return new SpecsSubmitted { Owner = owner, Repo = repo, ItemNumber = item, Specs = p.Specs };
+            },
             ["save_plan"] = (args, entry) =>
             {
                 var p = Payload<PlanPayload>(args);
