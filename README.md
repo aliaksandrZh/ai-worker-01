@@ -42,7 +42,7 @@ One comment travels like this:
 
 1. **Trigger** — GithubSync pulls the configured repos (cursor-diff, no webhooks, tombstones
    for deletions) and detects triggers **at the edge**: a bot-mention slash command
-   (`/triage`, `/plan`, `/code`, …), an AI-scope label (`AI:Plan`/`AI:Code`/`AI:Review`/`AI:Test`), or a
+   (`/triage`, `/to-spec`, `/plan`, `/code`, …), an AI-scope label (`AI:Plan`/`AI:Code`/`AI:Review`/`AI:Test`), or a
    board-column transition configured in `deploy/config/projects.yaml`. The author's
    permission travels in the `user_command` payload (ADR-0006) — the Orchestrator has zero
    GitHub knowledge. Review-loop caps and re-run rules are Orchestrator/board policy, not

@@ -13,6 +13,15 @@ public sealed record RequirementsSubmitted : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
+/// <summary>submit_specs → the Tech Lead's implementation spec is published as an issue comment.</summary>
+public sealed record SpecsSubmitted : RepositoryEvent
+{
+    public required long ItemNumber { get; init; }
+    public required string Specs { get; init; }
+
+    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
+}
+
 /// <summary>save_plan → the plan is published as an issue comment, approval step runs.</summary>
 public sealed record PlanSaved : RepositoryEvent
 {
@@ -135,6 +144,12 @@ public sealed record PrDescriptionSubmitted : RepositoryEvent
 public sealed record RequirementsPayload
 {
     public required string Requirements { get; init; }
+}
+
+/// <summary>submit_specs args (docs/flows tools.md signature).</summary>
+public sealed record SpecsPayload
+{
+    public required string Specs { get; init; }
 }
 
 /// <summary>save_plan args (docs/flows tools.md signature).</summary>

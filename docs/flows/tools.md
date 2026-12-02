@@ -2,7 +2,7 @@
 
 > **Status: contract.** The tool set, signatures and availability below are fixed for the
 > flows rework. The machine declaration of the catalog (names, carriers, field specs) is
-> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the twelve communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
+> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the thirteen communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed
 > call and turns it into exactly one event.
 >
@@ -75,8 +75,13 @@
 ### `web_search`
 - **Purpose:** Search the web for external knowledge (documentation, library versions, error messages, best practices).
 - **Signature:** `web_search(query, filters?) → Result[]`
-- **Used by:** Planner, Coder
-- **Stage:** Plan (P1) — when GitHub context alone is not enough; Development (I1, V3) — when implementation requires external docs or error investigation
+- **Provisioning:** NOT an mcp.json/manifest tool — delivered by the `npm:pi-web-access` pi
+  package declared in the profile's `settings.json` (`packages:`). A profile without the
+  package declaration has no web_search, no matter what agent.json's tools array says
+  (tools.json carries it as carrier `none` — declared-but-unimplemented by the generator).
+- **Used by:** profiles with the package connected: Triage, Tech Lead
+- **Stage:** Triage (when requirements research needs external sources); To-spec (S1) — when
+  the codebase alone does not settle a technical question
 
 ---
 
@@ -97,6 +102,16 @@
 - **Used by:** Triage
 - **Stage:** Triage — after the user confirms the shared understanding
 
+### `submit_specs`
+- **Purpose:** Submit the implementation spec (Tech Lead, post-triage): problem, solution,
+  user stories, implementation decisions (modules, interfaces, architecture), testing
+  decisions, out of scope — one Markdown document. The Orchestrator publishes it **as a comment
+  in the issue**; the Coder follows that comment. This does not start another flow — the next
+  step is always a human command.
+- **Signature:** `submit_specs(specs) → void`
+- **Used by:** Tech Lead
+- **Stage:** To-spec (S2)
+
 ### `save_plan` [explicit]
 - **Purpose:** Save or update the plan: scope and acceptance criteria. The Orchestrator
   publishes the plan **as a comment in the issue** (agents never write to GitHub) and
@@ -109,8 +124,8 @@
 - **Purpose:** Request missing information from the User via the Orchestrator. Blocks the
   agent until an `@bot /resume` command resumes the flow as a new Run.
 - **Signature:** `request_clarification(question, context?) → void`
-- **Used by:** Planner, Triage
-- **Stage:** Plan / Triage — missing information
+- **Used by:** Planner, Triage, Tech Lead
+- **Stage:** Plan / Triage / To-spec — missing information or a blocker the user must decide
 
 ### `report_blocker` [explicit]
 - **Purpose:** Report a blocker that the Coder cannot resolve independently: cause,
@@ -185,17 +200,18 @@ flow resumes on a user event* — but they are deliberately four separate tools,
 
 ## Tool availability per agent
 
-| Tool | Triage | Planner | Coder | Review Agent | Testing Agent |
-|---|:---:|:---:|:---:|:---:|:---:|
-| `github_issue_read` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `github_comments_read` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `github_pr_read` | — | ✅ | ✅ | ✅ | ✅ |
-| `github_pr_diff` | — | — | — | ✅ | — |
-| `web_search` | — | ✅ | ✅ | — | — |
-| `report_completion` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `submit_requirements` | ✅ | — | — | — | — |
-| `save_plan` | — | ✅ | — | — | — |
-| `request_clarification` | ✅ | ✅ | — | — | — |
+| Tool | Triage | To-spec | Planner | Coder | Review Agent | Testing Agent |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| `github_issue_read` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `github_comments_read` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `github_pr_read` | — | — | ✅ | ✅ | ✅ | ✅ |
+| `github_pr_diff` | — | — | — | — | ✅ | — |
+| `web_search` | ✅ | ✅ | — | — | — | — |
+| `report_completion` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `submit_requirements` | ✅ | — | — | — | — | — |
+| `submit_specs` | — | ✅ | — | — | — | — |
+| `save_plan` | — | — | ✅ | — | — | — |
+| `request_clarification` | ✅ | ✅ | ✅ | — | — | — |
 | `report_blocker` | — | — | ✅ | — | — |
 | `submit_review_comments` | — | — | — | ✅ | — |
 | `request_decision` | — | — | — | ✅ | — |

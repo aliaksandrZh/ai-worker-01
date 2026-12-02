@@ -12,6 +12,7 @@ public static class CommandRegistry
     public static readonly IReadOnlyDictionary<string, string> CommandToTaskType = new Dictionary<string, string>
     {
         ["triage"] = TaskTypes.Triage,
+        ["to-spec"] = TaskTypes.ToSpec,
         ["plan"] = TaskTypes.Plan,
         ["code"] = TaskTypes.Implement,
         ["review"] = TaskTypes.Review,
@@ -36,6 +37,7 @@ public static class CommandRegistry
     public static string ProfileFor(string taskType) => taskType switch
     {
         TaskTypes.Triage => "triage",
+        TaskTypes.ToSpec => "tech-lead",
         TaskTypes.Plan => "planner",
         TaskTypes.Implement => "coder",
         TaskTypes.Review => "reviewer",
