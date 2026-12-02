@@ -46,11 +46,20 @@ public sealed class PostgresFixture : IAsyncLifetime
         await context.Database.MigrateAsync();
     }
 
-    /// <summary>Reset event and publisher rows between tests. Orchestration tests reset
-    /// their workflow, task, run, and run-container rows separately.</summary>
-    public async Task ResetCoreAsync(CancellationToken ct = default)
+    /// <summary>Reset all application tables between tests.</summary>
+    public async Task ResetAsync(CancellationToken ct = default)
     {
-        await using var cmd = DataSource.CreateCommand("TRUNCATE events, dead_letter, publish_marker RESTART IDENTITY");
+        await using var cmd = DataSource.CreateCommand("""
+            TRUNCATE TABLE
+                events,
+                dead_letter,
+                publish_marker,
+                run_container,
+                orch_run,
+                orch_task,
+                orch_workflow
+            RESTART IDENTITY CASCADE
+            """);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
