@@ -37,20 +37,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await using (var command = _fx.DataSource.CreateCommand("""
-            TRUNCATE TABLE
-                events,
-                dead_letter,
-                publish_marker,
-                run_container,
-                orch_run,
-                orch_task,
-                orch_workflow
-            RESTART IDENTITY CASCADE
-            """))
-        {
-            await command.ExecuteNonQueryAsync();
-        }
+        await _fx.ResetAsync();
 
         await _fx.SeedCorrelationAsync(workflowId: 2, taskId: 3, runId: RunId);
 

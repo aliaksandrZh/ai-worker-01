@@ -100,7 +100,7 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
             config, _api, fx.Log, NullLogger<GithubSyncWorker>.Instance);
     }
 
-    public Task InitializeAsync() => _fx.ResetCoreAsync();
+    public Task InitializeAsync() => _fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]

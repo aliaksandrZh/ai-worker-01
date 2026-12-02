@@ -26,10 +26,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await _fx.ResetCoreAsync();
-        await using var cmd = _fx.DataSource.CreateCommand(
-            "TRUNCATE events, dead_letter, run_container, orch_run, orch_task, orch_workflow RESTART IDENTITY");
-        await cmd.ExecuteNonQueryAsync();
+        await _fx.ResetAsync();
     }
     public Task DisposeAsync() => Task.CompletedTask;
 

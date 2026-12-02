@@ -32,7 +32,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     /// provisioning now inserts a run_container row.</summary>
     private async Task ResetAsync()
     {
-        await _fx.ResetCoreAsync();
+        await _fx.ResetAsync();
         await RunContainerSchema.ResetAsync(_fx);
     }
 

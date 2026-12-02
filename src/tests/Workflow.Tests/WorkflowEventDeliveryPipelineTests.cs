@@ -24,7 +24,7 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
 
     public WorkflowEventDeliveryPipelineTests(PostgresFixture fx) => _fx = fx;
 
-    public async Task InitializeAsync() => await _fx.ResetCoreAsync();
+    public async Task InitializeAsync() => await _fx.ResetAsync();
 
     public Task DisposeAsync() => Task.CompletedTask;
 
