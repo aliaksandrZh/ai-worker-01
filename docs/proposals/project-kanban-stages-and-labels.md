@@ -135,16 +135,16 @@ Wayfinder creates a shared map on the issue tracker:
 - One parent issue labelled wayfinder:map is the canonical map for the effort.
 - Its child issues are decision tickets. Each asks one question or describes one investigation whose resolution removes uncertainty on the route to the destination.
 - The map is an index, not a second place where decisions are duplicated. It records the destination, context/notes, decisions already made with links to their tickets, areas that are in scope but not yet specific enough to ticket, and work explicitly ruled out of scope.
-- Native blocking relationships connect dependent decision tickets. The available frontier consists of open, unblocked, unclaimed tickets. A session claims a ticket by assigning it to itself before starting work.
+- Native blocking relationships connect dependent decision tickets. The available frontier consists of open, unblocked, unclaimed tickets. A session claims a ticket by assigning it to the agent/person driving the map before starting work.
 - A resolved ticket receives a resolution comment and is closed. The map is updated with a short decision summary and a link to the ticket. Newly clear questions become new tickets; unresolved future questions remain in the map's "Not yet specified" section.
 
 A Wayfinder ticket must have exactly one wayfinder:<type> label. These labels are workflow gates, not decorative categories: the label determines how the ticket must be handled, even if its body is ambiguous.
 
 | Label | Mode | Required way of working |
 |---|---|---|
-| wayfinder:research | AFK | Research facts in documentation, external APIs, or local knowledge sources. Record conclusions and sources so the decision can be made from evidence. |
-| wayfinder:prototype | HITL | Build a cheap, concrete, throwaway artifact (for example, a rough UI, outline, or logic stub) for the human to react to. A prose description alone is not a prototype. |
-| wayfinder:grilling | HITL | Resolve the question through conversation with the human, asking focused questions and waiting for their answers. The agent must not provide the human's decision on their behalf. |
+| wayfinder:research | AFK | Delegate to a fresh-context research subagent to investigate documentation, external APIs, or local knowledge sources. Record conclusions and sources so the decision can be made from evidence. |
+| wayfinder:prototype | HITL | Use the prototype workflow to build a cheap, concrete, throwaway artifact (for example, a rough UI, outline, or logic stub) for the human to react to. Link the artifact; a prose description alone is not a prototype. |
+| wayfinder:grilling | HITL | Use the grilling and domain-modeling workflows. Ask one question at a time and wait for the human's answer; the agent must not provide the human's decision on their behalf. |
 | wayfinder:task | HITL or AFK | Complete prerequisite work that blocks a decision but does not itself decide, research, or prototype anything (for example, provision access or move data so its shape can be inspected). The agent does it where possible; otherwise it gives the human a precise checklist. |
 
 HITL means human in the loop: the ticket is only resolved after the human has participated in the decision or reacted to the artifact. AFK means the agent can complete the work independently. Research tickets are the exception to the usual one-ticket-per-session rule and may be delegated to fresh-context subagents in parallel.
@@ -302,7 +302,7 @@ This PR intentionally asks for agreement instead of implementing the model. The 
 3. **Human waits:** Should we add the non-canonical `needs-approval` label, alongside Matt Pocock's `needs-info`, or is the Task status `waiting_for_human` plus a comment/decision request sufficient?
 4. **Triage labels:** Keep Matt Pocock's exact five state labels and the two category labels `bug` / `enhancement`?
 5. **Claimed work:** Should `ready-for-agent` remain on an issue after it moves from Todo to Active, or should it be removed when claimed?
-6. **Board card granularity:** Show root request/spec/map and child tickets on the same board, or show only implementation tickets?
+6. **Delivery board granularity:** For ordinary delivery work, show the original request/spec together with child implementation tickets, or show only the implementation tickets?
 7. **Done policy:** Does Done require acceptance criteria satisfied and the PR/MR merged (where applicable), or is successful verification sufficient even before merge?
 8. **Cancelled and wontfix:** Keep both out of the active six-column board, with `wontfix` remaining a tracker disposition and `cancelled` remaining a Workflow lifecycle status?
 
