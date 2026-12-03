@@ -484,7 +484,7 @@ The selected Skills should be pinned and packaged with the deployed agent rather
 9. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require separate acceptance-testing or manual-approval steps.
 10. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially Skill composition and code-review sub-agent use.
 
-## 10. Scope
+## 11. Scope
 
 - Proposal only; no runtime, persistence, agent image, configuration, or provider changes are included.
 - The current Orchestrator and agent implementation are not claimed to already support this target lifecycle.
