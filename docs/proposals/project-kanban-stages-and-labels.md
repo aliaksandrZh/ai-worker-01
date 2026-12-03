@@ -214,7 +214,7 @@ Configuration should declare **which external events wake the agent**, for examp
 - A configured label or Project Board field changes.
 - A linked PR is updated or receives a review.
 
-A matched trigger starts an agent turn with the event and references to the affected work item. It does **not** say to start Triage, Plan, Implement, Review, or any other Skill. The agent decides that after inspecting the current state.
+A matched trigger starts an agent turn with the event and references to the affected work item. It does **not** prescribe a particular Skill or Task Type. The agent decides what to do after inspecting the current state.
 
 The configuration should therefore not contain a workflow graph with internal transitions, guards, or a fixed list of next-stage actions. A genuinely new external event source or filter may require code support; composing supported trigger conditions should be configuration.
 
