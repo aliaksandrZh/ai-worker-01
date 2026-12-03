@@ -120,7 +120,9 @@ There is therefore no fixed mapping such as `needs-info → Clarifying` or `read
 
 The original Matt Pocock triage skill defines `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix` as triage state roles. This proposal reuses those names but broadens `needs-info`, `ready-for-agent`, and `ready-for-human` into workflow-wide handoff signals so an agent can raise them after implementation or during verification, not only during initial triage. `needs-approval` is an additional project-specific label, not a canonical Matt Pocock label.
 
-**Working assumption for discussion:** there should be one current next-action label at a time, so the tracker does not give conflicting instructions. Whether that rule should be strict, and when `ready-for-agent` is removed after an agent claims work, remain open decisions.
+**Rule:** an issue must have exactly one current next-action label at a time. These four labels are mutually exclusive. When the required action or responsible actor changes, replace the current next-action label with the new one; do not keep multiple next-action labels simultaneously. This constraint applies only to next-action labels and does not restrict category or triage labels.
+
+The lifecycle of `ready-for-agent` after an agent claims the work remains an open decision.
 
 ### 2.4 Labels we should not add by default
 
@@ -262,7 +264,7 @@ This PR intentionally asks for agreement instead of implementing the model. The 
 
 1. **Kanban columns:** Are `Backlog → Clarifying → Todo → Active → Verifying → Done` and the meanings in Section 1 correct?
 2. **Stage vs terminal status:** Should WorkflowStage contain only `backlog`, `clarifying`, `todo`, `active`, `verifying`, with Workflow `closed` projecting to Done? Or should `done` also be stored as an explicit stage?
-3. **Next-action labels:** Are the boundaries between `needs-info`, `needs-approval`, `ready-for-human`, and `ready-for-agent` correct? Should there be exactly one current next-action label at a time?
+3. **Next-action labels:** Are the boundaries between `needs-info`, `needs-approval`, `ready-for-human`, and `ready-for-agent` correct? The proposal now requires exactly one current next-action label at a time.
 4. **Triage labels:** Keep Matt Pocock's exact five state labels and the two category labels `bug` / `enhancement`?
 5. **Claimed work:** Should `ready-for-agent` remain on an issue after it moves from Todo to Active, or should it be removed when claimed?
 6. **Delivery board granularity:** For ordinary delivery work, show the original request/spec together with child implementation tickets, or show only the implementation tickets?
