@@ -8,8 +8,9 @@
  *     (intersection with the vocabulary) and takes the manifest path as its argument.
  *
  * The token-file path pointer is per-agent (ticket 08): the GitHub MCP server reads the mounted
- * secret AT STARTUP via the `!cat` directive — planner/reviewer carry the read-only PAT,
- * the coder the write PAT (git push only, ADR-0001). Path pointer only — never a token value.
+ * secret AT STARTUP via the `!cat` directive — the profile image build bakes the path (the
+ * azh-worker carries the write PAT, git push only, ADR-0001). Path pointer only — never a
+ * token value.
  */
 import { isCommunicationTool } from "./spec.mjs";
 

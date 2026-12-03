@@ -39,6 +39,13 @@ public sealed class RunWorkerOptions
     /// </summary>
     public string StubBehavior { get; set; } = "succeed";
 
+    /// <summary>
+    /// The stub's worker_loop spec-approval gate (the `worker_loop` lever parks on the
+    /// decision request after publishing the spec when this is on). Only the stub reads
+    /// it; it simulates the azh-worker profile setting `require_spec_approval`.
+    /// </summary>
+    public bool StubSpecApproval { get; set; } = false;
+
     /// <summary>Compose network agent containers join.</summary>
     public string AgentNetwork { get; set; } = "pi-agent-net";
 

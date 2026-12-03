@@ -31,10 +31,10 @@ import { ESCALATION_TOOLS, TOOLS, VOCABULARY, hint, jsonSchema, zodSchema } from
 process.stdin.setEncoding("utf8");
 
 /**
- * The workspace guard behind CC_COMPLETION_GUARD (set in the coder profile image): before the
- * Orchestrator ever sees a delivery call, the workspace git state must be delivery-ready — the
- * agent branch exists, is not the default branch, and its local HEAD is pushed to origin
- * (docs/coder APPEND_SYSTEM "The agent branch"). A violation is a JSON-RPC error — an isError
+ * The workspace guard behind CC_COMPLETION_GUARD (opt-in profile env): before the Orchestrator
+ * ever sees a delivery call, the workspace git state must be delivery-ready — the agent branch
+ * exists, is not the default branch, and its local HEAD is pushed to origin (the agent profile's
+ * "The agent branch" rules). A violation is a JSON-RPC error — an isError
  * tool result the agent fixes in-run (create/switch/push), never a poisoned downstream event.
  * `defaultBranch` comes from GIT_DEFAULT_BRANCH; without it only the repository is checked.
  */

@@ -57,7 +57,7 @@ function zodField(f) {
 /** zod schema for a tool's arguments, built from its spec (strict: unknown keys rejected).
  *
  * `guard` — an optional () => string? workspace check (null = ok, string = the failure reason).
- * It attaches to the delivery tools of the agent-branch carve-out (the coder): their validity
+ * It attaches to the delivery tools of the agent-branch carve-out (opt-in profile env): their validity
  * depends on workspace git state the agent does not pass as arguments, so the check is an
  * argument-free refinement — the failure flows through the SAME describeIssue path as any
  * field error, surfacing to the agent as an isError tool result it can fix in-run.

@@ -4,7 +4,7 @@
     "submit_specs": {
       "carrier": "communication",
       "kind": "ack",
-      "description": "Submit the implementation spec (to-spec agent): problem, solution, user stories, implementation decisions (modules, interfaces, architecture), testing decisions, out of scope — one Markdown document. The Orchestrator publishes it as a comment on the issue; this does not start another flow. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Submit the implementation spec: problem, solution, user stories, implementation decisions (modules, interfaces, architecture), testing decisions, out of scope — one Markdown document. The Orchestrator publishes it as a comment on the issue; this does not start another flow. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
       "fields": [
         { "name": "specs", "type": "string", "required": true }
       ]
@@ -31,7 +31,7 @@
     "request_decision": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Escalate a review issue that cannot be resolved without user input: issue, context and possible solutions. The flow PARKS until a user_decision event resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Escalate a decision that cannot be made without user input: issue, context and possible solutions. The flow PARKS until an @bot /resume command resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
       "fields": [
         { "name": "issue", "type": "string", "required": true },
         { "name": "context", "type": "string", "required": true },

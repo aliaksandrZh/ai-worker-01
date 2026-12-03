@@ -12,10 +12,10 @@ public sealed class OrchestrationOptions
     public string MinCommandPermission { get; set; } = "write";
 
     /// <summary>
-    /// The agent profile every Run runs on. The worker model has one profile (azh-worker,
-    /// ticket T4); until that profile exists, the loop runs on the existing coder profile.
+    /// The agent profile every Run runs on — the single worker profile that owns the whole
+    /// delivery loop (ADR-0007); the PoC profiles are deleted.
     /// </summary>
-    public string WorkerProfile { get; set; } = "coder";
+    public string WorkerProfile { get; set; } = "azh-worker";
 
     /// <summary>Auto-retries of a failed Run before the Workflow parks for a human.</summary>
     public int MaxRunRetries { get; set; } = 2;
@@ -58,8 +58,10 @@ public sealed class OrchestrationOptions
     /// Profiles whose resumed Run continues the previous Run's pi session (config plane
     /// `profile_resume_session`): the resumed Run inherits the previous Run's SessionId
     /// and the worker mounts its session directory. Profiles absent from the map (or
-    /// listed false) resume with a fresh session — the default.
+    /// listed false) resume with a fresh session — the default. Session continuation is
+    /// required for the worker model's handoff resume (proposal §6), so the worker profile
+    /// is the built-in default; system.json can override.
     /// </summary>
     public IReadOnlyDictionary<string, bool> ProfileResumeSession { get; set; } =
-        new Dictionary<string, bool>();
+        new Dictionary<string, bool> { ["azh-worker"] = true };
 }

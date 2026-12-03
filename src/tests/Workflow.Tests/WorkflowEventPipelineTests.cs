@@ -100,7 +100,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         var run = Assert.Single(await state.ListRunsAsync(
             workflow.Id, uow, CancellationToken.None));
         Assert.Equal(RunStatuses.Scheduled, run.Status);
-        Assert.Equal("coder", run.Input.Profile);
+        Assert.Equal("azh-worker", run.Input.Profile);
 
         Assert.Equal(workflow.Id, scheduled[0].WorkflowId);
         Assert.Equal(run.Id, scheduled[0].RunId);

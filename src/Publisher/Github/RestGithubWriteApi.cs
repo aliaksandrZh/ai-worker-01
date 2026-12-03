@@ -24,8 +24,8 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
     }
 
     /// <summary>
-    /// Create-or-get: a second round pushes the same workflow.AgentBranch (docs/coder APPEND_SYSTEM,
-    /// "a push to the same branch updates the same PR"), so GitHub answers 422 "a pull request
+    /// Create-or-get: a second round pushes the same workflow.AgentBranch (the agent profile's
+    /// branch rules: "a push to the same branch updates the same PR"), so GitHub answers 422 "a pull request
     /// already exists for this head and base". That is not a failure of intent — resolve the open
     /// PR by head and return it. A plain invalid-head 422 (branch truly absent) still fails
     /// permanently. Submission race: two creates for one head resolve to the same PR either way.

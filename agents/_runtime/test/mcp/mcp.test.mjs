@@ -54,8 +54,8 @@ const call = (name, args) => ({ jsonrpc: "2.0", id: 3, method: "tools/call", par
 test("registers only the manifest's communication tools; unlisted and unknown names are not registered", () => {
   const dir = tempDir("comm-");
   try {
-    // coder profile: context tools + 3 of the 8; submit_specs/request_decision are NOT listed,
-    // "stale_tool" is not in the vocabulary at all.
+    // a worker-loop profile: context tools + 3 of the 8; submit_specs/request_decision are NOT
+    // listed, "stale_tool" is not in the vocabulary at all.
     const manifest = writeManifest(dir, [
       "issue_read", "add_issue_comment",          // context (GitHub MCP server's)
       "report_completion", "submit_pr_description", "report_blocker",
@@ -172,7 +172,7 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
     .filter((d) => d.isDirectory() && !d.name.startsWith("_"))
     .map((d) => join(repoRoot, "agents", d.name, "agent.json"))
     .filter(existsSync);
-  assert.ok(manifests.length >= 4); // planner, coder, reviewer, stub
+  assert.ok(manifests.length >= 2); // azh-worker, stub
   for (const path of manifests) {
     const manifest = JSON.parse(readFileSync(path, "utf8"));
     for (const name of manifest.tools ?? [])
@@ -195,7 +195,7 @@ test("the vocabulary is exactly the 8 bridge-route names of the trimmed catalog 
 
 test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs the bundle with the manifest", () => {
   const json = generateMcpJson({
-    name: "coder",
+    name: "azh-worker",
     tools: ["issue_read", "pull_request_read", "report_completion", "submit_pr_description", "report_blocker"],
   }, { bundle: "/opt/x/dist/mcp/server.mjs", manifestArg: "/opt/x/agent.json" });
   assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,pull_request_read");
@@ -203,11 +203,11 @@ test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs
   assert.equal(json.mcpServers.communication.command, "node");
 });
 
-test("generator: token-file path pointer is per-agent (planner/reviewer read-only PAT, ticket 08)", () => {
-  const json = generateMcpJson({ name: "planner", tools: ["issue_read", "submit_specs"] });
-  assert.equal(json.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-write-pat.txt"); // coder default
+test("generator: token-file path pointer is per-agent (the profile build bakes the path, ticket 08)", () => {
+  const json = generateMcpJson({ name: "custom", tools: ["issue_read", "submit_specs"] });
+  assert.equal(json.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-write-pat.txt"); // azh-worker default
   const ro = generateMcpJson(
-    { name: "planner", tools: ["issue_read", "submit_specs"] },
+    { name: "custom", tools: ["issue_read", "submit_specs"] },
     { tokenFile: "/run/secrets/github-read-pat.txt" });
   assert.equal(ro.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-read-pat.txt");
   assert.equal(ro.mcpServers.github.env.GITHUB_TOOLS, "issue_read");

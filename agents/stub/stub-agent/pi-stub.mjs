@@ -10,7 +10,11 @@
  * | never_start (accepts the prompt, then never emits anything — startup_timeout)
  * | permission_denied (a communication tool call is denied by the unattended permission
  * policy — the fail-closed path) | mcp_failed (the Bridge's /mcp status probe sees a failed
- * github server — the fail-fast path).
+ * github server — the fail-fast path)
+ * | worker_loop (the azh-worker stand-in: the scripted full delivery loop across the
+ * continuation's Runs — clarify, spec, [decision gate] implement — with the run stage read
+ * from the persisted session file; the profile setting is simulated by env
+ * STUB_SPEC_APPROVAL=true|false, default false).
  *
  * The agent communicates only through the communication tools (the agents/_runtime/tools.json
  * vocabulary): the calls use the normalized server-prefixed names `mcp__communication__<name>`.
@@ -19,7 +23,7 @@
  * The scenario lever exists only to make the failure/needs-human/hang paths testable; in the real
  * profiles these paths come from real agent work and MCP failures.
  */
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -31,6 +35,10 @@ const sessionDir = args["session-dir"] ?? "/session";
 const sessionId = args["session-id"] ?? "stub";
 const workspace = args["workspace"] ?? process.env.PI_WORKSPACE ?? "/workspace";
 const behavior = process.env.STUB_BEHAVIOR || argvBehavior() || "succeed";
+// the worker_loop's spec-approval gate: the stub's simulation of the azh-worker profile
+// setting `require_spec_approval` (agent.json) — the real profile's instructions read the
+// baked manifest; the stub takes it from env so the stack can flip it without a rebuild.
+const specApproval = (process.env.STUB_SPEC_APPROVAL || "false").toLowerCase() === "true";
 
 function argvBehavior() {
   const flag = process.argv.indexOf("--behavior");
@@ -106,6 +114,57 @@ function settleWork() {
     "commit", "--allow-empty", "-m", "stub agent work"], { cwd: workspace, stdio: "ignore" });
 }
 
+/**
+ * The worker_loop round (the azh-worker stand-in): the stage comes from the count of
+ * agent_start records ALREADY in the session file — a continuation Run reopens the same
+ * file (session continuation), a fresh Run starts a new one, so the count is exactly the
+ * continuation's round index (0-based). Round 1 clarifies; round 2 specs (parking on the
+ * decision request when the gate is on); round 3+ implements. Every round ends with the
+ * mandatory report_completion — the caller's shared tail settles.
+ */
+function workerLoopRound() {
+  let round = 0;
+  try {
+    // minus one: this Run's own agent_start is already in the file (answerPrompt emitted it
+    // before the round was entered)
+    round = readFileSync(sessionFile, "utf8").split("\n")
+      .filter((line) => line.includes('"type":"agent_start"')).length - 1;
+  } catch { /* fresh session file — round 1 */ }
+  say(`azh-worker stub: round ${round + 1}.`);
+  if (round === 0) {
+    // the requirements interview: one grilling round, then the handoff
+    toolCall(REPORT_PROGRESS, { status: "grilling", note: "starting the requirements interview" },
+      { progress: true });
+    toolCall(comm("request_clarification"), {
+      question: "Q1: the issue leaves the delivery shape open — is the minimal slice intended?",
+      context: "grilling round 1 (stub): the design tree has one open frontier question",
+    });
+    return;
+  }
+  if (round === 1) {
+    toolCall(REPORT_PROGRESS, { status: "writing-spec", note: "publishing the spec" }, { progress: true });
+    toolCall(comm("submit_specs"), {
+      specs: "## Scope Recap\n\nThe stub worker loop's spec, built from the resumed session.\n",
+    });
+    if (specApproval) {
+      // the spec-approval gate: park on the decision request — the next /resume implements
+      toolCall(comm("request_decision"), {
+        issue: "approve the spec before implementation",
+        context: "the spec was published as an issue comment; implementation is next",
+        options: ["approve — implement as specified", "revise — reply with the changes"],
+      });
+      return;
+    }
+  } else {
+    say("the decision arrived (stub): implementing.");
+  }
+  toolCall(REPORT_PROGRESS, { status: "implementing", note: "pushing the branch" }, { progress: true });
+  toolCall(SUBMIT_PR_DESCRIPTION, {
+    title: "stub: the simulated run result",
+    body: "The stub worker loop implemented the spec; the Orchestrator creates the PR.",
+  });
+}
+
 function answerPrompt() {
   runInFlight = true;
   if (behavior === "never_start") {
@@ -144,38 +203,44 @@ function answerPrompt() {
     setTimeout(() => process.exit(0), 200);
     return;
   }
-  say("Analyzing the received prompt and publishing the result (stub).");
-  // the ordinary tool work: never a `tool` route callback — only the communication vocabulary is
-  toolCall("bash", { command: "git status --short" });
-  toolCall(GITHUB_CONTEXT, { path: "README.md" });
-  if (behavior === "bad_payload") {
-    // the bad_payload lever: an invalid report_progress payload — the tool errors, the end is
-    // isError:true and must produce NO `tool` route event; the corrected retry does
-    toolCall(REPORT_PROGRESS, { note: "ship it" }, { isError: true }); // invalid: no status
-    toolCall(REPORT_PROGRESS, {
-      status: "implementing",
-      note: "pushing the branch",
-    }, { progress: true });
+  if (behavior === "worker_loop") {
+    // the azh-worker stand-in: the scripted round calls, then the mandatory completion —
+    // the shared tail below settles the run
+    workerLoopRound();
   } else {
-    toolCall(REPORT_PROGRESS, {
-      status: "implementing",
-      note: "pushing the branch",
-    }, { progress: true });
-  }
-  if (behavior === "escalate") {
-    // the escalate lever: the work hit a blocker the agent cannot resolve — report_blocker
-    // hands the User the cause and the options; the run still ends with report_completion
-    toolCall(REPORT_BLOCKER, {
-      description: "the spool delivery blocks the run",
-      cause: "the app host is unreachable",
-      options: ["retry later", "restart the app host"],
-    });
-  } else if (behavior !== "no_completion") {
-    // the coder's summary carrier (publication rule — the agent never writes to GitHub)
-    toolCall(SUBMIT_PR_DESCRIPTION, {
-      title: "stub: the simulated run result",
-      body: "The stub agent completed the simulated run; the Orchestrator creates the PR.",
-    });
+    say("Analyzing the received prompt and publishing the result (stub).");
+    // the ordinary tool work: never a `tool` route callback — only the communication vocabulary is
+    toolCall("bash", { command: "git status --short" });
+    toolCall(GITHUB_CONTEXT, { path: "README.md" });
+    if (behavior === "bad_payload") {
+      // the bad_payload lever: an invalid report_progress payload — the tool errors, the end is
+      // isError:true and must produce NO `tool` route event; the corrected retry does
+      toolCall(REPORT_PROGRESS, { note: "ship it" }, { isError: true }); // invalid: no status
+      toolCall(REPORT_PROGRESS, {
+        status: "implementing",
+        note: "pushing the branch",
+      }, { progress: true });
+    } else {
+      toolCall(REPORT_PROGRESS, {
+        status: "implementing",
+        note: "pushing the branch",
+      }, { progress: true });
+    }
+    if (behavior === "escalate") {
+      // the escalate lever: the work hit a blocker the agent cannot resolve — report_blocker
+      // hands the User the cause and the options; the run still ends with report_completion
+      toolCall(REPORT_BLOCKER, {
+        description: "the spool delivery blocks the run",
+        cause: "the app host is unreachable",
+        options: ["retry later", "restart the app host"],
+      });
+    } else if (behavior !== "no_completion") {
+      // the coder's summary carrier (publication rule — the agent never writes to GitHub)
+      toolCall(SUBMIT_PR_DESCRIPTION, {
+        title: "stub: the simulated run result",
+        body: "The stub agent completed the simulated run; the Orchestrator creates the PR.",
+      });
+    }
   }
   // the completion rule (docs/flows/tools.md): the mandatory final call of every Run;
   // no_completion deliberately skips it — the nudge scenario the Bridge must catch

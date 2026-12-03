@@ -95,11 +95,14 @@ public sealed class RunWorkerConsumer(
             $"PI_CALLBACK_BASE_URL={runOptions.CallbackBaseUrl}",
             $"GIT_CLONE_REPO={scheduled.Input.Owner}/{scheduled.Input.Repo}",
             $"GIT_CLONE_BRANCH={scheduled.Input.AgentBranch ?? scheduled.Input.DefaultBranch}",
-            // the default branch as its own pointer: the reviewer entry derives the review base
-            // itself (merge-base origin/<default>, pinned head) — the run input has no base SHA
+            // the default branch as its own pointer: the pinned-review entry derives the review
+            // base itself (merge-base origin/<default>, pinned head) — the run input has no base SHA
             $"GIT_DEFAULT_BRANCH={scheduled.Input.DefaultBranch}",
-            // the stub's scenario lever (only the stub reads it; real profiles ignore it)
+            // the stub's scenario levers (only the stub reads them; real profiles ignore them)
             $"STUB_BEHAVIOR={runOptions.StubBehavior}",
+            // the worker_loop lever's spec-approval gate: the stub's simulation of the
+            // azh-worker profile setting `require_spec_approval`
+            $"STUB_SPEC_APPROVAL={(runOptions.StubSpecApproval ? "true" : "false")}",
         };
         if (scheduled.Input.ReviewHeadSha is { } headSha)
             env.Add($"REVIEW_HEAD_SHA={headSha}");

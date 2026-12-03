@@ -1,9 +1,0 @@
-{
-  "name": "tech-lead",
-  "clone_mode": "plain",
-  "tools": ["issue_read", "submit_specs", "request_clarification", "report_completion"],
-  "system_prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",
-  "initial_prompt": "/opt/pi-agent/profile/INITIAL_PROMPT.md",
-  "forward_progress_events": [],
-  "resources": { "cpu": 2.0, "memory": "2GiB" }
-}

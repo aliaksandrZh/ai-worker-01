@@ -4,8 +4,8 @@
  *   node src/generate-mcpjson.mjs <agent.json> [-o mcp.json]
  *       [--bundle <path>] [--manifest-arg <path>] [--github-command <cmd>]
  *       [--github-token-file <path>]
- * Default output is stdout (image build passes -o); the token-file default is the coder's
- * write PAT — planner/reviewer image builds pass their read-only PAT path (ticket 08).
+ * Default output is stdout (image build passes -o); the token-file default is the azh-worker's
+ * write PAT — other profile image builds pass their own PAT path (ticket 08).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { generateMcpJson } from "./mcpjson.mjs";
