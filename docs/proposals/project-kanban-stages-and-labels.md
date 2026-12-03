@@ -93,6 +93,18 @@ GitHub / configured external source
 
 The agent answers **what should happen next?** The control plane answers **is this operation allowed, and how is it executed reliably?**
 
+### Agent, Run, and container boundaries
+
+These are separate concepts and must not be treated as interchangeable:
+
+- **Agent profile** defines the reusable agent configuration: model, tools, instructions, and the available Skill bundle. The same lifecycle profile can be used across many Runs.
+- **Run** is one bounded execution attempt for a work item. The agent reads the current durable state, performs the work needed for that invocation, reports its results, and then the Run ends.
+- **Container** is the isolated runtime environment for a Run. The Run Worker starts and supervises it; it is not a long-lived container expected to remain active throughout the work item's entire lifecycle. The container is terminated when the Run ends.
+- **Skill** is an activity/instruction set the agent can invoke within a Run. A Run may execute one or more Skills; Skill boundaries do not have to coincide with Run boundaries.
+- **Lifecycle** is the progression of a work item across multiple Runs and events. Different Runs may use the same agent profile, but they do not depend on sharing a container or hidden in-memory session state.
+
+For example, requirements discovery, specification, ticket creation, implementation, and a later implementation fix may each happen in separate Runs. A later Run reconstructs the necessary context from the issue, comments, repository documentation, tickets, PRs, and other durable artifacts. Session reuse may be an optimization, but it must not be required for correctness.
+
 ### Orchestrator responsibilities that remain deterministic
 
 - Validate that an incoming event is eligible for the relevant work item.
