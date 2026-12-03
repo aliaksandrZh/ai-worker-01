@@ -64,7 +64,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = null,
             Command = "plan",
-            Profile = "planner",
+            Profile = "azh-worker",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = null,

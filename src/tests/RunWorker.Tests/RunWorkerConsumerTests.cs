@@ -68,10 +68,10 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             }),
             NullLogger<RunWorkerConsumer>.Instance);
 
-    private static RunInput PlannerInput() => new RunInput
+    private static RunInput StubInput() => new RunInput
     {
         Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null,
-        Command = "/plan", Profile = "planner",
+        Command = "/start", Profile = "stub",
         AgentBranch = null, DefaultBranch = "main", ReviewHeadSha = null,
     };
 
@@ -89,11 +89,11 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Scheduled_run_writes_input_json_v2_and_exports_the_pointer_env()
     {
-        await StartRunAsync(PlannerInput());
+        await StartRunAsync(StubInput());
 
         var inputJson = await File.ReadAllTextAsync(Path.Combine(_workspace, "run-7", "input.json"));
         using var doc = JsonDocument.Parse(inputJson);
-        Assert.Equal("planner", doc.RootElement.GetProperty("profile").GetString());
+        Assert.Equal("stub", doc.RootElement.GetProperty("profile").GetString());
         Assert.Equal("main", doc.RootElement.GetProperty("defaultBranch").GetString());
         Assert.True(doc.RootElement.TryGetProperty("agentBranch", out var agentBranch)
             && agentBranch.ValueKind == JsonValueKind.Null);
@@ -117,10 +117,10 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     {
         // provisioning must create the previous run tree's session dir before binding it
         var prevDir = RunTree.Ensure(_workspace, runId: 5, containerUserId: 0,
-            PlannerInput() with { SessionId = "old-session" });
+            StubInput() with { SessionId = "old-session" });
         Assert.True(Directory.Exists(Path.Combine(prevDir, "session")));
 
-        await StartRunAsync(PlannerInput() with
+        await StartRunAsync(StubInput() with
         {
             SessionId = "old-session", // the inherited id (the Orchestrator clones it)
             ResumeRunId = 5,
@@ -146,7 +146,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             {
                 RunId = 7,
                 WorkflowId = 2,
-                Input = PlannerInput(),
+                Input = StubInput(),
                 Secrets = ["github-write-pat.txt"],
             },
             attempt: 1, causationId: 0, CancellationToken.None);
@@ -173,7 +173,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             {
                 RunId = 7,
                 WorkflowId = 2,
-                Input = PlannerInput(),
+                Input = StubInput(),
                 Secrets = ["github-write-pat.txt"],
             },
             attempt: 1, causationId: 0, CancellationToken.None);
@@ -192,7 +192,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     {
         _docker.ImageExists = false;
 
-        await StartRunAsync(PlannerInput() with { Profile = "testing" });
+        await StartRunAsync(StubInput() with { Profile = "testing" });
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.StartsWith("image missing for profile testing:", failed.Cause);
@@ -209,7 +209,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var consumer = ConsumerWith(stubBehavior: "no_completion");
 
         await consumer.HandleAsync(
-            new RunScheduled { RunId = 7, WorkflowId = 2, Input = PlannerInput() with { Profile = "stub" } },
+            new RunScheduled { RunId = 7, WorkflowId = 2, Input = StubInput() with { Profile = "stub" } },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Contains("STUB_BEHAVIOR=no_completion", _docker.LastPlan!.Env);
@@ -218,9 +218,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Fix_round_clones_the_agent_branch()
     {
-        var input = PlannerInput() with
+        var input = StubInput() with
         {
-            Profile = "coder",
+            Profile = "azh-worker",
             Command = "implement",
             AgentBranch = "ai/task-9",
         };
@@ -234,9 +234,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Review_run_carries_its_pins_in_the_entry_env()
     {
-        var input = PlannerInput() with
+        var input = StubInput() with
         {
-            Profile = "reviewer",
+            Profile = "azh-worker",
             Command = "review",
             PrNumber = 12,
             ReviewHeadSha = "cafe01",
@@ -255,7 +255,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task The_session_id_rides_the_entry_env()
     {
-        await StartRunAsync(PlannerInput() with { SessionId = "abc123" });
+        await StartRunAsync(StubInput() with { SessionId = "abc123" });
 
         Assert.Contains("PI_SESSION_ID=abc123", _docker.LastPlan!.Env);
     }
@@ -265,7 +265,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     {
         // the stale-spool scenario (docs/run-session-id.md "Instance-scoped callbacks"): a
         // previous DB lifetime's terminal must not settle the fresh run
-        await StartRunAsync(PlannerInput() with { SessionId = "fresh" });
+        await StartRunAsync(StubInput() with { SessionId = "fresh" });
 
         await _consumer.HandleAsync(new AgentCallback
         {
@@ -284,7 +284,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task A_callback_from_the_current_session_settles_normally()
     {
-        await StartRunAsync(PlannerInput() with { SessionId = "fresh" });
+        await StartRunAsync(StubInput() with { SessionId = "fresh" });
 
         await _consumer.HandleAsync(new AgentCallback
         {
@@ -306,7 +306,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     {
         // strict guard: after the session-id rollout a session-less body has no legitimate
         // sender (docs/run-session-id.md) — pre-fix spool entries included
-        await StartRunAsync(PlannerInput() with { SessionId = "fresh" });
+        await StartRunAsync(StubInput() with { SessionId = "fresh" });
 
         await _consumer.HandleAsync(new AgentCallback
         {
@@ -323,7 +323,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Completed_callback_git_facts_become_RunCompleted_pointers()
     {
-        await StartRunAsync(PlannerInput());
+        await StartRunAsync(StubInput());
 
         await _consumer.HandleAsync(
             new AgentCallback
@@ -342,7 +342,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Completed_callback_without_git_facts_still_settles_the_run()
     {
-        await StartRunAsync(PlannerInput());
+        await StartRunAsync(StubInput());
 
         await _consumer.HandleAsync(new AgentCallback { RunId = 7, Route = "completed", Body = null },
             attempt: 1, causationId: 0, CancellationToken.None);

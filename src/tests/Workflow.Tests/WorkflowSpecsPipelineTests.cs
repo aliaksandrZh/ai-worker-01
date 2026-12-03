@@ -131,7 +131,7 @@ public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
         ItemNumber = workflow.ItemNumber,
         Command = "start",
         PrNumber = null,
-        Profile = "coder",
+        Profile = "azh-worker",
         AgentBranch = null,
         DefaultBranch = "main",
         ReviewHeadSha = null,
