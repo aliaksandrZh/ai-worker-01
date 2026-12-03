@@ -808,6 +808,20 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_review_never_wakes_a_cancelled_or_closed_workflow()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+        await _orchestrator.HandleUserCommandAsync(Command("/stop"), 0, CancellationToken.None);
+        var runsAfterStop = (await AppendedAsync()).OfType<RunScheduled>().Count();
+
+        // /stop cancelled the workflow deliberately — a review restarts nothing
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None);
+
+        Assert.Equal(WorkflowStatuses.Cancelled, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Equal(runsAfterStop, (await AppendedAsync()).OfType<RunScheduled>().Count());
+    }
+
+    [Fact]
     public async Task A_review_on_an_unknown_pr_never_wakes_anything()
     {
         await RunCommandAsync(Command()); // no PR published — no linked workflow
