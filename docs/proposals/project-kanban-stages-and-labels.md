@@ -93,17 +93,51 @@ GitHub / configured external source
 
 The agent answers **what should happen next?** The control plane answers **is this operation allowed, and how is it executed reliably?**
 
+An external event is a **wake-up reason**, not a command to execute a particular Skill. The Orchestrator admits the event and starts the Lifecycle Agent; it does not translate the event type into a development stage. The agent inspects the current work state and decides what action is appropriate.
+
 ### Agent, Run, and container boundaries
 
 These are separate concepts and must not be treated as interchangeable:
 
-- **Agent profile** defines the reusable agent configuration: model, tools, instructions, and the available Skill bundle. The same lifecycle profile can be used across many Runs.
-- **Run** is one bounded execution attempt for a work item. The agent reads the current durable state, performs the work needed for that invocation, reports its results, and then the Run ends.
+- **Agent profile** defines the reusable agent configuration: model, tools, system instructions, and the available Skill bundle. The target model uses one general **Lifecycle Agent profile** for requirements discovery, specification, ticket decomposition, implementation, review, and verification. The same profile is reused across Runs; the Orchestrator does not select a different primary profile for each Skill.
+- **Sub-agents** are recommended for focused work that benefits from independent context, parallel execution, or a separate perspective (for example, standards review and specification review). The Lifecycle Agent delegates work where useful, evaluates the returned results, and retains responsibility for the overall task and its decisions. Sub-agents are not separate Workflow stages and are not required for every operation.
+- **Run** is one bounded execution of the Lifecycle Agent for a work item. A Run may involve several Skills; a Skill boundary does not by itself require a new Run. A Workflow may span one Run or multiple Runs. The exact policy for deciding when to split continuous work into another Run is described below as a design proposal and remains to be finalized.
 - **Container** is the isolated runtime environment for a Run. The Run Worker starts and supervises it; it is not a long-lived container expected to remain active throughout the work item's entire lifecycle. The container is terminated when the Run ends.
-- **Skill** is an activity/instruction set the agent can invoke within a Run. A Run may execute one or more Skills; Skill boundaries do not have to coincide with Run boundaries.
-- **Lifecycle** is the progression of a work item across multiple Runs and events. Different Runs may use the same agent profile, but they do not depend on sharing a container or hidden in-memory session state.
+- **Skill** is a set of text instructions (typically a `SKILL.md` file) that tells the agent how to approach a kind of work. A Skill is not an agent, executable process, or independently running activity. The agent reads and applies the relevant instructions; the Orchestrator does not start Skills.
+- **Lifecycle** is the progression of a work item across multiple Runs and external events. Different Runs may use the same agent profile, but correctness must not depend on sharing a container or hidden in-memory session state.
 
-For example, requirements discovery, specification, ticket creation, implementation, and a later implementation fix may each happen in separate Runs. A later Run reconstructs the necessary context from the issue, comments, repository documentation, tickets, PRs, and other durable artifacts. Session reuse may be an optimization, but it must not be required for correctness.
+A small change may be clarified, specified, implemented, and reviewed within one Run when those actions form a coherent execution and do not require waiting for an external response or a fresh execution boundary. A human response, a separate delivery ticket, or a need for a clean independent context may require another Run. Each delivery ticket is implemented in a fresh Run. A later Run reconstructs the necessary context from the issue, comments, repository documentation, tickets, PRs, and other durable artifacts. Session reuse may be an optimization, but it must not be required for correctness.
+
+### Run completion and execution boundaries
+
+`report_completion` means that the agent has finished the work it undertook in the current Run. It does **not** mean that the entire Workflow or Work Item is complete.
+
+The agent should call `report_completion` only when all of the following are true:
+
+- The work undertaken in this Run has reached a stable stopping point.
+- Required outputs have been persisted or submitted through the appropriate communication operations.
+- Checks that belong to this unit of work have been performed and their results have been reported.
+- There are no outstanding tool operations or delegated sub-agent results that the agent still needs to evaluate.
+- There is no remaining action that should reasonably be performed in the same Run before handing control back.
+
+The agent must not call `report_completion` merely because it finished reading one Skill or reached the end of one instruction file. If another relevant action can be performed coherently with the same context and checkout, it should normally continue.
+
+A handoff that requires a human response (for example, `request_clarification`, `request_decision`, or `report_blocker`) is a different terminal outcome: the agent transfers control and the Run is stopped/settled as waiting for human input. It must not call `report_completion` after such a handoff. Runtime failure, cancellation, and timeout are also not successful `report_completion` outcomes; they are settled by the Run Worker.
+
+A successful `report_completion` settles only the current Run. It does not automatically tell the Orchestrator to start the next development stage or another Run. A subsequent Run requires a new admitted external event or an explicit, validated continuation request if that capability is adopted.
+
+### Proposed guidance for splitting work across Runs
+
+Do not use a fixed rule such as one Skill per Run. Prefer to keep work in the same Run when the next actions are a coherent continuation, use the same checkout and relevant context, do not require an external response, and fit within the configured execution budget.
+
+Prefer a new Run when:
+
+- a human or external decision has to be awaited;
+- work moves to a separate delivery ticket (each delivery ticket starts in a fresh Run);
+- a clean checkout or independent context is important to avoid carrying unrelated state;
+- the current execution is approaching its configured context, time, or resource budget and the remaining work can be durably handed over.
+
+The agent should not split work solely because one Skill ends and another begins. Sub-agents are the preferred first option for focused independent analysis within a Run; a new primary Run is appropriate when a separate execution boundary is actually needed.
 
 ### Orchestrator responsibilities that remain deterministic
 
@@ -126,6 +160,50 @@ For example, requirements discovery, specification, ticket creation, implementat
 
 This does not mean that the agent can execute arbitrary code against PostgreSQL or write directly to GitHub. It requests supported operations through communication tools; the control plane validates and performs them.
 
+### Trigger events, Run input, and context retrieval
+
+The event that wakes the agent and the context the agent needs to do its work are different things.
+
+- The **trigger event** explains why this Run was scheduled. It identifies the event type, source event ID(s), and the affected resource.
+- **Run input** carries internal correlation IDs and pointers to the relevant Work Item, related resources, and checkout revision. It is not a preassembled copy of the entire Workflow context.
+- The **agent retrieves working context** through its read tools: current Issue and discussion, specification, delivery tickets and dependencies, PR and review data, repository documentation, and source code as needed.
+
+Do not copy an entire Issue, comment history, specification, repository documentation, or PR diff into every Run input by default. For a comment-triggered Run, the comment ID and Work Item reference are normally sufficient to let the agent read the current discussion. The full comment body remains in the durable source event; it need not be duplicated in Run input unless exact event-time content is required and cannot otherwise be retrieved.
+
+Run input must preserve **immutable trigger facts** that could be lost or changed before the agent reads the source: for example, the exact PR head SHA that caused a review trigger, a deletion/tombstone fact, or an authorization decision resolved by the Poller. The agent must not be assumed to have direct access to EventLog storage. If the agent needs an event payload that cannot be retrieved from the provider, either pass the minimal required fields in Run input or expose a narrowly scoped event-detail read operation.
+
+The proposed provider-neutral Run input should contain:
+
+| Field | Purpose |
+|---|---|
+| `workflowId`, `runId` | Internal execution correlation |
+| `rootWorkItem` | Root request and discussion |
+| `currentWorkItem` | The specific Issue/ticket being handled; equals the root item when work is not decomposed |
+| `trigger.events[]` | Source event ID, event type, and resource reference for each event admitted into this Run |
+| `trigger.facts` | Only immutable event-time facts that cannot be recovered reliably from the provider |
+| `relatedResources` | Relevant PR/ticket references and pinned SHAs, when applicable |
+| `checkout` | Repository, selected branch/ref, and starting commit SHA |
+
+The exact JSON schema and the read mechanism for event details remain to be designed. The Run input must not contain a preselected Skill, development stage, or instruction such as "run implement"; selecting the action belongs to the Lifecycle Agent.
+
+### Duplicate delivery and events received during an active Run
+
+The EventLog provides at-least-once delivery. Its event-ID deduplication prevents the same detected source event from being appended more than once, but it does not by itself guarantee that replaying an admitted event cannot create a second Run. Run scheduling therefore needs its own idempotency boundary: persist the source event-to-scheduled-Run relationship atomically with the scheduling state, and enforce uniqueness so redelivery returns the existing result rather than creating another Run.
+
+Initially, allow no more than one active Lifecycle Agent Run per Work Item. Do not hold an EventLog delivery claim open for the entire duration of an agent Run. When an event arrives during an active Run, persist it as a pending trigger and acknowledge the EventLog delivery after that persistence commits. Once the active Run settles, the Orchestrator evaluates the pending triggers and, if agent work is still required, schedules one subsequent Run with the relevant event references.
+
+Examples of event handling:
+
+| Event received during an active Run | Recommended handling |
+|---|---|
+| One or more new Issue comments | Persist each event; combine compatible comments into one pending trigger batch. Preserve event IDs/order; the next Run reads the current discussion and decides what changed. |
+| Issue title/body/labels or Project Board state changes | Preserve event IDs but coalesce repeated state snapshots to the latest state where intermediate states have no independent meaning. |
+| A new review is submitted while another event-related Run is active | Preserve the review reference and process it in a subsequent Run; do not start a parallel Run for the same Work Item. |
+| A new PR head commit arrives while a review Run is reviewing an older pinned SHA | Mark the old review execution as potentially superseded; stop/reconcile it and schedule review against the new pinned SHA after the old Run is settled. |
+| Work Item is cancelled or closed | Treat as a control event: stop the active Run and prevent pending triggers from scheduling further work for the cancelled/closed Workflow. |
+
+This is a proposed queueing policy, not a claim that the current implementation already has a pending-trigger store or superseded-Run handling. The precise event classes, coalescing rules, and interruption policy must be finalized before implementation.
+
 ## 4. Proposed development lifecycle
 
 The default path is:
@@ -143,7 +221,7 @@ grill-with-docs
    implement       (once per ready ticket; direct for a small change)
 ~~~
 
-The agent selects these Skills based on the state of the request. They are not separate hard-coded Orchestrator stages.
+The agent selects and applies these instruction sets based on the state of the request. They are not separate agents, processes, or hard-coded Orchestrator stages.
 
 ### 4.1 Requirements discovery — grill-with-docs
 
@@ -313,7 +391,7 @@ Keep a simple human-facing board:
 
 **Backlog → Clarifying → Todo → Active → Verifying → Done**
 
-A board column describes the state of a **work item**, not the Skill currently executing. There is deliberately no one-to-one mapping between columns and Skills. Skills are activities the agent may invoke; the board is a progress projection for people. A Skill can run more than once, and the same column can contain work being handled by different Skills.
+A board column describes the state of a **work item**, not the Skill instructions currently being applied. There is deliberately no one-to-one mapping between columns and Skills. Skills are instruction sets the agent may use; the board is a progress projection for people. The agent may apply multiple Skills during one Run, and the same column can contain work handled using different Skills.
 
 | Board column | Meaning for the work item | Skills / activity normally associated with it |
 |---|---|---|
@@ -372,25 +450,39 @@ The Skills are instruction files, not a complete hosted workflow service. The cu
 
 | Area | Existing capability | Required adaptation |
 |---|---|---|
-| Skill loading | Agent profiles already bundle local Skills | Pin the selected upstream Skills and all referenced dependencies into the agent image; provide a supported way for one Skill to invoke another |
+| Skill loading | Agent profiles already bundle local Skills | Pin the selected upstream Skill instructions and dependencies into the Lifecycle Agent image; provide a supported way for the agent to discover/load referenced instructions |
 | Repository access | Coder and Tech Lead have repository access; Triage is intentionally repository-free | The lifecycle agent needs repository access for grill-with-docs, to-spec, and implementation |
-| Tracker reads | Agents can read issues, comments, PRs, and diffs through GitHub tools | Provide a consistent Work Tracker contract rather than depending on a local gh CLI setup |
+| Tracker reads | Agents can read issues, comments, PRs, and diffs through GitHub tools | Provide a consistent provider-neutral Work Tracker read contract; a read-only GitHub CLI may be used as an implementation convenience, but must not become the provider abstraction |
 | Ticket creation | Current communication tools do not expose the full to-tickets publication flow | Add validated operations to create/update child issues and their blocking relationships |
 | Labels and board | Current project synchronization reads board state; Publisher has a limited publication vocabulary | Add the required label/board operations through Publisher, not direct agent GitHub writes |
-| Agent actions | Current communication tools report a fixed set of stage-specific outcomes | Extend the typed operation contract for agent-requested work-item changes and execution requests |
+| Agent actions | Current communication tools report a fixed set of stage-specific outcomes | Replace stage-specific outcomes with a small, capability-oriented Work Tracker operation contract and explicit execution/handoff operations |
 | Skill composition | Some upstream Skills call a host-specific Skill tool | Adapt invocation to the deployed Pi runtime or load the referenced Skill instructions in a compatible way |
 
 The selected Skills should be pinned and packaged with the deployed agent rather than downloaded at runtime. Start with the Matt Pocock lifecycle; do not install the whole Superpowers workflow alongside it. Add individual skills from another library only where a concrete gap is identified, and evaluate their cost in actual runs.
 
-## 9. Decisions to settle before implementation
+## 9. Decisions established by this proposal
 
-1. **Agent ownership:** use one general lifecycle agent profile with a shared Skill bundle, rather than one Orchestrator Task Type/profile for every Skill. Specialized sub-agents may still be used inside a Skill when justified.
-2. **Trigger contract:** which external events wake the agent, which are configurable, and which user/label changes require actor authorization?
-3. **Work-item structure:** store the specification on the root issue or as a separate linked item; represent delivery tickets as GitHub sub-issues with native blocking relationships.
-4. **Agent execution boundaries:** one active agent execution per work item initially, with each delivery ticket implemented in a fresh Run; decide later whether independent unblocked tickets may execute concurrently.
-5. **Human handoffs:** define when the agent applies each next-action label and how replies, approvals, and manual actions resume work. An item can have only one current next-action label; replace it when the required response or responsible actor changes.
-6. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require a separate acceptance-testing or manual-approval step.
-7. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially nested Skill invocation and code-review sub-agents.
+1. **Agent ownership:** use one general Lifecycle Agent profile with a shared Skill bundle for requirements discovery, specification, ticket decomposition, implementation, review, and verification. Do not create a separate primary profile or Orchestrator Task Type for every Skill.
+2. **Sub-agents:** recommend sub-agents for focused independent work, parallel analysis, and additional review perspectives. They are supporting executions delegated by the Lifecycle Agent, not mandatory Workflow stages.
+3. **Skill semantics:** a Skill is a text instruction set (typically `SKILL.md`), not an agent, process, or independently executing activity. The Lifecycle Agent reads and applies the relevant instructions.
+4. **Run/Skill relationship:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow may span one or multiple Runs.
+5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
+6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
+7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
+8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Work Item initially. Additional events are durably retained as pending triggers and considered after the active Run settles. Cancellation/closure and explicitly superseding events require control handling.
+
+## 10. Design decisions still to finalize
+
+1. **Run splitting policy:** the guidance in §3 is the recommended starting point: keep coherent work in one Run; create a new Run for human handoffs, a fresh execution context, or a separate delivery ticket. Decide whether the agent may explicitly request a continuation Run and what budgets/limits apply.
+2. **Run continuation operation:** choose between external-event-only continuation and an explicit agent request (recommended: a validated `request_followup_run` operation carrying a reason, objective, and resource references). The agent must not select a profile, Task Type, or Skill for the next Run.
+3. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
+4. **Tool access:** decide the balance between a provider-neutral Work Tracker API and GitHub CLI. Recommended: permit broad read access through provider-neutral read tools (a read-only `gh` CLI is acceptable initially), but keep tracker writes behind validated control-plane operations and Publisher. Do not give the general Lifecycle Agent an unrestricted GitHub write credential. Preserve the documented branch-push exception only for implementation checkout operations.
+5. **Pending-event policy:** finalize which event types can be coalesced, which must be retained individually, and which invalidate/interrupt a running execution. The examples in §3 are the proposed default.
+6. **Run input schema:** finalize provider-neutral identifiers for root/current Work Items, event references, immutable trigger facts, related PR/ticket references, checkout branch/ref and starting SHA. Avoid embedding full source objects or a preassembled Workflow context.
+7. **Work-item structure:** decide whether the specification lives on the root Issue or as a separate linked artifact; confirm provider-neutral representation of child delivery tickets and blocking dependencies.
+8. **Human handoffs and labels:** define how replies, approvals, and manual actions resume work and which next-action label applies. Retain the rule that exactly one current next-action label may be present.
+9. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require separate acceptance-testing or manual-approval steps.
+10. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially Skill composition and code-review sub-agent use.
 
 ## 10. Scope
 
