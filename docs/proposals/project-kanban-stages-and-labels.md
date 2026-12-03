@@ -8,7 +8,7 @@
 
 - Establish a Kanban process that describes what is happening to a piece of work, rather than exposing internal execution states as board columns.
 - Keep Workflow lifecycle status, semantic stage, Task status, Run status, tracker labels, and board columns as distinct concepts.
-- Reuse the triage vocabulary and work decomposition model from [Matt Pocock's engineering skills](https://github.com/mattpocock/skills/tree/main/skills/engineering).
+- Reuse the relevant triage vocabulary from [Matt Pocock's engineering skills](https://github.com/mattpocock/skills/tree/main/skills/engineering).
 - Keep the process independent of GitHub. GitHub Issues/Projects V2 is the first provider; GitLab Issues/Issue Boards should be able to represent the same concepts later.
 - Agree on names and meanings before adapting existing workflows to this model.
 
@@ -122,80 +122,13 @@ The original Matt Pocock triage skill defines `needs-triage`, `needs-info`, `rea
 
 **Working assumption for discussion:** there should be one current next-action label at a time, so the tracker does not give conflicting instructions. Whether that rule should be strict, and when `ready-for-agent` is removed after an agent claims work, remain open decisions.
 
-### 2.4 Wayfinder — when and how it is used
-
-Wayfinder is an optional planning workflow for a request whose destination or route is too large or uncertain to settle in one planning session. It is not the default path for every issue, and it is not an implementation workflow.
-
-Use the normal flow for a small, sufficiently clear request: triage/clarify it, prepare a spec if needed, split delivery work into tickets, and implement them. Use Wayfinder when there are several unresolved decisions or investigations, when answering one question may reveal new questions, and when the team cannot yet write a reliable implementation spec or task breakdown.
-
-#### How it fits into the project flow
-
-1. **Start with the request.** The original user request remains the entry point and is triaged normally.
-2. **Choose Wayfinder only when the uncertainty is broad.** The maintainer/user deliberately invokes `/wayfinder`; it should not silently replace the normal flow for a routine issue.
-3. **Agree on the destination.** The initial session establishes what "finished planning" means: for example, an agreed specification, a locked architectural decision, or a clearly defined change.
-4. **Create the map and the first decision tickets.** Explore the problem breadth-first. Create tickets only for questions that can already be stated precisely; keep less-defined areas in the map's "Not yet specified" section.
-5. **Resolve the decision tickets.** Work through the unblocked tickets using the workflow required by each `wayfinder:<type>` label. Record the answer on the ticket, close it, and add a short linked summary to the map. As answers reveal more precise questions, add new tickets.
-6. **Hand off to delivery.** When no unresolved decisions remain between the current state and the destination, the map has served its purpose. Use the resulting decisions to create/update the spec and then create normal implementation tickets (for example, through `/to-spec` and `/to-tickets`). Implementation belongs to the delivery workflow, not to the Wayfinder decision tickets.
-
-#### What is a map and what are its child tickets?
-
-The map is one ordinary issue on the issue tracker, labelled `wayfinder:map`. It is the parent/index for that planning effort.
-
-Each child ticket is also an ordinary issue with its own issue number, title, description, labels, assignee, comments, and open/closed state. The tracker stores a native parent-child relationship between the map issue and the child issue. The child is not a checklist item embedded in the map description, not an Orchestrator Task, and not a separate repository/project.
-
-For the initial GitHub implementation proposed here, both the map and its child issues would normally be created in the `ai-worker-01` repository and connected using GitHub Issues **Sub-issues**. GitHub also permits adding an existing issue from another repository as a sub-issue, but cross-repository maps are not required for this proposal. Each child may additionally have native blocking relationships with other child issues.
-
-For example, one planning effort might look like this:
-
-```text
-Issue: "Introduce a provider-neutral work tracker"
-Label: wayfinder:map
-|
-+-- Issue: "Which tracker capabilities must the abstraction cover?"
-|   Label: wayfinder:grilling
-|
-+-- Issue: "Compare GitHub and GitLab issue/dependency APIs"
-|   Label: wayfinder:research
-|
-+-- Issue: "Validate the proposed provider contract against both APIs"
-|   Label: wayfinder:prototype
-|   Blocked by: the research and capability decisions
-|
-+-- Issue: "Create test projects and grant API access"
-    Label: wayfinder:task
-    Blocks: the API validation ticket
-```
-
-These child issues resolve decisions or prerequisites. They do **not** mean "implement provider support", "add an endpoint", or "write the adapter". Those are delivery tickets created after the Wayfinder route is clear.
-
-#### Wayfinder ticket types
-
-A Wayfinder child ticket must have exactly one `wayfinder:<type>` label. These labels are workflow gates: they determine how the ticket must be handled.
-
-| Label | Mode | Required way of working |
-|---|---|---|
-| `wayfinder:research` | AFK | Delegate to a fresh-context research subagent to investigate documentation, external APIs, or local knowledge sources. Record conclusions and sources so the decision can be made from evidence. |
-| `wayfinder:prototype` | HITL | Build a cheap, concrete, throwaway artifact (for example, a rough UI, outline, or logic stub) for the human to react to. Link the artifact; a prose description alone is not a prototype. |
-| `wayfinder:grilling` | HITL | Resolve the question through conversation with the human, asking focused questions and waiting for their answers. The agent must not provide the human's decision on their behalf. |
-| `wayfinder:task` | HITL or AFK | Complete prerequisite work that blocks a decision but does not itself decide, research, or prototype anything (for example, provision access or move data so its shape can be inspected). The agent does it where possible; otherwise it gives the human a precise checklist. |
-
-HITL means human in the loop: the ticket is only resolved after the human has participated in the decision or reacted to the artifact. AFK means the agent can complete the work independently. Research tickets are the exception to the usual one-ticket-per-session rule and may be delegated to fresh-context subagents in parallel.
-
-The map itself records the destination, context/notes, decisions already made with links to their tickets, work in scope that is not yet specific enough to ticket, and work explicitly ruled out of scope. It is an index, not a second place where the decision details are duplicated.
-
-A Wayfinder map and its child tickets use only their `wayfinder:*` labels, not ordinary triage/handoff labels such as `needs-info` or `ready-for-agent`. They are planning/decision artifacts with their own claim, blocking, and resolution rules.
-
-#### How Wayfinder appears in the Project Board
-
-**Proposal:** keep Wayfinder items in the same GitHub Project, but display them in a separate planning view filtered by `wayfinder:*` labels. Exclude them from the normal delivery Kanban view. This keeps the decision map visible without mixing temporary decision tickets with implementation cards. The delivery tickets created after Wayfinder remain in the normal six-column Kanban.
-
-### 2.5 Labels we should not add by default
+### 2.4 Labels we should not add by default
 
 The proposal does not add:
 
 - `in-progress`, `in-review`, `testing`, or `done` labels — the board already represents progress.
 - `waiting-for-human` — use a specific wait reason, such as `needs-info` or the proposed `needs-approval`.
-- `blocked` — use native parent/child and blocking relationships where supported. The relationship explains what blocks the work.
+- `blocked` — use native dependency relationships where supported. The relationship explains what blocks the work.
 - Separate labels for each agent/Run profile — those are execution details, not work classification.
 
 Additional labels such as priority, component, or team should be agreed separately and only when there is a concrete use for them.
@@ -287,28 +220,25 @@ There is no rule that maps a handoff label to one specific board column. A human
 
 ## 5. Work-item decomposition and the board
 
-The Matt Pocock skills use several related but distinct tracker artifacts and workflows:
+The initial workflow should stay deliberately simple:
 
-- The original request captures the user's problem and discussion and enters normal triage.
-- `/wayfinder` is an optional planning workflow for a large or uncertain effort. It creates a parent map issue and child decision issues; these clarify the route to a destination but do not implement it.
-- `/to-spec` can publish a durable specification once the intended outcome is understood.
-- `/to-tickets` can split that specification into child issues representing complete, independently verifiable vertical slices.
+- The original request captures the user's problem and enters normal triage.
+- Clarification and planning produce an agreed scope/specification.
+- When the work needs to be split, create delivery issues representing complete, independently verifiable vertical slices.
 - Blocking relationships form a delivery task graph. A ticket is available when all of its blockers are complete.
-- `/implement-spec` works the ready frontier of that delivery graph; these implementation tickets are not Wayfinder decision tickets.
+- The implementation workflow works on ready tickets; each ticket has explicit acceptance criteria.
 
-| Artifact | What it represents | Typical label / relationship |
+| Artifact | What it represents | Typical relationship |
 |---|---|---|
-| Original request | The user's initial problem or desired outcome | Ordinary category and current next-action labels |
-| Wayfinder map | Shared index of the destination, decisions, and remaining uncertainty | Parent GitHub Issue labelled `wayfinder:map` |
-| Wayfinder decision ticket | One research, prototype, human decision, or prerequisite needed to clarify the route | Child GitHub Issue with exactly one `wayfinder:<type>` label |
-| Specification | Agreed description of the intended result | Published by `/to-spec`, when useful |
+| Original request | The user's initial problem or desired outcome | Ordinary tracker issue with category and next-action labels |
+| Specification | Agreed description of the intended result | Linked to the original request and delivery issues |
 | Delivery ticket | A vertical slice of implementation with explicit acceptance criteria and blockers | Ordinary tracker issue with normal category/next-action labels |
 | Orchestrator Task | A unit of work scheduled and tracked by the control plane | Internal Task status |
 | Run | One execution attempt for an Orchestrator Task | Internal Run status |
 
-A Wayfinder child issue and a `/to-tickets` delivery issue are both GitHub Issues, but they serve different purposes. A Wayfinder issue asks or investigates **what must be decided before the destination is clear**. A delivery issue describes **a slice of work to build after the destination is clear**. They should not be mixed into one execution queue.
+The original request/specification and delivery issues are all ordinary work items, but they serve different purposes. The original request captures the overall outcome; delivery issues describe independently verifiable pieces of work. They should not be confused with Orchestrator Tasks or Runs, which are internal execution records.
 
-**Board proposal:** delivery issues appear in the normal six-column Kanban. Wayfinder map/decision issues appear in a separate planning view in the same GitHub Project, filtered by `wayfinder:*` labels. They remain linked to one another through parent/sub-issue and blocking relationships.
+**Board proposal:** the delivery issues appear in the normal six-column Kanban. Whether the original request/specification should also appear as a card remains an open question.
 
 ## 6. Provider independence
 
@@ -337,16 +267,11 @@ This PR intentionally asks for agreement instead of implementing the model. The 
 7. **Done policy:** Does Done require acceptance criteria satisfied and the PR/MR merged (where applicable), or is successful verification sufficient even before merge?
 8. **Cancelled and wontfix:** Keep both out of the active six-column board, with `wontfix` remaining a tracker disposition and `cancelled` remaining a Workflow lifecycle status?
 
-9. **Wayfinder adoption:** Use Wayfinder only for efforts whose destination or decision path is too large/uncertain for one planning session, rather than forcing every request through a map?
-10. **Wayfinder board visibility:** Is a separate Wayfinder planning view inside the same GitHub Project the right approach, with Wayfinder items excluded from the delivery Kanban view?
-
 ## References
 
 - [Matt Pocock — Triage skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/triage/SKILL.md)
 - [Matt Pocock — Agent Brief conventions](https://github.com/mattpocock/skills/blob/main/skills/engineering/triage/AGENT-BRIEF.md)
 - [Matt Pocock — To Tickets](https://github.com/mattpocock/skills/blob/main/skills/engineering/to-tickets/SKILL.md)
 - [Matt Pocock — To Spec](https://github.com/mattpocock/skills/blob/main/skills/engineering/to-spec/SKILL.md)
-- [Matt Pocock — Implement Spec](https://github.com/mattpocock/skills/blob/main/skills/engineering/implement-spec/SKILL.md)
-- [Matt Pocock — Wayfinder](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md)
 - [Matt Pocock — GitHub tracker mapping](https://github.com/mattpocock/skills/blob/main/skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md)
 - [Matt Pocock — Triage label mapping](https://github.com/mattpocock/skills/blob/main/skills/engineering/setup-matt-pocock-skills/triage-labels.md)
