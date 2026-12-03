@@ -182,7 +182,7 @@ Therefore, code review is part of the implementation Skill's completion procedur
 
 - **Triage** is for incoming work that arrived independently of this agent-led process. It is not a mandatory stage and is not run over tickets produced by to-tickets.
 - **Retro** is an optional retrospective on an agent session, used to propose improvements to the agent environment and repository guardrails. It is not a mandatory step for every issue.
-- **Plan** is not a required stage in this proposed lifecycle. The agreed specification and, when needed, the approved ticket breakdown provide the inputs for implementation.
+The specification and, when needed, the approved ticket breakdown provide the inputs for implementation.
 
 ## 5. Durable work context
 
@@ -202,11 +202,10 @@ The durable context should live in existing project artifacts:
 
 A resumed execution may reuse an agent session where configured, but correctness must not depend on hidden session memory. After a restart, the agent must be able to reconstruct the relevant state from the work item, repository, PR, and recorded artifacts.
 
-No new opaque WorkflowContext entity or serialized conversation snapshot is proposed.
 
-## 6. Events and declarative configuration
+## 6. External event configuration
 
-Keep declarative configuration, but narrow its responsibility.
+Declarative configuration defines which external events wake the agent; it does not define the development lifecycle.
 
 Configuration should declare **which external events wake the agent**, for example:
 
@@ -294,7 +293,7 @@ The selected Skills should be pinned and packaged with the deployed agent rather
 2. **Trigger contract:** which external events wake the agent, which are configurable, and which user/label changes require actor authorization?
 3. **Work-item structure:** store the specification on the root issue or as a separate linked item; represent delivery tickets as GitHub sub-issues with native blocking relationships.
 4. **Agent execution boundaries:** one active agent execution per work item initially, with each delivery ticket implemented in a fresh Run; decide later whether independent unblocked tickets may execute concurrently.
-5. **Human handoffs:** define when the agent applies each next-action label and how replies, approvals, and manual actions resume work. Keep the agreed one-current-label rule.
+5. **Human handoffs:** define when the agent applies each next-action label and how replies, approvals, and manual actions resume work. An item can have only one current next-action label; replace it when the required response or responsible actor changes.
 6. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require a separate acceptance-testing or manual-approval step.
 7. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially nested Skill invocation and code-review sub-agents.
 
