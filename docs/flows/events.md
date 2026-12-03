@@ -58,6 +58,7 @@ flow in `waiting_for_human`; the matching user event (`@bot /resume` command /
 | `env_issue_reported` | `report_env_issue` | `waiting_for_human` |
 | `criteria_clarification_requested` | `request_criteria_clarification` | `waiting_for_human`, routes the answer to the Planner |
 | `tests_passed` | `report_tests_passed` | manual acceptance policy check |
+| `progress_reported` | `report_progress` | sets the Status label from the fixed vocabulary and publishes the note (when present) as a short comment; unknown statuses are logged, never published |
 
 ## Publication events (Orchestrator → Publisher)
 
@@ -70,9 +71,12 @@ key, riding the root item's stream.
 | `publish_comment` | plan, bug report, notification — an issue/PR comment |
 | `publish_pr` | PR create/update |
 | `publish_review` | review outcome: approve / request changes |
+| `publish_label` | one Status label mutation (fixed vocabulary): add or remove |
 | `publish_board_move` | Projects v2 card status |
 
-Labels are never written — AI-scope labels are read-only triggers.
+The only label writes are Status labels from the fixed vocabulary (plus the `awaiting-user`
+overlay applied on waiting_for_human and removed on /resume); AI-scope trigger labels are
+read-only — adding one is a human act.
 
 ## Run lifecycle events
 

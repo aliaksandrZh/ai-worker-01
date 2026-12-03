@@ -111,6 +111,15 @@
         { "name": "summary", "type": "string", "required": true }
       ]
     },
+    "report_progress": {
+      "carrier": "communication",
+      "kind": "ack",
+      "description": "Report where the work stands before a state transition: the Orchestrator sets the Status label on the issue from the fixed vocabulary (grilling / writing-spec / implementing / delivered) and publishes the note (when present) as a short comment. The status must be one of the vocabulary values — you never invent labels. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "fields": [
+        { "name": "status", "type": "string", "required": true },
+        { "name": "note", "type": "string", "required": false }
+      ]
+    },
     "report_completion": {
       "carrier": "communication",
       "kind": "completion",

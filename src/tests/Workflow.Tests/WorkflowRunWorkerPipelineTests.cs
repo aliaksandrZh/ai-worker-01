@@ -1044,6 +1044,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         public ConcurrentQueue<PublishComment> Comments { get; } = new();
         public ConcurrentQueue<PublishPr> PullRequests { get; } = new();
+        public ConcurrentQueue<PublishLabel> Labels { get; } = new();
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
         {
@@ -1055,6 +1056,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         {
             PullRequests.Enqueue(evt);
             return Task.FromResult(456L);
+        }
+
+        public Task<long> SetLabelAsync(PublishLabel evt, CancellationToken ct)
+        {
+            Labels.Enqueue(evt);
+            return Task.FromResult(0L);
         }
     }
 

@@ -14,6 +14,9 @@ public interface IGithubWriteApi
 
     /// <summary>Creates (or updates, when the PR already exists) the pull request.</summary>
     Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct);
+
+    /// <summary>Adds or removes one Status label on the issue; returns no artifact id.</summary>
+    Task<long> SetLabelAsync(PublishLabel evt, CancellationToken ct);
 }
 
 /// <summary>

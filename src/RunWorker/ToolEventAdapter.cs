@@ -223,6 +223,20 @@ public static class ToolEventAdapter
                 var (owner, repo, item) = Envelope(entry);
                 return new TestsPassed { Owner = owner, Repo = repo, ItemNumber = item, Summary = p.Summary };
             },
+            ["report_progress"] = (args, entry) =>
+            {
+                var p = Payload<ProgressPayload>(args);
+                var (owner, repo, item) = Envelope(entry);
+                return new ProgressReported
+                {
+                    Owner = owner,
+                    Repo = repo,
+                    ItemNumber = item,
+                    RunId = entry.RunId,
+                    Status = p.Status,
+                    Note = p.Note,
+                };
+            },
             ["submit_pr_description"] = (args, entry) =>
             {
                 var p = Payload<PrDescription>(args);

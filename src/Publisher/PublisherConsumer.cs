@@ -18,7 +18,7 @@ public sealed class PublisherConsumer(
 {
     public Type[] Consumes { get; } =
     [
-        typeof(PublishComment), typeof(PublishPr)
+        typeof(PublishComment), typeof(PublishPr), typeof(PublishLabel)
     ];
 
     public string Name => "Publisher";
@@ -30,6 +30,11 @@ public sealed class PublisherConsumer(
             case PublishComment comment:
                 await PublishOnceAsync(comment, comment.IdempotencyKey,
                     () => github.CreateCommentAsync(comment, ct), causationId, ct);
+                break;
+
+            case PublishLabel label:
+                await PublishOnceAsync(label, label.IdempotencyKey,
+                    () => github.SetLabelAsync(label, ct), causationId, ct);
                 break;
 
             case PublishPr pr:

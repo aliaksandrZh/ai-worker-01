@@ -10,8 +10,9 @@ namespace PiAgent.Events.Tests;
 
 /// <summary>
 /// The publication consumer (docs/publisher.md): key-once, transient → redelivery,
-/// permanent → poison (straight to dead-letter), no label writes. Against the real
-/// Postgres marker store.
+/// permanent → poison (straight to dead-letter). Status labels are written through the
+/// same key-once guard: exactly one write under redelivery, none for unrelated events.
+/// Against the real Postgres marker store.
 /// </summary>
 [Collection("PostgresLog")]
 public sealed class PublisherTests : IAsyncLifetime
@@ -20,6 +21,7 @@ public sealed class PublisherTests : IAsyncLifetime
     {
         public List<PublishComment> Comments { get; } = [];
         public List<PublishPr> Prs { get; } = [];
+        public List<PublishLabel> Labels { get; } = [];
         public GithubExceptionKind FailWith { get; set; } = GithubExceptionKind.None;
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
@@ -31,6 +33,12 @@ public sealed class PublisherTests : IAsyncLifetime
         public Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
         {
             Prs.Add(evt);
+            return FailOrReturnAsync();
+        }
+
+        public Task<long> SetLabelAsync(PublishLabel evt, CancellationToken ct)
+        {
+            Labels.Add(evt);
             return FailOrReturnAsync();
         }
 
@@ -221,6 +229,38 @@ public sealed class PublisherTests : IAsyncLifetime
                 Owner: "o", Repo: "r", ItemNumber: 27, Cause: "gone",
                 WorkflowId: 2, RunId: 7,
             });
+    }
+
+    [Fact]
+    public async Task A_label_is_written_exactly_once_under_redelivery()
+    {
+        var label = new PublishLabel
+        {
+            Owner = "o",
+            Repo = "r",
+            EntityNumber = 1,
+            WorkflowId = 2,
+            RunId = 7,
+            IdempotencyKey = "label:2:7:add:implementing",
+            Label = "implementing",
+            Remove = false,
+        };
+        await _publisher.HandleAsync(label, 1, 0, CancellationToken.None);
+        await _publisher.HandleAsync(label, 2, 0, CancellationToken.None); // redelivery
+
+        Assert.Single(_github.Labels);
+        Assert.Equal(["label:2:7:add:implementing"], await MarkerKeysAsync());
+    }
+
+    [Fact]
+    public async Task Unrelated_events_write_no_labels()
+    {
+        await _publisher.HandleAsync(new PublishComment
+        {
+            Owner = "o", Repo = "r", EntityNumber = 1, IdempotencyKey = "notification:1", Body = "n",
+        }, 1, 0, CancellationToken.None);
+
+        Assert.Empty(_github.Labels);
     }
 
     [Fact]
