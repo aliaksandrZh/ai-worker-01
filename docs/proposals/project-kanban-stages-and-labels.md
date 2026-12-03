@@ -110,10 +110,10 @@ These are separate concepts and must not be treated as interchangeable:
 
 - **Agent profile** defines the reusable agent configuration: model, tools, system instructions, and the available Skill bundle. The target model uses one general **Lifecycle Agent profile** for requirements discovery, specification, ticket decomposition, implementation, review, and verification. The same profile is reused across Runs; the Orchestrator does not select a different primary profile for each Skill.
 - **Sub-agents** are recommended for focused work that benefits from independent context, parallel execution, or a separate perspective (for example, standards review and specification review). The Lifecycle Agent delegates work where useful, evaluates the returned results, and retains responsibility for the overall task and its decisions. Sub-agents are not separate Workflow stages and are not required for every operation.
-- **Run** is one bounded execution of the Lifecycle Agent for a work item. A Run may involve several Skills; a Skill boundary does not by itself require a new Run. A Workflow may span one Run or multiple Runs. The exact policy for deciding when to split continuous work into another Run is described below as a design proposal and remains to be finalized.
+- **Run** is one bounded execution of the Lifecycle Agent for one Work Item's Workflow. Each Issue has its own Workflow, including a parent Issue and each Child Issue. A Run may involve several Skills; a Skill boundary does not by itself require a new Run. A Workflow may span one Run or multiple Runs.
 - **Container** is the isolated runtime environment for a Run. The Run Worker starts and supervises it; it is not a long-lived container expected to remain active throughout the work item's entire lifecycle. The container is terminated when the Run ends.
 - **Skill** is a set of text instructions (typically a `SKILL.md` file) that tells the agent how to approach a kind of work. A Skill is not an agent, executable process, or independently running activity. The agent reads and applies the relevant instructions; the Orchestrator does not start Skills.
-- **Lifecycle** is the progression of a work item across multiple Runs and external events. Different Runs may use the same agent profile, but correctness must not depend on sharing a container or hidden in-memory session state.
+- **Workflow** is the execution lifecycle for exactly one Work Item (one GitHub Issue in V1). A parent Issue and each Child Issue therefore have separate Workflows. A Workflow may span multiple Runs. Different Workflows may have active Runs concurrently; within one Workflow, at most one primary Run may be active. Different Workflows may share the same agent profile, but correctness must not depend on sharing a container or hidden in-memory session state.
 
 A small change may be clarified, specified, implemented, and reviewed within one Run when those actions form a coherent execution and do not require waiting for an external response or a fresh execution boundary. A human response, a separate delivery ticket, or a need for a clean independent context may require another Run. Each delivery ticket is implemented in a fresh Run. A later Run reconstructs the necessary context from the issue, comments, repository documentation, tickets, PRs, and other durable artifacts. Session reuse may be an optimization, but it must not be required for correctness.
 
@@ -141,11 +141,7 @@ Use a continuous-work model with explicit Run boundaries. The Lifecycle Agent de
 
 Do not use a fixed rule such as one Skill per Run. Prefer to keep work in the same Run when the next actions are a coherent continuation, use the same checkout and relevant context, do not require an external response, and fit within the configured execution budget.
 
-A new Run may be appropriate:
-
-- when work is handed off and must wait for a human response or decision;
-- for a separate, independently executable delivery task;
-- when a separate externally-triggered execution is needed for a delivery ticket or another unit of work. For focused work that only needs an independent context, the Lifecycle Agent can use a sub-agent instead of requesting another primary Run.
+A new primary Run starts only in response to a configured external event for that Work Item. A handoff that requires a human response settles the current Run; a later qualifying external event (such as an authorized reply or an explicit command) may start another Run. For focused work that only needs an independent context or parallel execution, the Lifecycle Agent uses a sub-agent rather than requesting another primary Run.
 
 The agent should not split work solely because one Skill ends and another begins. Sub-agents are the preferred first option for focused independent analysis within a Run; a new primary Run is appropriate when a separate execution boundary is actually needed.
 
@@ -154,8 +150,8 @@ The agent should not split work solely because one Skill ends and another begins
 - Validate that an incoming event is eligible for the relevant work item.
 - Enforce author permissions and other authorization rules.
 - Deduplicate events and agent actions.
-- Enforce execution limits and prevent conflicting Runs within the same Workflow.
-- For a configured event on a Child Issue, use the parent Work Item reference carried by GithubSync to associate the event with the parent Workflow and emit the event for that Workflow. This is only event correlation/routing: the Orchestrator does not inspect parent/sub-issue graphs or issue dependencies, determine whether a Child Issue is blocked or unblocked, calculate the frontier, or choose a Child Issue for implementation. Closing a Child Issue emits an event for the parent Workflow; it does not close that Workflow.
+- Enforce execution limits and allow at most one active primary Run per Workflow. Since each Issue has its own Workflow, Runs for different Issues may execute concurrently.
+- Route a qualifying event for an Issue to that Issue's Workflow. When a Child Issue is closed, also emit the corresponding event for its parent Issue's Workflow. This routing does not make the Child Issue part of the parent's Workflow. The Orchestrator does not inspect parent/sub-issue graphs or issue dependencies, determine whether a Child Issue is blocked or unblocked, calculate the frontier, or choose a Child Issue for implementation. Closing a Child Issue does not close its parent Issue or parent Workflow.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
 - Validate the Lifecycle Agent's runtime communication operations (completion and handoff) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
@@ -175,7 +171,7 @@ In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and w
 
 The event that wakes the agent and the context the agent needs to do its work are different things.
 
-- The **trigger event** explains why this Run was scheduled. It identifies the event type, source event ID(s), and the affected resource.
+- A **qualifying trigger event** is an explicitly configured event that is allowed to wake the Lifecycle Agent, such as a supported command or a relevant lifecycle event. Detecting or receiving a GitHub change does not by itself make it a trigger.
 - **Run input** carries internal correlation IDs and pointers to the relevant Work Item, related resources, and checkout revision. It is not a preassembled copy of the entire Workflow context.
 - The **agent retrieves working context** through `gh` and repository tools: current Issue and discussion, specification, delivery tickets and dependencies, PR and review data, repository documentation, and source code as needed.
 
@@ -197,24 +193,24 @@ The proposed provider-neutral Run input should contain:
 
 The exact JSON schema and the read mechanism for event details remain to be designed. The Run input must not contain a preselected Skill, development stage, or instruction such as "run implement"; selecting the action belongs to the Lifecycle Agent.
 
-### Duplicate delivery and events received during an active Run
+### Event handling, Run admission, and concurrency
 
-The EventLog provides at-least-once delivery. Its event-ID deduplication prevents the same detected source event from being appended more than once, but it does not by itself guarantee that replaying an admitted event cannot create a second Run. Run scheduling therefore needs its own idempotency boundary: persist the source event-to-scheduled-Run relationship atomically with the scheduling state, and enforce uniqueness so redelivery returns the existing result rather than creating another Run.
+EventLog is the only durable event storage and retains its existing delivery, ordering, redelivery, and deduplication guarantees. Orchestration must also be idempotent: redelivery of the same qualifying source event must not create duplicate Runs.
 
-Initially, allow no more than one active Lifecycle Agent Run per Workflow, even when that Workflow contains multiple Work Items. EventLog is the only durable storage for events, including events that arrive while a Workflow has an active Run. No separate pending-events table, queue, repository, or Workflow snapshot is introduced. How delivery/consumption of events is coordinated with the one-active-Run-per-Workflow constraint remains to be designed; this proposal does not prescribe `not_before`, a defer operation, or any other queue mechanism.
+A Workflow belongs to exactly one Work Item (one Issue in V1). The concurrency limit is one active primary Run per Workflow, not one Run across a parent Issue and all its Child Issues. Runs for different Issues may execute concurrently. GitHub `Blocked by` relationships express work dependencies; the Lifecycle Agent checks those relationships and decides whether a Child Issue is ready to work on. The Orchestrator does not inspect blockers or serialize otherwise independent Child Issue Workflows.
 
-A configured event on a Child Issue results in an event for the parent Workflow. The Orchestrator only associates/emits the event for that Workflow; it does not inspect GitHub's parent/child graph or blocking relationships, determine whether the Child Issue is ready, calculate the frontier, or choose a Child Issue. The mechanism by which the parent Workflow reference is made available is not specified here.
+Only explicitly configured events wake the Lifecycle Agent. Ordinary Issue edits (including title/body changes, comments, and routine label changes) are not wake-up triggers and require no action. While a Run is active for an Issue, ordinary changes to that Issue do not interrupt the Run, start another Run, or create deferred work. The current Run continues. There is no pending-event store, deferred-message mechanism, or later replay of ordinary changes.
 
-Examples of configured trigger events received during an active Run:
+Explicit control commands such as `cancel` or `stop` are handled by their command semantics. Issue closure is a separate lifecycle event and is handled explicitly. When a Child Issue closes, its closure event is routed to the parent Issue's Workflow as well; the parent agent can then inspect the current child-issue graph and decide what to do. This does not close the parent Workflow. A qualifying event for a Child Issue otherwise belongs to that Child Issue's own Workflow, not the parent Workflow.
 
-| Event | Recommended handling |
+| Incoming change/event | Handling |
 |---|---|
-| An authorized user replies to an outstanding clarification question | Persist the event; process the reply in a subsequent Run after the active Run settles. |
-| A configured label or Project Board field changes | Persist the event; the subsequent Run reads the current Work Item and Board state. |
-| A linked PR is updated or receives a review | Persist the event and its PR reference; process it in a subsequent Run after the active Run settles. |
-| A Child Issue is closed | Route the event to its parent Workflow and persist it as a pending trigger; after the active Run settles, the Lifecycle Agent reads the current tickets and decides what to do next. |
+| Ordinary comment, Issue text/title edit, or routine label change | No agent action; do not queue or defer it, including while a Run is active |
+| Explicit supported command such as `cancel` or `stop` | Execute the command's defined control behavior |
+| Issue closed | Execute the configured closure behavior; for a Child Issue, also notify the parent Workflow |
+| Explicitly configured wake-up event for an Issue | Admit it to that Issue's Workflow, subject to the one-active-Run-per-Workflow limit and event idempotency |
 
-Do not start parallel Runs for different Work Items belonging to the same Workflow. This is a proposed queueing policy, not a claim that the current implementation already has a pending-trigger store. The exact pending-trigger persistence and scheduling mechanics remain to be designed.
+No `not_before`, `Defer`, pending-trigger persistence, or separate event queue is part of this design.
 
 ## 4. Proposed development lifecycle
 
@@ -358,10 +354,10 @@ Configuration should declare **which external events wake the agent**, for examp
 - A new work item is created in a configured repository or project.
 - An authorized user posts a supported command or replies to an outstanding question.
 - A configured label or Project Board field changes.
-- A Child Issue is closed; the event wakes the parent Workflow, not a separate Workflow for the Child Issue.
+- A Child Issue is closed; its own closure is handled and the parent Workflow is also notified.
 - A linked PR is updated or receives a review.
 
-A matched trigger starts an agent turn with the event and references to the affected work item. It does **not** prescribe a particular Skill or Task Type. The agent decides what to do after inspecting the current state.
+A matched qualifying trigger starts an agent turn for the affected Issue's Workflow. Ordinary changes that are not configured triggers do not start an agent turn. A Child Issue closure additionally notifies the parent Issue's Workflow. A trigger does **not** prescribe a particular Skill or Task Type; the agent decides what to do after inspecting the current state.
 
 The configuration should therefore not contain a workflow graph with internal transitions, guards, or a fixed list of next-stage actions. A genuinely new external event source or filter may require code support; composing supported trigger conditions should be configuration.
 
@@ -398,7 +394,7 @@ Keep these as separate provider capabilities.
 
 The original request and the delivery tickets are tracker work items. Workflow, Task, and Run remain internal execution records; they must not be confused with the ticket graph.
 
-The Lifecycle Agent uses the selected `to-tickets` Skill and GitHub issue-tracker instruction to create and inspect native Parent / Sub-issue and blocking relationships. Those relationships remain in GitHub as the source of truth. The Orchestrator does not interpret them: it does not inspect blockers, calculate which tickets are unblocked, or select the next ticket. For a configured Child Issue event, GithubSync supplies its parent reference and the Orchestrator only routes/emits that event for the parent Workflow.
+The Lifecycle Agent uses the selected `to-tickets` Skill and GitHub issue-tracker instruction to create and inspect native Parent / Sub-issue and blocking relationships. Those relationships remain in GitHub as the source of truth. Each Issue, including every Child Issue, has its own Workflow. The Orchestrator does not interpret dependency relationships: it does not inspect blockers, calculate which tickets are unblocked, or select the next ticket. A Child Issue closure additionally emits an event for the parent Issue's Workflow; other qualifying Child Issue events are routed to the Child Issue's own Workflow.
 
 ### Board proposal
 
@@ -484,21 +480,19 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 1. **Agent ownership:** use one general Lifecycle Agent profile with a shared Skill bundle for requirements discovery, specification, ticket decomposition, implementation, review, and verification. Do not create a separate primary profile or Orchestrator Task Type for every Skill.
 2. **Sub-agents:** recommend sub-agents for focused independent work, parallel analysis, and additional review perspectives. They are supporting executions delegated by the Lifecycle Agent, not mandatory Workflow stages.
 3. **Skill semantics:** a Skill is a text instruction set (typically `SKILL.md`), not an agent, process, or independently executing activity. The Lifecycle Agent reads and applies the relevant instructions.
-4. **Run/Skill relationship and splitting policy:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow may span one or multiple Runs. Use a continuous-work model with explicit Run boundaries: the Lifecycle Agent decides when the current part of the work is complete and whether another Run is needed. Boundaries are not tied to fixed Workflow stages, Skills, or Task Types. A new Run may be appropriate for a human handoff, a separate independently executable task, a clean execution context, or an explicit follow-up request from the Lifecycle Agent.
+4. **Run/Skill relationship and splitting policy:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow belongs to one Work Item and may span one or multiple Runs. A new primary Run starts only in response to a qualifying configured external event; the Lifecycle Agent cannot request a follow-up primary Run. Human handoffs settle the current Run and wait for a later qualifying external event. Sub-agents are used for delegated work, parallel analysis, or an independent context within the current primary Run.
 5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
-8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Workflow, including when it contains multiple Work Items. Events for any Work Item in that Workflow are durably retained as pending triggers and considered after the active Run settles.
-9. **Child Issue event routing:** a configured event on a Child Issue results in an event for the parent Workflow. The Orchestrator only associates/emits the event for that Workflow; it does not inspect the parent/child graph or blocking dependencies, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. The mechanism by which the parent Workflow reference is made available is not specified here. Closing a Child Issue does not close the parent Workflow.
-10. **Event storage:** EventLog is the only durable storage for events. There is no separate pending-events table, queue, repository, or Workflow snapshot. The mechanism for coordinating event processing with an active Run is not decided by this constraint.
+8. **Workflow ownership and concurrency:** each Work Item/Issue has its own Workflow. Allow no more than one active primary Run per Workflow. Different Issues, including a parent Issue and its Child Issues, may have active Runs concurrently. GitHub `Blocked by` relationships are checked by the Lifecycle Agent and do not cause the Orchestrator to serialize separate Workflows.
+9. **Child Issue event routing:** qualifying events on a Child Issue are routed to that Child Issue's own Workflow. Closing a Child Issue additionally emits a closure event for the parent Issue's Workflow. The Orchestrator does not inspect parent/child relationships to evaluate blockers, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Issue or its Workflow.
+10. **Event handling:** EventLog remains the only durable event storage. Ordinary Issue changes that are not explicitly configured triggers require no agent action and are not queued or deferred. They do not interrupt an active Run. Explicit control commands and Issue closure are handled according to their defined semantics. Event redelivery and Run admission remain idempotent.
 11. **Primary Run initiation:** only configured external events can initiate a new primary Lifecycle Agent Run. The Lifecycle Agent cannot request a follow-up primary Run. The agent uses sub-agents for delegated work that needs an independent context or parallel execution; these do not create additional primary Runs for the Workflow.
 12. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
 
-1. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
 2. **V2 Work Tracker abstraction:** consider introducing a provider-neutral Work Tracker tool/API layer if GitLab support or stronger centralized write controls justify it. This is not required for V1; V1 uses direct `gh` from the Lifecycle Agent.
-3. **Pending-event policy:** EventLog is the only durable storage; no separate pending-event storage is introduced. Decide how event delivery/consumption is coordinated while a Workflow has an active Run, how multiple events for one Workflow are handled afterwards (separate Runs versus one Run responding to multiple events), which event types may be coalesced, and whether any event types invalidate/interrupt a running execution. No specific queue mechanism (`not_before`, defer, or otherwise) has been selected.
 4. **Run input schema:** finalize provider-neutral identifiers for root/current Work Items, event references, immutable trigger facts, related PR/ticket references, checkout branch/ref and starting SHA. Avoid embedding full source objects or a preassembled Workflow context.
 5. **Work-item structure:** decide whether the specification lives on the root Issue or as a separate linked artifact; confirm provider-neutral representation of child delivery tickets and blocking dependencies.
 6. **Human handoffs and labels:** define how replies, approvals, and manual actions resume work and which next-action label applies. Retain the rule that exactly one current next-action label may be present.
