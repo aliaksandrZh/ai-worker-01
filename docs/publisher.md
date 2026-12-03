@@ -12,9 +12,11 @@ Consumed (emitted only by the Orchestrator and the notification emitter):
 | `publish_comment` | `plan` / `bug` / `notification` | plan comments, bug reports, system notifications — an issue or PR comment |
 | `publish_pr` | `create` / `update` | PR creation after an `implement` Run; PR update on further rounds |
 | `publish_review` | `submit` | review outcome: approve / request changes + inline comments |
-| `publish_board_move` | — | Projects v2 card status (GraphQL option-id resolution inside) |
+| `publish_label` | `add` / `remove` | one Status label mutation (fixed vocabulary, T2): `add` posts the label, `remove` deletes it |
 
-**No label writes.** AI-scope labels are read-only triggers; adding one is a human act.
+**Label writes are Status labels only.** The fixed status vocabulary (`grilling` / `writing-spec` /
+`implementing` / `delivered`, plus the `awaiting-user` overlay) is the one label set the Publisher
+writes; AI-scope trigger labels stay read-only — adding one is a human act.
 
 ## Idempotency key
 
@@ -62,8 +64,8 @@ it is best-effort (a dead-lettered notification is recorded, not re-notified).
    appear on GitHub in event order, consistent with orchestration, with no extra
    coordination.
 3. **Key-once.** Same key → at most one publication, regardless of redelivery count.
-4. **No label writes.** The Publisher cannot add, set or remove labels; the interface
-   has no such kind.
+4. **Status-label writes only.** The Publisher's label surface is the fixed status vocabulary
+   (and the awaiting-user overlay); AI-scope trigger labels are never written.
 5. **Emission is Orchestrator-only.** Agents never emit `publish_*`; their tool calls
    reach the Orchestrator as tool events, which decide and emit.
 

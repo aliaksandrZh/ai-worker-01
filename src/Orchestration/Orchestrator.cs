@@ -127,7 +127,7 @@ public sealed class Orchestrator(
         if (evt.Branch is null)
         {
             // no git facts — the head branch to publish is unknown; the delivery needs a human
-            await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
+            await ParkForHumanAsync(workflow, runId, uow, ct);
             await NotifyAsync(workflow,
                 $"run {runId} completed without git facts (branch) — cannot publish PR", uow, ct, evt);
             await uow.Events.CommitAsync(ct);
@@ -196,7 +196,7 @@ public sealed class Orchestrator(
         }
         else
         {
-            await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
+            await ParkForHumanAsync(workflow, runId, uow, ct);
             if (IsImageMissingCause(evt.Cause))
             {
                 logger.LogWarning("workflow {workflow} parked silently after {attempts} attempts: {cause}",
@@ -245,6 +245,71 @@ public sealed class Orchestrator(
         await uow.Events.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// report_progress (GLOSSARY "Progress report"): the Status label is set from the fixed
+    /// vocabulary — the switch removes the other vocabulary labels, so the issue shows one
+    /// current status — and the note, when present, is published as a short comment. The
+    /// agent never invents labels: an unknown status is logged and dropped, never published.
+    /// </summary>
+    public async Task HandleProgressReportedAsync(ProgressReported evt, long causationId, CancellationToken ct)
+    {
+        await using var uow = await state.Factory.BeginAsync(causationId, ct);
+        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
+        if (workflow is not null)
+        {
+            if (!Options.StatusLabels.Contains(evt.Status, StringComparer.Ordinal))
+            {
+                logger.LogWarning("progress report on {item}: unknown status '{status}' — not published",
+                    workflow.Item.Key, evt.Status);
+            }
+            else
+            {
+                var key = $"label:{workflow.Id}:{evt.RunId}";
+                foreach (var label in Options.StatusLabels)
+                {
+                    if (label == evt.Status) continue;
+                    await log.AppendAsync(new PublishLabel
+                    {
+                        Owner = evt.Owner,
+                        Repo = evt.Repo,
+                        EntityNumber = evt.ItemNumber,
+                        WorkflowId = workflow.Id,
+                        RunId = evt.RunId,
+                        IdempotencyKey = $"{key}:remove:{label}",
+                        Label = label,
+                        Remove = true,
+                    }, uow.Events, ct);
+                }
+
+                await log.AppendAsync(new PublishLabel
+                {
+                    Owner = evt.Owner,
+                    Repo = evt.Repo,
+                    EntityNumber = evt.ItemNumber,
+                    WorkflowId = workflow.Id,
+                    RunId = evt.RunId,
+                    IdempotencyKey = $"{key}:add:{evt.Status}",
+                    Label = evt.Status,
+                    Remove = false,
+                }, uow.Events, ct);
+
+                if (evt.Note is { } note)
+                    await log.AppendAsync(new PublishComment
+                    {
+                        Owner = evt.Owner,
+                        Repo = evt.Repo,
+                        EntityNumber = evt.ItemNumber,
+                        WorkflowId = workflow.Id,
+                        RunId = evt.RunId,
+                        IdempotencyKey = $"progress:{workflow.Id}:{evt.RunId}:{Sha256(note)}",
+                        Body = note,
+                    }, uow.Events, ct);
+            }
+        }
+
+        await uow.Events.CommitAsync(ct);
+    }
+
     // artifacts of the deleted stages (save_plan, submit_requirements, report_bug,
     // report_tests_passed, submit_review_comments): their tools stay in the manifest until
     // the tool trim, so the events are delivered and acked — they route nowhere.
@@ -274,7 +339,7 @@ public sealed class Orchestrator(
         var workflow = await state.FindWorkflowAsync(item, uow, ct);
         if (workflow is not null)
         {
-            await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
+            await ParkForHumanAsync(workflow, runId, uow, ct);
 
             if (runId is > 0)
                 await RequestStopAsync(runId.Value, workflow, uow, ct);
@@ -332,7 +397,7 @@ public sealed class Orchestrator(
         var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
         if (workflow is not null && workflow.Status is WorkflowStatuses.Working or WorkflowStatuses.Delivered)
         {
-            await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
+            await ParkForHumanAsync(workflow, null, uow, ct);
             await NotifyAsync(workflow,
                 $"PR publication failed permanently: {evt.Cause} — the workflow needs a human", uow, ct, evt);
         }
@@ -416,6 +481,23 @@ public sealed class Orchestrator(
             Input = input,
             Secrets = SecretsFor(input.Profile),
         }, uow.Events, ct);
+
+        if (resume)
+        {
+            // the release from waiting_for_human removes the awaiting-user overlay: the
+            // status label the handoff overlaid shows again (T2)
+            await log.AppendAsync(new PublishLabel
+            {
+                Owner = workflow.Owner,
+                Repo = workflow.Repo,
+                EntityNumber = workflow.ItemNumber,
+                WorkflowId = workflow.Id,
+                RunId = runId,
+                IdempotencyKey = $"label:{workflow.Id}:{runId}:remove:{Options.AwaitingUserLabel}",
+                Label = Options.AwaitingUserLabel,
+                Remove = true,
+            }, uow.Events, ct);
+        }
     }
 
     /// <summary>The profile's secret NAMES (config plane profile_secrets) for run_scheduled.</summary>
@@ -455,6 +537,26 @@ public sealed class Orchestrator(
                 attempts++;
         }
         return attempts;
+    }
+
+    /// <summary>
+    /// Parking for a human (GLOSSARY "Waiting for Human"): the Workflow status plus the
+    /// awaiting-user overlay label, which stays until /resume removes it (T2).
+    /// </summary>
+    private async Task ParkForHumanAsync(WorkflowRow workflow, long? runId, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
+        await log.AppendAsync(new PublishLabel
+        {
+            Owner = workflow.Owner,
+            Repo = workflow.Repo,
+            EntityNumber = workflow.ItemNumber,
+            WorkflowId = workflow.Id,
+            RunId = runId,
+            IdempotencyKey = $"label:{workflow.Id}:{runId}:add:{Options.AwaitingUserLabel}",
+            Label = Options.AwaitingUserLabel,
+            Remove = false,
+        }, uow.Events, ct);
     }
 
     private async Task StopWorkflowAsync(WorkflowRow workflow, IOrchestrationUnitOfWork uow, CancellationToken ct)

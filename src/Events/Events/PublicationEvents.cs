@@ -41,6 +41,21 @@ public sealed record PrPublished : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
+/// <summary>
+/// A Status label write (GLOSSARY "Status label"): adding a fixed-vocabulary label or
+/// removing one (the awaiting-user overlay on resume, stale status labels on a switch).
+/// The write rides the same key-once guard as comments/PRs (docs/publisher.md).
+/// </summary>
+public sealed record PublishLabel : RepositoryEvent
+{
+    public required long EntityNumber { get; init; }
+    public required string IdempotencyKey { get; init; }
+    public required string Label { get; init; }
+    public required bool Remove { get; init; }
+
+    public override string StreamKey => new ItemRef(Owner, Repo, EntityNumber).Key;
+}
+
 public enum PublishPrKind
 {
     Create,

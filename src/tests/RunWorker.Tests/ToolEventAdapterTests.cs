@@ -100,6 +100,34 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Report_progress_maps_to_the_registered_ProgressReported_with_the_optional_note()
+    {
+        Assert.Contains(nameof(ProgressReported), EventRegistry.Types.Keys); // in the dictionary
+
+        await RegisterRun();
+        await DeliverToolAsync("report_progress",
+            """{"status":"implementing","note":"pushing the branch"}""");
+
+        var reported = Assert.Single((await _fx.AppendedAsync()).OfType<ProgressReported>());
+        Assert.Equal("implementing", reported.Status);
+        Assert.Equal("pushing the branch", reported.Note);
+        Assert.Equal(new ItemRef("o", "r", 1).Key, reported.StreamKey);
+        Assert.Equal(2, reported.WorkflowId);
+        Assert.Equal(7, reported.RunId);
+    }
+
+    [Fact]
+    public async Task Report_progress_without_a_note_carries_a_null_note()
+    {
+        await RegisterRun();
+        await DeliverToolAsync("report_progress", """{"status":"grilling"}""");
+
+        var reported = Assert.Single((await _fx.AppendedAsync()).OfType<ProgressReported>());
+        Assert.Equal("grilling", reported.Status);
+        Assert.Null(reported.Note);
+    }
+
+    [Fact]
     public async Task Submit_pr_description_maps_to_the_registered_PrDescriptionSubmitted()
     {
         Assert.Contains(nameof(PrDescriptionSubmitted), EventRegistry.Types.Keys); // in the dictionary
@@ -140,6 +168,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         """{"question":"q","context":"c"}""", nameof(CriteriaClarificationRequested))]
     [InlineData("report_tests_passed",
         """{"summary":"all green"}""", nameof(TestsPassed))]
+    [InlineData("report_progress",
+        """{"status":"writing-spec","note":"drafting"}""", nameof(ProgressReported))]
     public async Task Communication_tool_callbacks_translate_to_their_typed_events(
         string toolName, string argsJson, string expectedEventType)
     {
@@ -159,8 +189,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     [Fact]
     public void Map_covers_the_communication_carrier_of_the_tool_catalog()
     {
-        // the contract: agents/_runtime/tools.json carrier "communication" — thirteen names;
-        // twelve ride the map, report_completion is the Bridge's settle mandate (terminal route)
+        // the contract: agents/_runtime/tools.json carrier "communication" — fourteen names;
+        // thirteen ride the map, report_completion is the Bridge's settle mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
@@ -169,7 +199,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             .Select(t => t.Name)
             .ToHashSet();
 
-        Assert.Equal(13, documented.Count);
+        Assert.Equal(14, documented.Count);
         Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
     }
 
@@ -180,7 +210,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
                  {
                      "submit_requirements", "submit_specs", "save_plan", "request_clarification", "report_blocker", "submit_review_comments",
                      "request_decision", "report_bug", "report_env_issue", "request_criteria_clarification",
-                     "report_tests_passed", "submit_pr_description",
+                     "report_tests_passed", "submit_pr_description", "report_progress",
                  })
         {
             Assert.True(ToolEventAdapter.IsCommunicationTool(name), name);

@@ -120,6 +120,19 @@ public sealed record TestsPassed : RepositoryEvent
 }
 
 /// <summary>
+/// report_progress → the Orchestrator sets the Status label from the fixed vocabulary and
+/// publishes the note (when present) as a short comment (GLOSSARY "Progress report").
+/// </summary>
+public sealed record ProgressReported : RepositoryEvent
+{
+    public required long ItemNumber { get; init; }
+    public required string Status { get; init; }
+    public required string? Note { get; init; }
+
+    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
+}
+
+/// <summary>
 /// submit_pr_description → the Coder's PR title/body carrier (publication rule: the
 /// Orchestrator creates the PR after run_completed — a PR cannot exist before its head
 /// branch, so the number is known only for later updates).
@@ -218,4 +231,11 @@ public sealed record PrDescription
 public sealed record TestsSummary
 {
     public required string Summary { get; init; }
+}
+
+/// <summary>report_progress args (status from the fixed label vocabulary, optional note).</summary>
+public sealed record ProgressPayload
+{
+    public required string Status { get; init; }
+    public string? Note { get; init; }
 }

@@ -65,6 +65,35 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
         }
     }
 
+    /// <summary>
+    /// One atomic label mutation: add posts the label, remove deletes it. Deleting an
+    /// absent label answers 404 — the removal intent is already satisfied, so that exact
+    /// outcome succeeds (a gone issue fails permanently either way).
+    /// </summary>
+    public async Task<long> SetLabelAsync(PublishLabel evt, CancellationToken ct)
+    {
+        if (evt.Remove)
+        {
+            try
+            {
+                await SendAsync(HttpMethod.Delete,
+                    $"repos/{evt.Owner}/{evt.Repo}/issues/{evt.EntityNumber}/labels/{evt.Label}", null, ct);
+            }
+            catch (GithubPermanentException ex) when (ex.Message.Contains("[404]", StringComparison.Ordinal))
+            {
+                // label absent — the desired end state
+            }
+        }
+        else
+        {
+            await SendAsync(HttpMethod.Post,
+                $"repos/{evt.Owner}/{evt.Repo}/issues/{evt.EntityNumber}/labels",
+                new JsonObject { ["labels"] = new JsonArray(evt.Label) }, ct);
+        }
+
+        return 0;
+    }
+
     private async Task<long?> FindOpenPrByHeadAsync(string owner, string repo, string headBranch, CancellationToken ct)
     {
         var existing = await SendAsync(HttpMethod.Get,
@@ -83,7 +112,12 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
         var raw = await response.Content.ReadAsStringAsync(ct);
 
         if (response.IsSuccessStatusCode)
-            return JsonNode.Parse(raw) ?? throw new GithubPermanentException($"github returned empty body for {path}");
+        {
+            // a success without a body (204 No Content — label writes) carries nothing to parse
+            return string.IsNullOrWhiteSpace(raw)
+                ? new JsonObject()
+                : JsonNode.Parse(raw) ?? throw new GithubPermanentException($"github returned empty body for {path}");
+        }
 
         throw Classify(response, raw, path);
     }

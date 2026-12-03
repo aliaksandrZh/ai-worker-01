@@ -335,6 +335,94 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Contains(await AppendedAsync(), e => e is RunStopRequested);
     }
 
+    // ---- progress reports → status labels (T2) --------------------------------------
+
+    [Fact]
+    public async Task A_progress_report_sets_the_status_label_and_publishes_the_note()
+    {
+        var workflow = await RunCommandAsync(Command());
+
+        await _orchestrator.HandleProgressReportedAsync(
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing", Note = "pushing the branch" },
+            0, CancellationToken.None);
+
+        var labels = (await AppendedAsync()).OfType<PublishLabel>().ToList();
+        Assert.Contains(labels, l => l is { Remove: false, Label: "implementing" });
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishComment { Body: "pushing the branch" });
+        Assert.Equal(workflow.Id, labels.Single(l => l.Label == "implementing").WorkflowId);
+        Assert.Equal(1, labels.Single(l => l.Label == "implementing").RunId);
+    }
+
+    [Fact]
+    public async Task A_progress_report_replaces_the_previous_status_label()
+    {
+        await RunCommandAsync(Command());
+
+        await _orchestrator.HandleProgressReportedAsync(
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing", Note = null },
+            0, CancellationToken.None);
+
+        // the fixed vocabulary carries one current status label: the switch removes the others
+        var removed = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l.Remove).Select(l => l.Label).ToList();
+        Assert.Equal(["grilling", "writing-spec", "delivered"], removed);
+        Assert.Single((await AppendedAsync()).OfType<PublishLabel>(), l => l is { Remove: false, Label: "implementing" });
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment); // no note → no comment
+    }
+
+    [Fact]
+    public async Task An_unknown_status_is_logged_and_never_published()
+    {
+        await RunCommandAsync(Command());
+        var labelsBefore = (await AppendedAsync()).OfType<PublishLabel>().Count();
+
+        await _orchestrator.HandleProgressReportedAsync(
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "frobnicating", Note = "look ma" },
+            0, CancellationToken.None);
+
+        // the agent never invents labels: the whole report (note included) is dropped
+        Assert.Equal(labelsBefore, (await AppendedAsync()).OfType<PublishLabel>().Count());
+        Assert.DoesNotContain(await AppendedAsync(), e =>
+            e is PublishComment { Body: "look ma" });
+    }
+
+    [Fact]
+    public async Task An_escalation_applies_the_awaiting_user_overlay()
+    {
+        var workflow = await RunCommandAsync(Command());
+
+        await EscalateAsync(workflow.Id, 1);
+
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishLabel { Remove: false, Label: "awaiting-user", WorkflowId: var w } && w == workflow.Id);
+    }
+
+    [Fact]
+    public async Task A_resume_removes_the_awaiting_user_overlay()
+    {
+        var workflow = await RunCommandAsync(Command());
+        await EscalateAsync(workflow.Id, 1);
+        await SettleParkedRunAsync(1);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/resume", text: "the answer"), 0, CancellationToken.None);
+
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishLabel { Remove: true, Label: "awaiting-user", WorkflowId: var w } && w == workflow.Id);
+    }
+
+    [Fact]
+    public async Task A_terminal_failure_park_applies_the_awaiting_user_overlay()
+    {
+        var workflow = await RunCommandAsync(Command());
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 2, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+        await _orchestrator.HandleRunFailedAsync(new RunFailed { RunId = 3, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Cause = "boom" }, 0, CancellationToken.None);
+
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishLabel { Remove: false, Label: "awaiting-user", WorkflowId: var w } && w == workflow.Id);
+    }
+
     [Fact]
     public async Task Escalation_parks_the_workflow_and_stops_the_run()
     {

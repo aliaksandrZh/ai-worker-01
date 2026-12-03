@@ -2,7 +2,7 @@
 
 > **Status: contract.** The tool set, signatures and availability below are fixed for the
 > flows rework. The machine declaration of the catalog (names, carriers, field specs) is
-> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the thirteen communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
+> [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the fourteen communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed
 > call and turns it into exactly one event.
 >
@@ -86,6 +86,14 @@
 ---
 
 ## 2. Communication tools (Agent → Orchestrator/User)
+
+### `report_progress` [new]
+- **Purpose:** Report where the work stands before a state transition. The Orchestrator sets
+  the Status label on the issue from the fixed vocabulary (`grilling` / `writing-spec` /
+  `implementing` / `delivered`) and publishes the note (when present) as a short comment.
+  The status must be one of the vocabulary values — the agent never invents labels.
+- **Signature:** `report_progress(status, note?) → void`
+- **Publication:** label and note are published by the Orchestrator (publication rule).
 
 ### `report_completion` [new]
 - **Purpose:** Explicit, parameterless signal that the agent's work is done. The mandatory

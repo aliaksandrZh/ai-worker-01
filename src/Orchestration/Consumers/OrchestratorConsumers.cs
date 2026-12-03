@@ -54,7 +54,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
         typeof(ClarificationRequested), typeof(BlockerReported),
         typeof(ReviewDecisionRequested), typeof(EnvIssueReported), typeof(CriteriaClarificationRequested),
         typeof(PlanSaved), typeof(RequirementsSubmitted), typeof(BugReported), typeof(TestsPassed),
-        typeof(ReviewCommentsSubmitted),
+        typeof(ReviewCommentsSubmitted), typeof(ProgressReported),
         typeof(PrUpdated), typeof(PrPublished), typeof(PublishFailed),
     ];
 
@@ -68,6 +68,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
         BugReported bug => core.HandleBugReportedAsync(bug, causationId, ct),
         TestsPassed tests => core.HandleTestsPassedAsync(tests, causationId, ct),
         ReviewCommentsSubmitted comments => core.HandleReviewCommentsSubmittedAsync(comments, causationId, ct),
+        ProgressReported progress => core.HandleProgressReportedAsync(progress, causationId, ct),
         // every escalation comment instructs the reply: /resume is the only release
         ClarificationRequested c => core.HandleEscalationAsync(c,
             $"clarification needed: {c.Question}{ResumeHint}", causationId, ct),
