@@ -202,6 +202,33 @@ The durable context should live in existing project artifacts:
 
 A resumed execution may reuse an agent session where configured, but correctness must not depend on hidden session memory. After a restart, the agent must be able to reconstruct the relevant state from the work item, repository, PR, and recorded artifacts.
 
+### Documentation storage
+
+Keep engineering documentation in the same repository as the code it describes.
+
+| Information | Canonical location | Purpose |
+|---|---|---|
+| Domain vocabulary | `GLOSSARY.md` | Defines terms and concepts; contains no implementation decisions |
+| Architectural decisions | `docs/adr/NNNN-title.md` | One durable decision per file, including context, considered options, decision, and consequences |
+| Living technical documentation | `docs/` | Current architecture, component contracts, diagrams, and operational guidance |
+| Feature requirements and delivery work | GitHub Issues | Discussion, approved specifications, delivery tickets, and dependencies |
+| User-facing handbook / FAQ | GitHub Wiki, if needed | Convenient documentation for users that is not required to change atomically with source code |
+
+The repository already has a root `GLOSSARY.md` and a `docs/adr/` directory. Continue using them; do not introduce a second documentation repository or a separate knowledge platform for the first version. New ADRs can follow the [MADR](https://adr.github.io/madr/) structure: context and problem, options, decision outcome, and consequences. Accepted decisions should be superseded by a new ADR when they change rather than silently rewriting the decision history.
+
+GitHub Wiki is supported, editable locally, and keeps its own Git history, but it is a separate repository (`<repository>.wiki.git`). Its changes do not share the code repository's PR and commit history. It is therefore suitable as a user-facing handbook, but not as the canonical source for ADRs, agent instructions, or documents that must match a particular code revision. [GitHub Wiki documentation](https://docs.github.com/en/communities/documenting-your-project-with-wikis/about-wikis)
+
+GitHub Pages or a documentation generator such as MkDocs can be added later as a **rendering/publishing layer** over the repository's Markdown. They need not become another source of truth.
+
+### Retrieval and RAG
+
+A vector RAG system is not required initially.
+
+The deployed agent already checks out the repository. It can start with ordinary repository navigation and search: read the root README and glossary, inspect the documentation index, use filename/text search (for example `rg`), then open the relevant ADRs and technical documents. This keeps retrieval current with the checked-out commit and avoids a second index that can become stale.
+
+Add a retrieval service only when there is a measured discovery problem, for example when the agent must search across many repositories and external knowledge sources (Wiki, Issues, manuals), or lexical search repeatedly misses relevant documents. Start with indexed full-text search; add hybrid keyword/vector retrieval if evaluations show that semantic retrieval improves recall. Any future index should return source paths/URLs and revision metadata, enforce the source permissions, and be refreshed when source content changes. Code navigation should continue to use repository search, language servers, and symbol-aware tools rather than treating embeddings as a replacement for source-code navigation. RAG introduces indexing, chunking, latency, token, and access-control concerns, so it should solve a demonstrated retrieval problem rather than be a prerequisite. [RAG overview and trade-offs](https://learn.microsoft.com/en-us/azure/ai-studio/concepts/retrieval-augmented-generation)
+
+The current `GLOSSARY.md` describes the existing fixed Flow/Plan pipeline. Before the new lifecycle agent relies on it, its terms must be reviewed and updated to match the accepted agent-directed model. Until then, it is existing documentation to reconcile, not an authoritative description of the proposed target.
 
 ## 6. External event configuration
 
@@ -257,7 +284,46 @@ Keep a simple human-facing board:
 
 **Backlog → Clarifying → Todo → Active → Verifying → Done**
 
-These columns describe the overall state of work, not the current Skill or Task Type. They are a view of progress, not a workflow state machine. Backward movement is valid when clarification, implementation, or verification exposes a gap. A Run retry does not move a card by itself.
+A board column describes the state of a **work item**, not the Skill currently executing. There is deliberately no one-to-one mapping between columns and Skills. Skills are activities the agent may invoke; the board is a progress projection for people. A Skill can run more than once, and the same column can contain work being handled by different Skills.
+
+| Board column | Meaning for the work item | Skills / activity normally associated with it |
+|---|---|---|
+| **Backlog** | Newly received work that has not yet been assessed or accepted for delivery | Usually no development Skill yet. **Triage** may be used for work arriving independently of the agent-led lifecycle |
+| **Clarifying** | The intended behavior, scope, or implementation specification is still being established | **grill-with-docs** clarifies requirements and decisions; **to-spec** records the agreed specification; **to-tickets** prepares and gets approval for a multi-ticket breakdown |
+| **Todo** | Scope is agreed and the work is ready to implement, but implementation has not started | No Skill needs to be running. A delivery ticket is Todo when its prerequisites are complete and it is available to be picked up |
+| **Active** | Implementation is in progress | **implement**, including its TDD, local test, and code-review steps. Review findings that require code changes remain Active while the implementation is fixed |
+| **Verifying** | A candidate result exists and is being checked before acceptance/integration | CI, PR checks, required integration or acceptance tests, and any required human acceptance. A failed check that needs code changes returns the item to Active; a newly discovered requirements gap returns it to Clarifying |
+| **Done** | The agreed result has passed required verification and is complete | No development Skill is running. For code changes, the default completion point is the merged PR; for work that does not produce a PR, it is accepted delivery of the agreed artifact |
+
+This gives the following normal path for a single work item:
+
+~~~text
+Backlog
+   |
+   | intake accepted
+   v
+Clarifying  -- grill-with-docs / to-spec / optional to-tickets
+   |
+   | scope and acceptance criteria agreed
+   v
+Todo        -- ready to implement
+   |
+   | implementation starts
+   v
+Active      -- implement (TDD + code-review)
+   |
+   | candidate result submitted
+   v
+Verifying   -- CI / required acceptance checks
+   |
+   | checks pass and result is integrated
+   v
+Done
+~~~
+
+If a feature is decomposed into delivery tickets, the root issue is the umbrella for the request, discussion, and specification. The board should show the **delivery tickets** as the executable work items, rather than duplicating the parent request as another implementation card. Each child ticket enters Todo when its blockers are complete, then moves independently through Active, Verifying, and Done. The parent is complete when all its delivery tickets and the overall acceptance requirements are complete. If the work does not need decomposition, the root issue itself is the work item and follows the full board path.
+
+A board transition does not directly invoke a named Skill. External events may wake the agent, but after reading the work item and its artifacts the agent decides what action is appropriate. Likewise, a Skill invocation does not automatically imply a board move: the item moves when its work state changes. Backward movement is valid when clarification, implementation, or verification exposes a gap. A Run retry does not move a card by itself.
 
 ### Labels
 
