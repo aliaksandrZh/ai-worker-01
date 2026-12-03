@@ -1,47 +1,95 @@
 # Glossary
 
-Language of the agent orchestration docs (`docs/flows/`).
+Language of the agent orchestration system: one autonomous worker agent per GitHub
+Issue, a deterministic control plane around it.
 
 ## Language
 
-### Flows and runs
+### Work units
 
 **Workflow**:
-The work on one root item (issue); owns exactly one active Task at a time.
-_Avoid_: job, process
-
-**Flow**:
-One of the four ordered agent workflows — plan, development, review, testing.
-_Avoid_: stage, phase, pipeline
-
-**Task**:
-One unit of work in a Workflow: a single execution of a flow stage (plan, implement,
-review, test). Retries and resumes are new Runs of the same Task.
-_Avoid_: job, step
+The work on one GitHub Issue. There is exactly one Workflow per Issue; it carries the
+lifecycle status and owns at most one active **Run**.
+_Avoid_: job, process, work item
 
 **Run**:
-A single execution of an agent inside a Task.
-_Avoid_: session, execution
+One bounded execution of the **azh-worker** against a Workflow. A Run continues the
+whole delivery loop until it reaches a handoff to the User or its execution budget.
+Retries and resumes are new Runs.
+_Avoid_: task, session, execution
 
 **Run lifecycle**:
 The state machine every Run passes through — scheduled, processing, completed, failed,
 cancelled — where each transition is an event the Orchestrator reacts to.
 
+**Workflow status**:
+The Issue-level lifecycle state: `working` (a Run is active), `waiting_for_human`
+(paused for exactly one user reply), `delivered` (result published), `cancelled`,
+`closed` (Issue closed).
+_Avoid_: task state, stage
+
 **Waiting for Human**:
-A Task state: the flow stage is paused until exactly one user event arrives.
+A Workflow status: work is paused until exactly one user reply arrives; released by
+`/resume`.
 _Avoid_: blocked, on hold
 
-**Trigger**:
-What produces an event that starts a flow: a user command, a board transition, or a
-label. The trigger set is defined outside the flow docs.
-_Avoid_: slash command, hook
+**Handoff**:
+A worker's act of transferring control to the User (clarification, decision, blocker):
+the Run settles, the Workflow enters `waiting_for_human`, the reply starts a new Run
+with the same persisted session.
+_Avoid_: pause, parking
+
+### Commands
+
+**Command**:
+An authorized `@bot` comment directive from a User. The only things that wake the
+worker. Exactly three: `/start`, `/stop`, `/resume`.
+_Avoid_: slash command (grammar detail), hook, trigger word
+
+**/start**:
+Begins the delivery loop on an Issue; the Issue body is the request. Refused while a
+Run is active.
+_Avoid_: kickoff
+
+**/stop**:
+Cancels the Workflow: the active Run is stopped, no retry.
+_Avoid_: cancel command, kill
+
+**/resume**:
+Releases a `waiting_for_human` Workflow; its trailing text is the User's reply and
+reaches the worker as part of the new Run.
+_Avoid_: continue, answer
+
+### Worker
+
+**azh-worker**:
+The single agent profile that owns the whole delivery loop — requirements discovery,
+specification, implementation, verification. It reads the Issue and its artifacts and
+decides the next step itself; the control plane never assigns it a stage.
+_Avoid_: lifecycle agent, coder, planner, reviewer (PoC profiles)
+
+**Skill**:
+A set of text instructions (`SKILL.md`) the worker reads and applies when its current
+work calls for it. A Skill is not an agent, process, or running activity.
+_Avoid_: stage, plugin
+
+**Status label**:
+A label from a fixed vocabulary (`grilling`, `writing-spec`, `implementing`,
+`delivered`, `awaiting-user`) that the Orchestrator puts on the Issue from
+`report_progress` calls — the User's signal that work is moving.
+_Avoid_: triage labels, board column
+
+**Spec-approval flag**:
+A profile setting interpreted by the worker itself: after publishing the Spec, request
+a User decision before implementing. The Orchestrator does not enforce it.
+_Avoid_: plan approval gate
 
 ### Signals
 
 **Event**:
-A signal the Orchestrator reacts to by starting or restarting a flow: a user action, a
-GitHub state change, a board transition, or an agent's tool call.
-_Avoid_: trigger, notification
+A signal the Orchestrator reacts to: a user Command, a GitHub state change, or the
+worker's tool call.
+_Avoid_: notification, trigger
 
 **Event log**:
 The append-only Postgres log every module writes to and reads from — the single channel
@@ -49,7 +97,7 @@ between modules and the single source of truth for what happened.
 _Avoid_: bus, queue, outbox
 
 **Stream**:
-The ordering unit of the event log: all events of one root item. Strict order inside,
+The ordering unit of the event log: all events of one Issue. Strict order inside,
 parallel across.
 _Avoid_: partition, topic
 
@@ -63,55 +111,58 @@ Where the log parks an event after repeated failed deliveries, for inspection an
 _Avoid_: poison queue
 
 **Completion**:
-The explicit parameterless signal with which every agent ends its Run (`report_completion`).
+The explicit parameterless signal with which the worker ends a Run that did its work
+(`report_completion`). A Run that ends without it has failed.
 _Avoid_: done marker, finish signal
 
 ### Agent channel
 
 **Communication tool**:
-An agent's only channel to the Orchestrator and the User; each call produces exactly one Event
-that carries the payload. Publication to GitHub is never part of a Communication tool call —
-it is the Orchestrator's act, triggered by the Event.
+The worker's only channel to the Orchestrator and the User; each call produces exactly
+one Event that carries the payload. Publication to GitHub is never part of a
+Communication tool call — it is the Orchestrator's act, triggered by the Event.
 _Avoid_: callback, marker tool
 
+**Progress report**:
+The `report_progress(status, note?)` tool call: sets the next Status label and, with a
+note, publishes a short comment. Called before state transitions.
+_Avoid_: status update, heartbeat
+
 **Tool manifest**:
-The full catalog of tools an agent may use — communication and context — baked into the agent's
-image; per-flow tool availability is a property of the manifest, not of the code.
+The full catalog of tools the worker may use — communication and context — baked into
+its image.
 _Avoid_: tool list, allow-list
 
 **Escalation**:
-Handing an issue to the User because the agent cannot proceed on its own: clarification,
-blocker, decision, or criteria clarification.
+Handing an issue to the User because the worker cannot proceed on its own:
+clarification, decision, blocker, or environment issue.
 _Avoid_: raising, escalation ticket
 
 **Blocker**:
-A problem the Coder cannot resolve independently, handed to the User with causes and options.
+A problem the worker cannot resolve independently, handed to the User with causes and
+options.
 _Avoid_: impediment
 
 ### Artifacts
 
-**Plan**:
-Scope and acceptance criteria for a task, published by the Orchestrator as a comment in
-the issue.
-_Avoid_: spec, ticket description
+**Spec**:
+The agreed specification, published by the Orchestrator as a comment on the Issue
+(`submit_specs`); the input for implementation.
+_Avoid_: plan, requirements document
 
 **Acceptance criteria**:
-The verifiable conditions in the Plan against which review and testing judge the result.
+The verifiable conditions in the Spec against which the result is judged.
 _Avoid_: requirements, definition of done
 
-**Review comment**:
-A reviewer's finding on the PR, published to the PR by the Orchestrator and resolved by
-the Coder in a fixing Run.
-_Avoid_: review note, feedback
+**PR description**:
+The `submit_pr_description` payload from which the Orchestrator creates the Pull
+Request after implementation.
+_Avoid_: PR body template
 
 ### Responsibilities
 
 **Publication**:
-The Orchestrator's exclusive act of writing agent-produced artifacts (plan, review
-comments, bug reports, PR) to GitHub; agents never write there directly. Code delivery
-is the single exception: the Coder pushes its working branch via git protocol.
+The Orchestrator's exclusive act of writing agent-produced artifacts (Spec, progress
+notes, labels, PR) to GitHub; the worker never writes there directly. Code delivery is
+the single exception: the worker pushes its working branch via git protocol.
 _Avoid_: posting, pushing
-
-**Round cap**:
-The Orchestrator's limit on review → fix cycles; deliberately outside the flow diagrams.
-_Avoid_: loop limit, retry limit
