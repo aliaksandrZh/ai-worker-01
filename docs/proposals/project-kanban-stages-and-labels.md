@@ -120,9 +120,9 @@ There is therefore no fixed mapping such as `needs-info → Clarifying` or `read
 
 The original Matt Pocock triage skill defines `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix` as triage state roles. This proposal reuses those names but broadens `needs-info`, `ready-for-agent`, and `ready-for-human` into workflow-wide handoff signals so an agent can raise them after implementation or during verification, not only during initial triage. `needs-approval` is an additional project-specific label, not a canonical Matt Pocock label.
 
-**Rule:** an issue must have exactly one current next-action label at a time. These four labels are mutually exclusive. When the required action or responsible actor changes, replace the current next-action label with the new one; do not keep multiple next-action labels simultaneously. This constraint applies only to next-action labels and does not restrict category or triage labels.
+**Rule:** an issue may have at most one current next-action label at a time. These four labels are mutually exclusive. When the required action or responsible actor changes, replace the current next-action label with the new one; do not keep multiple next-action labels simultaneously. This constraint applies only to next-action labels and does not restrict category or triage labels.
 
-The lifecycle of `ready-for-agent` after an agent claims the work remains an open decision.
+`ready-for-agent` is proposed as a one-shot handoff signal, not a persistent progress label. Once the Orchestrator accepts the request and commits the corresponding Task/Run scheduling, the label is removed through the Publisher. It is not kept while the agent is actively working. Other next-action labels remain while their corresponding human response, approval, or action is pending; no next-action label is needed merely to indicate that an agent is currently processing a Task.
 
 ### 2.4 Labels we should not add by default
 
@@ -258,18 +258,192 @@ The workflow vocabulary above is provider-neutral.
 
 Provider-specific fields, option IDs, labels used to emulate columns, and native relationship IDs belong inside provider adapters. They must not become WorkflowStage or Orchestrator concepts.
 
-## 7. Decisions required before implementation
+## 7. Declarative workflow configuration
+
+The trigger-to-Flow mapping and the transitions between Flows should be configuration, not a collection of hard-coded command switches and event-specific routing branches.
+
+The proposal is to use a provider-neutral JSON file such as `deploy/config/workflows.json`. It describes:
+
+- **Flows:** stable Flow names mapped to existing Task Types.
+- **Triggers:** external input conditions such as a tracker label being added or a slash command being issued.
+- **Transitions:** internal Orchestrator events that lead to the next Flow or another action.
+- **Guards:** checks against Workflow, Task, and Run state that determine whether a matched rule is currently actionable.
+- **Actions:** a fixed set of operations that the Orchestrator knows how to execute.
+
+For example, the configuration could look like this:
+
+```json
+{
+  "flows": {
+    "triage": { "task_type": "triage" },
+    "to-spec": { "task_type": "to_spec" },
+    "plan": { "task_type": "plan" },
+    "development": { "task_type": "implement" },
+    "review": { "task_type": "review" },
+    "testing": { "task_type": "test_design" }
+  },
+  "triggers": [
+    {
+      "on": { "type": "label_added", "label": "needs-triage" },
+      "when": { "workflow": "missing_or_not_active" },
+      "actions": [
+        {
+          "type": "start_flow",
+          "flow": "triage",
+          "set_workflow_stage": "clarifying"
+        }
+      ]
+    },
+    {
+      "on": { "type": "command", "name": "triage" },
+      "actions": [
+        {
+          "type": "start_flow",
+          "flow": "triage",
+          "set_workflow_stage": "clarifying"
+        }
+      ]
+    },
+    {
+      "on": { "type": "command", "name": "plan" },
+      "actions": [
+        {
+          "type": "start_flow",
+          "flow": "plan"
+        }
+      ]
+    },
+    {
+      "on": { "type": "command", "name": "code" },
+      "when": {
+        "workflow": "active",
+        "task_slot": "free",
+        "plan": "approved"
+      },
+      "actions": [
+        {
+          "type": "start_flow",
+          "flow": "development",
+          "set_workflow_stage": "active"
+        }
+      ]
+    },
+    {
+      "on": { "type": "label_added", "label": "ready-for-agent" },
+      "when": { "task": "waiting_for_human" },
+      "actions": [
+        { "type": "resume_waiting_task" },
+        {
+          "type": "remove_label",
+          "label": "ready-for-agent",
+          "after": "admission"
+        }
+      ]
+    },
+    {
+      "on": { "type": "command", "name": "resume" },
+      "actions": [
+        { "type": "resume_waiting_task" }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "on": { "event": "pr_published", "task_type": "implement" },
+      "actions": [
+        { "type": "set_workflow_stage", "stage": "verifying" },
+        { "type": "start_flow", "flow": "review" }
+      ]
+    },
+    {
+      "on": { "event": "run_completed", "task_type": "review" },
+      "branches": [
+        {
+          "when": {
+            "same_run_has_event": "review_comments_submitted"
+          },
+          "actions": [
+            {
+              "type": "start_fixing_task",
+              "set_workflow_stage": "active"
+            }
+          ]
+        },
+        {
+          "otherwise": [
+            {
+              "type": "start_flow",
+              "flow": "testing",
+              "set_workflow_stage": "verifying"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+This is an illustrative configuration contract, not a final schema. It demonstrates that:
+
+- `needs-triage → triage` and `/triage → triage` are two triggers that can start the same Flow.
+- Commands such as `/plan` and `/code` map to named Flows in configuration rather than being mapped to Task Types in a hard-coded command registry.
+- `ready-for-agent` does not select a Flow. It asks the Orchestrator to resume the Task already waiting for a human response. The label is removed only after the Orchestrator has accepted and committed that handoff.
+- Internal events such as `pr_published` and `run_completed` define the transitions between Flows. Conditions can inspect the related Task/Run and correlated events, such as whether the completed Review Run submitted review comments.
+
+### Configuration boundaries
+
+| Configuration | Responsibility |
+|---|---|
+| `workflows.json` | Flow definitions, command/label triggers, transition rules, guards, and Orchestrator actions |
+| `routing.json` | Existing `task_type → agent profile` routing; remains separate from the workflow graph |
+| `projects.json` or the Project Board provider configuration | Mapping canonical Workflow stages to provider-specific board fields/options |
+| Provider adapter configuration | Provider-specific project IDs, field IDs, option IDs, and label representation |
+
+The Orchestrator evaluates the provider-neutral rules. It does not interpret GitHub-specific label IDs or Projects V2 field IDs. The Work Tracker adapter turns tracker activity into normalized trigger events; the Project Board adapter applies stage changes to the configured board.
+
+### Fixed action vocabulary
+
+The JSON must not call arbitrary C# methods or contain executable code. The Orchestrator exposes a finite, validated action vocabulary, for example:
+
+| Action | Responsibility |
+|---|---|
+| `start_flow` | Create the Task for the configured Flow and schedule its Run, subject to Workflow/Task admission rules |
+| `resume_waiting_task` | Resume the Workflow's existing Task in `waiting_for_human` and schedule its next Run |
+| `start_fixing_task` | Start an implementation Task for review findings or reported bugs, preserving the existing delivery/PR relationship |
+| `set_workflow_stage` | Update the semantic Workflow stage and publish the corresponding board move |
+| `set_next_action_label` / `remove_label` | Request the corresponding tracker-label change through the Publisher |
+| `close_workflow` / `cancel_workflow` | Apply the corresponding Workflow lifecycle transition and stop related work when required |
+
+Guards and actions are implemented once and then composed through configuration. Configuration validation should reject unknown Flow names, Task Types, event types, conditions, actions, and invalid combinations at startup. Rule evaluation and action ordering must be deterministic.
+
+### What changes without code, and what does not
+
+After the generic rule evaluator and its supported event/condition/action vocabulary exist, changing a command-to-Flow mapping, changing which existing event starts a Flow, or changing the order of supported transitions should require only a configuration change.
+
+A genuinely new capability still requires code once: for example, a new kind of external event, a new condition operator, a new Orchestrator action, or a new provider operation. The goal is to avoid code changes for workflow composition, not to make arbitrary new behavior executable from JSON.
+
+Two provider capabilities are prerequisites for the label-based examples above:
+
+- The Work Tracker integration must emit a distinct label-added/label-removed signal. The current whole-item snapshot alone does not identify which label was added, who added it, or whether the change came from a person or the Publisher. The event source and actor/permission resolution therefore need to be implemented and agreed; this proposal does not assume a webhook or a polling mechanism.
+- The Publisher must support adding/removing tracker labels. The current publication vocabulary does not include label changes.
+
+The Project Board mapping remains separate: the workflow graph selects a canonical Workflow stage, and the configured Project Board adapter maps that stage to the provider's actual column/field option.
+
+## 8. Decisions required before implementation
 
 This PR intentionally asks for agreement instead of implementing the model. The following decisions should be settled first:
 
 1. **Kanban columns:** Are `Backlog → Clarifying → Todo → Active → Verifying → Done` and the meanings in Section 1 correct?
 2. **Stage vs terminal status:** Should WorkflowStage contain only `backlog`, `clarifying`, `todo`, `active`, `verifying`, with Workflow `closed` projecting to Done? Or should `done` also be stored as an explicit stage?
-3. **Next-action labels:** Are the boundaries between `needs-info`, `needs-approval`, `ready-for-human`, and `ready-for-agent` correct? The proposal now requires exactly one current next-action label at a time.
-4. **Triage labels:** Keep Matt Pocock's exact five state labels and the two category labels `bug` / `enhancement`?
-5. **Claimed work:** Should `ready-for-agent` remain on an issue after it moves from Todo to Active, or should it be removed when claimed?
-6. **Delivery board granularity:** For ordinary delivery work, show the original request/spec together with child implementation tickets, or show only the implementation tickets?
-7. **Done policy:** Does Done require acceptance criteria satisfied and the PR/MR merged (where applicable), or is successful verification sufficient even before merge?
-8. **Cancelled and wontfix:** Keep both out of the active six-column board, with `wontfix` remaining a tracker disposition and `cancelled` remaining a Workflow lifecycle status?
+3. **Next-action labels:** Are the boundaries between `needs-info`, `needs-approval`, `ready-for-human`, and `ready-for-agent` correct? Should there be at most one current next-action label, with no next-action label required while an agent Task is processing?
+4. **Ready-for-agent lifecycle:** Is `ready-for-agent` a one-shot handoff signal that the Publisher removes after the Orchestrator successfully admits and schedules the corresponding Task/Run?
+5. **Declarative workflow configuration:** Is the proposed split between `workflows.json` (Flows, triggers, transitions, guards, and supported actions), `routing.json` (Task Type to agent profile), and Project Board provider configuration correct?
+6. **Label trigger source:** Which Work Tracker mechanism should provide label-added/removed events together with the actor identity and permission? The proposal deliberately does not choose between polling an activity feed and webhooks.
+7. **Delivery board granularity:** For ordinary delivery work, show the original request/spec together with child implementation tickets, or show only the implementation tickets?
+8. **Done policy:** Does Done require acceptance criteria satisfied and the PR/MR merged (where applicable), or is successful verification sufficient even before merge?
+9. **Cancelled and wontfix:** Keep both out of the active six-column board, with `wontfix` remaining a tracker disposition and `cancelled` remaining a Workflow lifecycle status?
+
 
 ## References
 
