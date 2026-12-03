@@ -62,9 +62,10 @@ reaches the worker as part of the new Run.
 _Avoid_: continue, answer
 
 **Review wake**:
-A review left on the linked PR waking an idle Workflow (status not `working`, no
-active Run) as a resume-like Run pinned to the PR and its revision. While a Run is
-active, reviews are ignored — feedback arrives through `/resume`.
+A review left on the linked PR waking an idle Workflow (`delivered` or
+`waiting_for_human`, no active Run) as a resume-like Run pinned to the PR and its
+revision. While a Run is active, reviews are ignored — feedback arrives through
+`/resume`.
 _Avoid_: review trigger, feedback loop
 
 ### Worker
