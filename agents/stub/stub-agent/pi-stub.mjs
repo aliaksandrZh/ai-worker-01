@@ -12,9 +12,9 @@
  * policy — the fail-closed path) | mcp_failed (the Bridge's /mcp status probe sees a failed
  * github server — the fail-fast path).
  *
- * The agent communicates only through the communication tools (docs/flows/tools.md): the calls
- * use the normalized server-prefixed names `mcp__communication__<name>` from the eleven-name
- * vocabulary. `report_completion` is the mandatory final call of every Run.
+ * The agent communicates only through the communication tools (the agents/_runtime/tools.json
+ * vocabulary): the calls use the normalized server-prefixed names `mcp__communication__<name>`.
+ * `report_completion` is the mandatory final call of every Run.
  *
  * The scenario lever exists only to make the failure/needs-human/hang paths testable; in the real
  * profiles these paths come from real agent work and MCP failures.
@@ -40,7 +40,7 @@ function argvBehavior() {
 // The communication vocabulary (docs/flows/tools.md) under the normalized server prefix the
 // Bridge resolves to the bare name (the last `__` segment) when it observes the calls.
 const comm = (name) => `mcp__communication__${name}`;
-const SAVE_PLAN = comm("save_plan");
+const REPORT_PROGRESS = comm("report_progress");
 const SUBMIT_PR_DESCRIPTION = comm("submit_pr_description");
 const REPORT_BLOCKER = comm("report_blocker");
 const REPORT_COMPLETION = comm("report_completion");
@@ -149,23 +149,17 @@ function answerPrompt() {
   toolCall("bash", { command: "git status --short" });
   toolCall(GITHUB_CONTEXT, { path: "README.md" });
   if (behavior === "bad_payload") {
-    // the bad_payload lever: an invalid save_plan payload — the tool errors, the end is
+    // the bad_payload lever: an invalid report_progress payload — the tool errors, the end is
     // isError:true and must produce NO `tool` route event; the corrected retry does
-    toolCall(SAVE_PLAN, { goals: "ship it" }, { isError: true }); // invalid: no scope/criteria/steps
-    toolCall(SAVE_PLAN, {
-      goals: "implement the pipe",
-      scope: "the runtime bridge",
-      // tools.md save_plan signature: acceptanceCriteria is the criteria text (scalar),
-      // steps[] is the only list
-      acceptanceCriteria: "bridge delivers the tool callbacks",
-      steps: ["implement", "test"],
+    toolCall(REPORT_PROGRESS, { note: "ship it" }, { isError: true }); // invalid: no status
+    toolCall(REPORT_PROGRESS, {
+      status: "implementing",
+      note: "pushing the branch",
     }, { progress: true });
   } else {
-    toolCall(SAVE_PLAN, {
-      goals: "implement the pipe",
-      scope: "the runtime bridge",
-      acceptanceCriteria: "bridge delivers the tool callbacks",
-      steps: ["implement", "test"],
+    toolCall(REPORT_PROGRESS, {
+      status: "implementing",
+      note: "pushing the branch",
     }, { progress: true });
   }
   if (behavior === "escalate") {

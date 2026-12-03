@@ -1,31 +1,12 @@
 {
-  "_doc": "The ONE tool catalog (docs/flows/tools.md is the human contract, this file the machine one). Each entry declares WHAT a tool is — its carrier (communication / github-mcp / none) and, for communication tools, the payload field spec. WHO may call it is agent.json's job: the agents/<profile>/agent.json 'tools' array lists availability and may only contain names declared here. Consumers: communication-channel/src/spec.mjs (registers the communication part), src/mcpjson.mjs (the github-mcp part becomes GITHUB_TOOLS), bridge/bridge.mjs (route-tool = manifest ∩ communication).",
+  "_doc": "The ONE tool catalog (docs/flows/tools.md is the human contract, this file the machine one). Each entry declares WHAT a tool is — its carrier (communication / github-mcp) and, for communication tools, the payload field spec. WHO may call it is agent.json's job: the agents/<profile>/agent.json 'tools' array lists availability and may only contain names declared here. The communication carrier is the worker loop's trimmed set (T3): the escalation/progress/summary tools plus the settle marker. Consumers: communication-channel/src/spec.mjs (registers the communication part), src/mcpjson.mjs (the github-mcp part becomes GITHUB_TOOLS), bridge/bridge.mjs (route-tool = manifest ∩ communication).",
   "tools": {
-    "submit_requirements": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Submit the clarified requirements. The Orchestrator publishes them as a comment on the issue; this does not start another flow.",
-      "fields": [
-        { "name": "requirements", "type": "string", "required": true }
-      ]
-    },
     "submit_specs": {
       "carrier": "communication",
       "kind": "ack",
       "description": "Submit the implementation spec (to-spec agent): problem, solution, user stories, implementation decisions (modules, interfaces, architecture), testing decisions, out of scope — one Markdown document. The Orchestrator publishes it as a comment on the issue; this does not start another flow. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
       "fields": [
         { "name": "specs", "type": "string", "required": true }
-      ]
-    },
-    "save_plan": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Save or update the plan: goals, scope, acceptance criteria and steps. The Orchestrator publishes the plan as a comment in the issue and runs plan approval. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "goals", "type": "string", "required": true },
-        { "name": "scope", "type": "string", "required": true },
-        { "name": "acceptanceCriteria", "type": "string", "required": true },
-        { "name": "steps", "type": "string[]", "required": true }
       ]
     },
     "request_clarification": {
@@ -47,24 +28,6 @@
         { "name": "options", "type": "string[]", "required": true }
       ]
     },
-    "submit_review_comments": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Submit review findings. The Orchestrator publishes them to the PR and assigns the fixes to the Coder (a fixing Run). This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        {
-          "name": "comments",
-          "type": "object[]",
-          "required": true,
-          "fields": [
-            { "name": "file", "type": "string", "required": true },
-            { "name": "line", "type": "number", "required": true },
-            { "name": "severity", "type": "string", "required": true },
-            { "name": "message", "type": "string", "required": true }
-          ]
-        }
-      ]
-    },
     "request_decision": {
       "carrier": "communication",
       "kind": "escalation",
@@ -75,16 +38,6 @@
         { "name": "options", "type": "string[]", "required": true }
       ]
     },
-    "report_bug": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Report a product bug, test-code issue or missing tests: summary, reproduction steps and test results. The Orchestrator publishes the report as a comment in the issue and returns control to Development. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "summary", "type": "string", "required": true },
-        { "name": "reproSteps", "type": "string[]", "required": true },
-        { "name": "testResults", "type": "string", "required": true }
-      ]
-    },
     "report_env_issue": {
       "carrier": "communication",
       "kind": "escalation",
@@ -92,23 +45,6 @@
       "fields": [
         { "name": "description", "type": "string", "required": true },
         { "name": "whatIsNeeded", "type": "string", "required": true }
-      ]
-    },
-    "request_criteria_clarification": {
-      "carrier": "communication",
-      "kind": "escalation",
-      "description": "Request clarification of acceptance criteria / expected behavior; the Orchestrator routes the answer to the Planner. The flow PARKS until a user event resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "question", "type": "string", "required": true },
-        { "name": "context", "type": "string", "required": false }
-      ]
-    },
-    "report_tests_passed": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Report that all tests passed, with a summary; the Orchestrator then checks the manual acceptance policy. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "summary", "type": "string", "required": true }
       ]
     },
     "report_progress": {
@@ -140,9 +76,6 @@
     },
     "pull_request_read": {
       "carrier": "github-mcp"
-    },
-    "web_search": {
-      "carrier": "none"
     }
   }
 }

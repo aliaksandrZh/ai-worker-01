@@ -54,7 +54,7 @@ const call = (name, args) => ({ jsonrpc: "2.0", id: 3, method: "tools/call", par
 test("registers only the manifest's communication tools; unlisted and unknown names are not registered", () => {
   const dir = tempDir("comm-");
   try {
-    // coder profile: context tools + 3 of the 12; save_plan/request_decision are NOT listed,
+    // coder profile: context tools + 3 of the 8; submit_specs/request_decision are NOT listed,
     // "stale_tool" is not in the vocabulary at all.
     const manifest = writeManifest(dir, [
       "issue_read", "add_issue_comment",          // context (GitHub MCP server's)
@@ -71,7 +71,7 @@ test("registers only the manifest's communication tools; unlisted and unknown na
       assert.equal(t.schema, undefined);
     }
     // calling an unlisted communication tool is rejected
-    const [denied] = rpc(SRC_SERVER, manifest, [call("save_plan", { goals: "g", scope: "s", acceptanceCriteria: "a", steps: [] })]);
+    const [denied] = rpc(SRC_SERVER, manifest, [call("submit_specs", { specs: "s" })]);
     assert.equal(denied.error.code, -32602);
     assert.match(denied.error.message, /not registered/);
   } finally {
@@ -96,16 +96,16 @@ test("initialize answers with the communication-channel server info; notificatio
 
 // ---- payload validation: valid -> success + hint; invalid -> JSON-RPC error naming the field ----
 
-test("valid payload succeeds with the acknowledgment hint (save_plan)", () => {
+test("valid payload succeeds with the acknowledgment hint (submit_specs)", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["save_plan"]);
+    const manifest = writeManifest(dir, ["submit_specs"]);
     const [reply] = rpc(SRC_SERVER, manifest, [
-      call("save_plan", { goals: "g", scope: "s", acceptanceCriteria: "a", steps: ["one", "two"] }),
+      call("submit_specs", { specs: "## Implementation spec" }),
     ]);
     assert.equal(reply.error, undefined);
     assert.equal(reply.result.content[0].type, "text");
-    assert.match(reply.result.content[0].text, /Recorded: save_plan/);
+    assert.match(reply.result.content[0].text, /Recorded: submit_specs/);
     assert.match(reply.result.content[0].text, /published nothing to GitHub/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -115,24 +115,22 @@ test("valid payload succeeds with the acknowledgment hint (save_plan)", () => {
 test("invalid payload is a JSON-RPC error naming the offending field", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["save_plan", "report_completion", "submit_review_comments"]);
+    const manifest = writeManifest(dir, ["report_blocker", "report_completion"]);
     const replies = rpc(SRC_SERVER, manifest, [
-      call("save_plan", { goals: "g", scope: "s", acceptanceCriteria: "a" }), // steps missing
-      call("save_plan", { goals: "g", scope: "s", acceptanceCriteria: "a", steps: "one" }), // wrong type
+      call("report_blocker", { description: "d", cause: "c" }), // options missing
+      call("report_blocker", { description: "d", cause: "c", options: "one" }), // wrong type
       call("report_completion", { summary: "sneaky payload" }), // parameterless: no arguments accepted
-      call("submit_review_comments", { comments: [{ file: "a.ts", line: 1, severity: "major" }] }), // message missing
     ]);
     const expectations = [
-      /invalid 'steps'/,        // required field missing
-      /invalid 'steps'/,        // wrong type (string instead of string[])
-      /'summary'/,              // parameterless: no arguments accepted
-      /'comments\.0\.message'/, // nested required field missing (path includes the index)
+      /invalid 'options'/,   // required field missing
+      /invalid 'options'/,   // wrong type (string instead of string[])
+      /'summary'/,           // parameterless: no arguments accepted
     ];
     assert.equal(replies.length, expectations.length);
     expectations.forEach((fragment, i) => {
       assert.equal(replies[i].error?.code, -32602, JSON.stringify(replies[i]));
       assert.match(replies[i].error.message, fragment, `case ${i}`);
-      assert.match(replies[i].error.message, /^save_plan|^report_completion|^submit_review_comments/);
+      assert.match(replies[i].error.message, /^report_blocker|^report_completion/);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -150,7 +148,6 @@ test("escalation tools hint: parked until a user event resumes a NEW Run; still 
       report_blocker: { description: "d", cause: "c", options: ["o"] },
       request_decision: { issue: "i", context: "c", options: ["o"] },
       report_env_issue: { description: "d", whatIsNeeded: "n" },
-      request_criteria_clarification: { question: "q", context: "c" },
     };
     const requests = [...ESCALATION_TOOLS].map((name) => call(name, argsByTool[name]));
     const replies = rpc(SRC_SERVER, manifest, requests);
@@ -183,17 +180,15 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 14 bridge-route names (contract with docs/run-worker.md)", () => {
+test("the vocabulary is exactly the 8 bridge-route names of the trimmed catalog (T3)", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
-      "report_completion", "report_progress", "save_plan", "request_clarification", "report_blocker",
-      "submit_review_comments", "request_decision", "report_bug", "report_env_issue",
-      "request_criteria_clarification", "report_tests_passed", "submit_pr_description", "submit_requirements",
-      "submit_specs",
+      "report_completion", "report_progress", "request_clarification", "report_blocker",
+      "request_decision", "report_env_issue", "submit_pr_description", "submit_specs",
     ].sort(),
   );
-  assert.equal(ESCALATION_TOOLS.size, 5);
+  assert.equal(ESCALATION_TOOLS.size, 4);
 });
 
 // ---- mcp.json generator ----
@@ -209,10 +204,10 @@ test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs
 });
 
 test("generator: token-file path pointer is per-agent (planner/reviewer read-only PAT, ticket 08)", () => {
-  const json = generateMcpJson({ name: "planner", tools: ["issue_read", "save_plan"] });
+  const json = generateMcpJson({ name: "planner", tools: ["issue_read", "submit_specs"] });
   assert.equal(json.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-write-pat.txt"); // coder default
   const ro = generateMcpJson(
-    { name: "planner", tools: ["issue_read", "save_plan"] },
+    { name: "planner", tools: ["issue_read", "submit_specs"] },
     { tokenFile: "/run/secrets/github-read-pat.txt" });
   assert.equal(ro.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-read-pat.txt");
   assert.equal(ro.mcpServers.github.env.GITHUB_TOOLS, "issue_read");
@@ -250,19 +245,19 @@ test("npm run build produces dist/mcp/server.mjs with no external (non-node) imp
 test("the bundle serves the full conversation end to end (no node_modules needed at runtime)", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["report_tests_passed", "issue_read"]);
+    const manifest = writeManifest(dir, ["report_progress", "issue_read"]);
     const replies = rpc(DIST_SERVER, manifest, [
       { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
       listRequest,
-      call("report_tests_passed", { summary: "42 green" }),
-      call("report_tests_passed", {}),
+      call("report_progress", { status: "implementing", note: "42 green" }),
+      call("report_progress", {}),
     ]);
     assert.equal(replies.length, 4);
     assert.equal(replies[0].result.serverInfo.name, "communication-channel");
-    assert.deepEqual(replies[1].result.tools.map((t) => t.name), ["report_tests_passed"]);
-    assert.match(replies[2].result.content[0].text, /Recorded: report_tests_passed/);
+    assert.deepEqual(replies[1].result.tools.map((t) => t.name), ["report_progress"]);
+    assert.match(replies[2].result.content[0].text, /Recorded: report_progress/);
     assert.equal(replies[3].error.code, -32602);
-    assert.match(replies[3].error.message, /'summary'/);
+    assert.match(replies[3].error.message, /'status'/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -24,7 +24,6 @@ export function renderPrompt(input) {
   if (isPointer(input?.owner) && isPointer(input?.repo) && isPointer(input?.itemNumber))
     lines.push(`- Issue: ${input.owner}/${input.repo}#${input.itemNumber}`);
   if (isPointer(input?.prNumber)) lines.push(`- PR: #${input.prNumber}`);
-  if (isPointer(input?.planCommentId)) lines.push(`- Plan comment: #${input.planCommentId}`);
   if (typeof input?.command === "string" && input.command.trim().length > 0) {
     lines.push("- Command:");
     lines.push(...indented(input.command));
