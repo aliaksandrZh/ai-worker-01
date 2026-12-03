@@ -156,6 +156,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Enforce author permissions and other authorization rules.
 - Deduplicate events and agent actions.
 - Enforce execution limits and prevent conflicting Runs within the same Workflow.
+- For a configured event on a Child Issue, use the parent Work Item reference carried by GithubSync to associate the event with the parent Workflow and emit the event for that Workflow. This is only event correlation/routing: the Orchestrator does not inspect parent/sub-issue graphs or issue dependencies, determine whether a Child Issue is blocked or unblocked, calculate the frontier, or choose a Child Issue for implementation. Closing a Child Issue emits an event for the parent Workflow; it does not close that Workflow.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
 - Validate the Lifecycle Agent's runtime communication operations (completion, handoff, continuation) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
@@ -203,6 +204,8 @@ The EventLog provides at-least-once delivery. Its event-ID deduplication prevent
 
 Initially, allow no more than one active Lifecycle Agent Run per Workflow, even when that Workflow contains multiple Work Items. Do not hold an EventLog delivery claim open for the entire duration of an agent Run. When a configured trigger event arrives for any Work Item in a Workflow that already has an active Run, persist it as a pending trigger for that Workflow and acknowledge the EventLog delivery after that persistence commits. Once the active Run settles, the Orchestrator evaluates the pending triggers and, if agent work is still required, schedules one subsequent Run for that Workflow with the relevant event references.
 
+A configured event on a Child Issue is correlated to the parent Workflow before it enters this pending-trigger handling. GithubSync supplies the Child Issue reference and its parent Work Item reference; the Orchestrator uses the parent reference only to route the event to the parent Workflow. It does not inspect GitHub's blocking relationships or decide whether the Child Issue is ready.
+
 Examples of configured trigger events received during an active Run:
 
 | Event | Recommended handling |
@@ -210,6 +213,7 @@ Examples of configured trigger events received during an active Run:
 | An authorized user replies to an outstanding clarification question | Persist the event; process the reply in a subsequent Run after the active Run settles. |
 | A configured label or Project Board field changes | Persist the event; the subsequent Run reads the current Work Item and Board state. |
 | A linked PR is updated or receives a review | Persist the event and its PR reference; process it in a subsequent Run after the active Run settles. |
+| A Child Issue is closed | Route the event to its parent Workflow and persist it as a pending trigger; after the active Run settles, the Lifecycle Agent reads the current tickets and decides what to do next. |
 
 Do not start parallel Runs for different Work Items belonging to the same Workflow. This is a proposed queueing policy, not a claim that the current implementation already has a pending-trigger store. The exact pending-trigger persistence and scheduling mechanics remain to be designed.
 
@@ -355,6 +359,7 @@ Configuration should declare **which external events wake the agent**, for examp
 - A new work item is created in a configured repository or project.
 - An authorized user posts a supported command or replies to an outstanding question.
 - A configured label or Project Board field changes.
+- A Child Issue is closed; the event wakes the parent Workflow, not a separate Workflow for the Child Issue.
 - A linked PR is updated or receives a review.
 
 A matched trigger starts an agent turn with the event and references to the affected work item. It does **not** prescribe a particular Skill or Task Type. The agent decides what to do after inspecting the current state.
@@ -393,6 +398,8 @@ Keep these as separate provider capabilities.
 | Pull Request | Contains the implementation and review history |
 
 The original request and the delivery tickets are tracker work items. Workflow, Task, and Run remain internal execution records; they must not be confused with the ticket graph.
+
+The Lifecycle Agent uses the selected `to-tickets` Skill and GitHub issue-tracker instruction to create and inspect native Parent / Sub-issue and blocking relationships. Those relationships remain in GitHub as the source of truth. The Orchestrator does not interpret them: it does not inspect blockers, calculate which tickets are unblocked, or select the next ticket. For a configured Child Issue event, GithubSync supplies its parent reference and the Orchestrator only routes/emits that event for the parent Workflow.
 
 ### Board proposal
 
@@ -483,7 +490,8 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
 8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Workflow, including when it contains multiple Work Items. Events for any Work Item in that Workflow are durably retained as pending triggers and considered after the active Run settles.
-9. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
+9. **Child Issue event routing:** configured events on Child Issues are routed to their parent Workflow using the parent Work Item reference supplied by GithubSync. The Orchestrator only correlates and emits the event for the parent Workflow. It does not inspect blocking dependencies, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Workflow.
+10. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
 
