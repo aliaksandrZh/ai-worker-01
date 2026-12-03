@@ -320,15 +320,15 @@ The durable context should live in existing project artifacts:
 
 | Information | Durable location |
 |---|---|
-| Initial request and user discussion | Root GitHub Issues item and its comments |
+| Initial request and user discussion | Parent GitHub Issue and its comments |
 | Confirmed requirements / specification | Specification comment on the same parent Issue |
-| Delivery breakdown | Child issues or linked delivery tickets |
+| Delivery breakdown | Child Issues |
 | Ticket dependencies | Native blocking relationships where supported |
 | Design vocabulary and durable decisions | Repository glossary and ADRs |
 | Implementation state | Repository branch, commits, and linked PR |
 | Review feedback and decisions | PR reviews/comments and the root/ticket discussion |
 
-A resumed execution may reuse an agent session where configured, but correctness must not depend on hidden session memory. After a restart, the agent must be able to reconstruct the relevant state from the Issue, repository, PR, and recorded artifacts.
+After a human handoff, the next Run starts in a new container and restores the same persisted Pi session. Session restoration is part of the resume contract, not an optional optimization. GitHub Issues, repository state, PRs, and recorded artifacts remain the durable source of project truth; the session preserves the conversation and working context across the handoff.
 
 ### Documentation storage
 
@@ -352,17 +352,17 @@ GitHub Pages or a documentation generator such as MkDocs can be added later as a
 
 Each Run works in its own isolated checkout. Documentation is therefore not synchronized directly between agent containers; Git is the synchronization mechanism, and the remote repository is the canonical source of truth.
 
-- **Run start:** create or update the working copy from the selected repository ref and record the exact starting commit SHA. A new Run starts from the latest eligible repository revision.
+- **Run start:** create or update the working copy from the selected repository ref and record the exact starting commit SHA. A new independent Run starts from the latest eligible repository revision. A human-resume Run restores the previous Pi session and continues the associated working branch/ref.
 - **During a Run:** the agent reads and edits documentation in its own checkout. Its documentation changes are committed and pushed to its assigned branch; the agent uses `gh` to create or update the associated PR and link the Issue as required.
 - **After merge:** the merged commit becomes the canonical version. Other active checkouts do not change automatically; subsequent Runs pick up the merged revision when they are created or refreshed.
 - **Long-running Runs:** before publishing, check whether the working branch is behind its target branch. Integrate the required changes from the target branch and resolve conflicts before publication; do not silently overwrite newer documentation.
 - **Concurrent edits:** if multiple agents change the same document, normal Git merge/conflict handling applies. A conflict must be resolved explicitly as part of branch integration.
 
-A Run must retain the commit SHA it started from so its decisions and changes can be traced to the exact code and documentation revision it saw. Reusing an existing checkout or agent session must not make its contents implicitly current.
+A Run must retain the commit SHA it started from so its decisions and changes can be traced to the exact code and documentation revision it saw. Restoring an existing agent session must not make its checkout implicitly current; the Run Worker must restore the matching branch/ref and record the checked-out SHA.
 
-Task dependencies also apply to documentation decisions. If implementation depends on an ADR or other document change that has not yet been merged, the dependent Run must not assume that change is present in the canonical repository. It should wait for the prerequisite change to be merged, or be explicitly given the prerequisite branch/commit and integrate against that exact revision. The dependency should be represented in the work-item relationship rather than relying on agents to discover an unmerged change by chance.
+Task dependencies also apply to documentation decisions. If implementation depends on an ADR or other document change that has not yet been merged, the dependent Run must not assume that change is present in the canonical repository. It should wait for the prerequisite change to be merged, or be explicitly given the prerequisite branch/commit and integrate against that exact revision. The dependency should be represented in the Issue relationship rather than relying on agents to discover an unmerged change by chance.
 
-The Orchestrator/Run Worker owns checkout lifecycle and revision tracking: preparing the checkout from the selected ref, recording the starting SHA, refreshing it at defined boundaries, and ensuring the branch is up to date before publication. Agents edit files and use Git directly within their assigned checkout. In V1, they may use `gh` directly for the associated GitHub GitHub Issues and PR operations; they do not synchronize files directly with other agent containers.
+The Orchestrator/Run Worker owns checkout lifecycle and revision tracking: preparing the checkout from the selected ref, recording the starting SHA, refreshing it at defined boundaries, and ensuring the branch is up to date before publication. Agents edit files and use Git directly within their assigned checkout. In V1, they may use `gh` directly for the associated GitHub Issue and PR operations; they do not synchronize files directly with other agent containers.
 
 ### Retrieval and RAG
 
