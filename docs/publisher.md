@@ -32,8 +32,10 @@ same publication twice, whatever the redelivery count:
   creation it is absent (the PR does not exist yet — the key binds the attempt to the
   Workflow instead);
 - `source` — the orchestration source of the artifact (`plan:{workflowId}`,
-  `review:{runId}`, `notification:{taskId}:{kind}`, `pr:{workflowId}`,
-  `board:{runId}`).
+  `review:{runId}`, `notification:{workflowId}:{sha256(body)}`, `pr:{workflowId}:{runId}`,
+  `label:{workflowId}:{runId}:add|remove:{label}` (status labels),
+  `label:{workflowId}:park:{causationId}:add:{label}` (the awaiting-user overlay),
+  `progress:{workflowId}:{runId}:{sha256(note)}`, `board:{runId}`).
 
 The key is checked against the marker table before the call; the marker is written in
 the same transaction as the successful call.
