@@ -2,7 +2,7 @@
 // profile_secrets — secret NAMES per agent profile: the Orchestrator freezes them into
 // run_scheduled; the Run Worker mounts the host-managed files read-only at /run/secrets/<name>.
 // Names only — values never travel through configuration.
-// profile_resume_session — profiles whose parked-Task resume CONTINUES the previous Run's pi
+// profile_resume_session — profiles whose /resume CONTINUES the previous Run's pi
 // session: the resumed Run inherits the previous Run's SessionId and the worker mounts its
 // session directory. Absent profile = fresh session (the default).
 {
@@ -33,6 +33,7 @@
     "stub": []
   },
   "profile_resume_session": {
+    "coder": true,
     "triage": true,
     "tech-lead": true
   }

@@ -14,12 +14,6 @@ public interface IGithubWriteApi
 
     /// <summary>Creates (or updates, when the PR already exists) the pull request.</summary>
     Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct);
-
-    /// <summary>Submits the review outcome: approve / request changes (+ body).</summary>
-    Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct);
-
-    /// <summary>Moves a Projects v2 card to the named status column.</summary>
-    Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct);
 }
 
 /// <summary>

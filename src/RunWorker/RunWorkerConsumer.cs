@@ -45,7 +45,6 @@ public sealed class RunWorkerConsumer(
     private async Task StartRunAsync(RunScheduled scheduled, long causationId, CancellationToken ct)
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
-        var taskId = scheduled.TaskId ?? throw new PermanentDeliveryException("run_scheduled carries no taskId");
         var runOptions = options.Value;
         var runDir = RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
 
@@ -80,7 +79,7 @@ public sealed class RunWorkerConsumer(
 
         var token = Guid.NewGuid().ToString("N");
         var containerName = $"pi-session-{runId}";
-        var entry = new RunEntry(runId, taskId, scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId"), scheduled.Input,
+        var entry = new RunEntry(runId, scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId"), scheduled.Input,
             containerName, token, DateTime.UtcNow);
 
         // entry env from the run input pointers (docs/run-worker.md "Run input (pointers v2)"):
@@ -158,7 +157,6 @@ public sealed class RunWorkerConsumer(
             await log.AppendAsync(new RunProcessing
             {
                 RunId = scheduled.RunId,
-                TaskId = scheduled.TaskId,
                 WorkflowId = scheduled.WorkflowId,
                 Owner = scheduled.Input.Owner,
                 Repo = scheduled.Input.Repo,
@@ -173,7 +171,6 @@ public sealed class RunWorkerConsumer(
             await log.AppendAsync(new RunFailed
             {
                 RunId = scheduled.RunId,
-                TaskId = scheduled.TaskId,
                 WorkflowId = scheduled.WorkflowId,
                 Owner = scheduled.Input.Owner,
                 Repo = scheduled.Input.Repo,
@@ -190,7 +187,6 @@ public sealed class RunWorkerConsumer(
         await log.AppendAsync(new RunFailed
         {
             RunId = scheduled.RunId,
-            TaskId = scheduled.TaskId,
             WorkflowId = scheduled.WorkflowId,
             Owner = scheduled.Input.Owner,
             Repo = scheduled.Input.Repo,
@@ -216,7 +212,6 @@ public sealed class RunWorkerConsumer(
         await log.AppendAsync(new RunCancelled
         {
             RunId = runId,
-            TaskId = entry.TaskId,
             WorkflowId = entry.WorkflowId,
             Owner = entry.Input.Owner,
             Repo = entry.Input.Repo,
@@ -350,7 +345,6 @@ public sealed class RunWorkerConsumer(
             "succeeded" => new RunCompleted
             {
                 RunId = entry.RunId,
-                TaskId = entry.TaskId,
                 WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,
@@ -362,7 +356,6 @@ public sealed class RunWorkerConsumer(
             "cancelled" => new RunCancelled
             {
                 RunId = entry.RunId,
-                TaskId = entry.TaskId,
                 WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,
@@ -372,7 +365,6 @@ public sealed class RunWorkerConsumer(
             _ => new RunFailed
             {
                 RunId = entry.RunId,
-                TaskId = entry.TaskId,
                 WorkflowId = entry.WorkflowId,
                 Owner = entry.Input.Owner,
                 Repo = entry.Input.Repo,

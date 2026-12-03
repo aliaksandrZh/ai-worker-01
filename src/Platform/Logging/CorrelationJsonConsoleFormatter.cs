@@ -16,7 +16,7 @@ public sealed class PiJsonConsoleFormatterOptions : ConsoleFormatterOptions
 
 /// <summary>
 /// Structured JSON log format: exactly the fields timestamp, level, service, logger,
-/// message, correlationId, repositoryId, workflowId, taskId, runId, eventId — absent identifiers
+/// message, correlationId, repositoryId, workflowId, runId, eventId — absent identifiers
 /// are null, never omitted. `logger` is the emitting category's short name (the worker/consumer
 /// a line came from — one app host runs many). Secrets never enter logs: only allow-listed state
 /// keys (source, action) are emitted from the log state; all other state/scopes are dropped.
@@ -32,7 +32,6 @@ public sealed class CorrelationJsonConsoleFormatter(IOptions<PiJsonConsoleFormat
             ["correlationId"] = c => c.CorrelationId,
             ["repositoryId"] = c => c.RepositoryId,
             ["workflowId"] = c => c.WorkflowId,
-            ["taskId"] = c => c.TaskId,
             ["runId"] = c => c.RunId,
             ["eventId"] = c => c.EventId,
         };

@@ -65,40 +65,6 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
         }
     }
 
-    /// <summary>
-    /// The review can be scheduled before PrPublished lands (docs/incident-2026-11-26-follow-ups.md
-    /// decision 1.2.2), so its PrNumber may be the item number. When the POST 404s and the
-    /// event carries the PR head branch, resolve the open PR by head and retry once against
-    /// the found number; with no PR found the permanent failure stands. A second 404 (the
-    /// resolved PR also missing) propagates — never swallowed.
-    /// </summary>
-    public async Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct)
-    {
-        try
-        {
-            return await SubmitReviewOnceAsync(evt.PrNumber, evt, ct);
-        }
-        catch (GithubPermanentException ex)
-            when (evt.HeadBranch is { } head && ex.Message.Contains("[404]", StringComparison.Ordinal))
-        {
-            if (await FindOpenPrByHeadAsync(evt.Owner, evt.Repo, head, ct) is not { } resolved)
-                throw; // no open PR for the head — the permanent failure stands
-            return await SubmitReviewOnceAsync(resolved, evt, ct);
-        }
-    }
-
-    private async Task<long> SubmitReviewOnceAsync(long prNumber, PublishReview evt, CancellationToken ct)
-    {
-        var json = await SendAsync(HttpMethod.Post,
-            $"repos/{evt.Owner}/{evt.Repo}/pulls/{prNumber}/reviews",
-            new JsonObject
-            {
-                ["event"] = evt.Verdict,
-                ["body"] = evt.Body,
-            }, ct);
-        return (long)json!["id"]!;
-    }
-
     private async Task<long?> FindOpenPrByHeadAsync(string owner, string repo, string headBranch, CancellationToken ct)
     {
         var existing = await SendAsync(HttpMethod.Get,
@@ -106,65 +72,6 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
         return existing is JsonArray list && list.Count > 0 && list[0] is { } openPr
             ? (long)openPr!["number"]!
             : null;
-    }
-
-    public async Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct)
-    {
-        // read-before-write: resolve field/option ids by name (the Poller does not sync them)
-        var meta = await GraphqlAsync(new JsonObject
-        {
-            ["query"] = """
-                query($owner:String!,$project:Int!,$itemId:ID!) {
-                  user(login:$owner) {
-                    projectV2(number:$project) {
-                      field: projectV2FieldByName(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
-                    }
-                  }
-                  node(id:$itemId) { id }
-                }
-                """,
-            ["variables"] = new JsonObject
-            {
-                ["owner"] = evt.Owner,
-                ["project"] = evt.ProjectNumber,
-                ["itemId"] = evt.ItemNodeId,
-            },
-        }, ct);
-
-        var field = meta!["data"]!["user"]!["projectV2"]!["field"]!;
-        var option = field["options"]!.AsArray().FirstOrDefault(o => o!["name"]!.GetValue<string>() == evt.Status)
-            ?? throw new GithubPermanentException($"board column '{evt.Status}' not found");
-        if (meta["data"]!["node"]!["id"] is null)
-            throw new GithubPermanentException($"board item {evt.ItemNodeId} not found");
-
-        await GraphqlAsync(new JsonObject
-        {
-            ["query"] = """
-                mutation($project:ID!,$item:ID!,$field:ID!,$option:String!) {
-                  updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}) {
-                    projectV2Item { id }
-                  }
-                }
-                """,
-            ["variables"] = new JsonObject
-            {
-                ["project"] = await ProjectIdAsync(evt.Owner, evt.ProjectNumber, ct),
-                ["item"] = evt.ItemNodeId,
-                ["field"] = field["id"]!.GetValue<string>(),
-                ["option"] = option!["id"]!.GetValue<string>(),
-            },
-        }, ct);
-    }
-
-    private async Task<string> ProjectIdAsync(string owner, int projectNumber, CancellationToken ct)
-    {
-        var meta = await GraphqlAsync(new JsonObject
-        {
-            ["query"] = "query($owner:String!,$project:Int!){ user(login:$owner){ projectV2(number:$project){ id } } }",
-            ["variables"] = new JsonObject { ["owner"] = owner, ["project"] = projectNumber },
-        }, ct);
-        return meta!["data"]!["user"]!["projectV2"]!["id"]!.GetValue<string>()
-            ?? throw new GithubPermanentException($"project {owner}#{projectNumber} not found");
     }
 
     private async Task<JsonNode> SendAsync(HttpMethod method, string path, JsonObject? body, CancellationToken ct)

@@ -43,8 +43,6 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             ["EventLog:MaxAttempts"] = "3",
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
-            ["Orchestrator:PlanApprovalRequired"] = "false",
-            ["Orchestrator:ManualAcceptanceRequired"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = Path.Combine(
                 Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N")),
         };
@@ -97,21 +95,14 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
 
         Assert.NotNull(workflow);
-        Assert.Equal(WorkflowStatuses.Active, workflow.Status);
-
-        var task = await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None);
-        Assert.NotNull(task);
-        Assert.Equal(TaskTypes.Plan, task.Type);
-        Assert.Equal(TaskStatuses.Queued, task.Status);
-        Assert.Equal(1, await state.CountTasksAsync(
-            workflow.Id, TaskTypes.Plan, uow, CancellationToken.None));
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status);
 
         var run = Assert.Single(await state.ListRunsAsync(
-            task.Id, RunStatuses.Scheduled, uow, CancellationToken.None));
-        Assert.Equal("planner", run.Input.Profile);
+            workflow.Id, uow, CancellationToken.None));
+        Assert.Equal(RunStatuses.Scheduled, run.Status);
+        Assert.Equal("coder", run.Input.Profile);
 
         Assert.Equal(workflow.Id, scheduled[0].WorkflowId);
-        Assert.Equal(task.Id, scheduled[0].TaskId);
         Assert.Equal(run.Id, scheduled[0].RunId);
     }
 
@@ -141,13 +132,12 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
 
         Assert.NotNull(workflow);
-        Assert.Equal(1, await state.CountTasksAsync(
-            workflow.Id, TaskTypes.Plan, uow, CancellationToken.None));
-        Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status);
+        Assert.Single(await state.ListRunsAsync(workflow.Id, uow, CancellationToken.None));
     }
 
     [Fact]
-    public async Task Concurrent_commands_for_one_workflow_create_only_one_active_task_and_run()
+    public async Task Concurrent_commands_for_one_workflow_create_only_one_active_run()
     {
         const long itemNumber = 103;
         var log = _host!.Services.GetRequiredService<IEventLog>();
@@ -191,106 +181,49 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
 
         Assert.NotNull(workflow);
-        Assert.Equal(1, await state.CountTasksAsync(
-            workflow.Id, TaskTypes.Plan, uow, CancellationToken.None));
-        var active = await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None);
-        Assert.NotNull(active);
-        Assert.Single(await state.ListRunsAsync(
-            active.Id, RunStatuses.Scheduled, uow, CancellationToken.None));
+        Assert.Single(await state.ListRunsAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.NotNull(await state.GetActiveRunAsync(workflow.Id, uow, CancellationToken.None));
     }
 
     [Fact]
-    public async Task Review_accept_risk_decision_completes_the_parked_review_and_schedules_testing()
+    public async Task Item_closure_through_the_real_consumer_loop_closes_the_workflow_and_stops_the_run()
     {
         const long itemNumber = 104;
-        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
-        long workflowId;
-        long reviewTaskId;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
 
-        await using (var uow = await state.Factory.BeginAsync(null, CancellationToken.None))
-        {
-            var workflow = await state.GetOrCreateWorkflowAsync(
-                new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
-            workflowId = workflow.Id;
-            reviewTaskId = await state.CreateTaskAsync(
-                workflowId, TaskTypes.Review, uow, CancellationToken.None);
-            await state.SetTaskStatusAsync(
-                reviewTaskId, TaskStatuses.WaitingForHuman, uow, CancellationToken.None);
-            await uow.Events.CommitAsync(CancellationToken.None);
-        }
+        await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
 
-        await _host.Services.GetRequiredService<IEventLog>().AppendAsync(new UserDecision
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 1,
+            "one RunScheduled event",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+        var runId = Assert.Single(scheduled).RunId!.Value;
+
+        await log.AppendAsync(new ItemClosed
         {
             Owner = "workflow-tests",
             Repo = "fixture",
-            ItemNumber = itemNumber,
-            Kind = DecisionKind.ReviewAcceptRisk,
-            Author = "tester",
-            Text = "Accept the remaining risk",
+            Number = itemNumber,
         }, CancellationToken.None);
 
-        var scheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "ReviewAcceptRisk to schedule the TestDesign Run",
-            events => $"RunScheduled count: {events.Length}",
+        var workflow = await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                var run = await state.GetRunAsync(runId, uow, CancellationToken.None);
+                return await state.GetWorkflowAsync(run.WorkflowId, uow, CancellationToken.None);
+            },
+            workflow => workflow.Status == WorkflowStatuses.Closed,
+            "Orchestrator to close the Workflow on ItemClosed",
+            workflow => $"Workflow status: {workflow.Status}",
             WaitTimeout);
 
-        Assert.Equal("testing", Assert.Single(scheduled).Input.Profile);
-        await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
-        Assert.Equal(TaskStatuses.Succeeded,
-            (await state.GetTaskAsync(reviewTaskId, read, CancellationToken.None)).Status);
-        Assert.Equal(TaskTypes.TestDesign,
-            (await state.GetActiveTaskAsync(workflowId, read, CancellationToken.None))!.Type);
-    }
-
-    [Fact]
-    public async Task Review_fixes_decision_starts_a_new_implementation_round()
-    {
-        const long itemNumber = 105;
-        var state = _host!.Services.GetRequiredService<IOrchestrationState>();
-        long workflowId;
-        long reviewTaskId;
-
-        await using (var uow = await state.Factory.BeginAsync(null, CancellationToken.None))
-        {
-            var workflow = await state.GetOrCreateWorkflowAsync(
-                new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
-            workflowId = workflow.Id;
-            reviewTaskId = await state.CreateTaskAsync(
-                workflowId, TaskTypes.Review, uow, CancellationToken.None);
-            await state.SetTaskStatusAsync(
-                reviewTaskId, TaskStatuses.WaitingForHuman, uow, CancellationToken.None);
-            await uow.Events.CommitAsync(CancellationToken.None);
-        }
-
-        await _host.Services.GetRequiredService<IEventLog>().AppendAsync(new UserDecision
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = itemNumber,
-            Kind = DecisionKind.ReviewFixes,
-            Author = "tester",
-            Text = "Please implement the requested fixes",
-        }, CancellationToken.None);
-
-        var scheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "ReviewFixes to schedule a new Implement Run",
-            events => $"RunScheduled count: {events.Length}",
-            WaitTimeout);
-
-        Assert.Equal("coder", Assert.Single(scheduled).Input.Profile);
-        await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
-        Assert.Equal(TaskStatuses.Succeeded,
-            (await state.GetTaskAsync(reviewTaskId, read, CancellationToken.None)).Status);
-        var reviewWorkflow = await state.GetWorkflowAsync(workflowId, read, CancellationToken.None);
-        Assert.Equal(1, reviewWorkflow.ReviewRounds);
-        Assert.Equal(TaskTypes.Implement,
-            (await state.GetActiveTaskAsync(workflowId, read, CancellationToken.None))!.Type);
+        Assert.Equal(WorkflowStatuses.Closed, workflow.Status);
+        Assert.Contains(await _fx.AppendedAsync(),
+            e => e is RunStopRequested stop && stop.RunId == runId);
     }
 
     private async Task<int> ProcessedUserCommandCountAsync()
@@ -305,11 +238,11 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         Owner = "workflow-tests",
         Repo = "fixture",
         ItemNumber = itemNumber,
-        Command = "/plan",
+        Command = "/start",
         CommentId = commentId,
         Author = "tester",
         AuthorPermission = "write",
-        Text = "/plan",
+        Text = "/start",
     };
 
     private static async Task<T> EventuallyAsync<T>(

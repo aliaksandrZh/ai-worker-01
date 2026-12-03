@@ -61,18 +61,3 @@ public sealed record PrUpdated : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, PrNumber).Key;
 }
 
-/// <summary>Board card: column, link to its item (Projects v2).</summary>
-public sealed record ProjectItemChanged : RootEvent
-{
-    public required string Owner { get; init; }
-    public required int ProjectNumber { get; init; }
-    public required string ItemNodeId { get; init; }
-    public required string? Column { get; init; }
-    public required string? LinkedOwner { get; init; }
-    public required string? LinkedRepo { get; init; }
-    public required long? LinkedItemNumber { get; init; }
-
-    public override string StreamKey => LinkedOwner is null
-        ? Streams.Repo(Owner, "board")
-        : new ItemRef(LinkedOwner, LinkedRepo!, LinkedItemNumber!.Value).Key;
-}

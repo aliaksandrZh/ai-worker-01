@@ -6,7 +6,6 @@ namespace PiAgent.Persistence;
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<WorkflowEntity> Workflows => Set<WorkflowEntity>();
-    public DbSet<TaskEntity> Tasks => Set<TaskEntity>();
     public DbSet<RunEntity> Runs => Set<RunEntity>();
     public DbSet<EventEntity> Events => Set<EventEntity>();
     public DbSet<DeadLetterEntity> DeadLetters => Set<DeadLetterEntity>();
@@ -24,10 +23,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Owner).HasColumnName("owner");
             entity.Property(x => x.Repo).HasColumnName("repo");
             entity.Property(x => x.ItemNumber).HasColumnName("item_number");
-            entity.Property(x => x.NodeId).HasColumnName("node_id");
             entity.Property(x => x.Status).HasColumnName("status");
-            entity.Property(x => x.PlanApproved).HasColumnName("plan_approved");
-            entity.Property(x => x.ReviewRounds).HasColumnName("review_rounds");
             entity.Property(x => x.AgentBranch).HasColumnName("agent_branch");
             entity.Property(x => x.HeadSha).HasColumnName("head_sha");
             entity.Property(x => x.HeadPrNumber).HasColumnName("head_pr_number");
@@ -36,40 +32,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Owner).IsRequired();
             entity.Property(x => x.Repo).IsRequired();
             entity.Property(x => x.Status).IsRequired();
-            entity.Property(x => x.PlanApproved).HasDefaultValue(false);
-            entity.Property(x => x.ReviewRounds).HasDefaultValue(0);
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
             entity.HasAlternateKey(x => new { x.Owner, x.Repo, x.ItemNumber })
                 .HasName("orch_workflow_owner_repo_item_number_key");
-        });
-
-        modelBuilder.Entity<TaskEntity>(entity =>
-        {
-            entity.ToTable("orch_task");
-            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
-            entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
-            entity.Property(x => x.Seq).HasColumnName("seq");
-            entity.Property(x => x.Type).HasColumnName("type");
-            entity.Property(x => x.Status).HasColumnName("status");
-            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
-            entity.HasKey(x => x.Id).HasName("pk_orch_task");
-            entity.Property(x => x.Type).IsRequired();
-            entity.Property(x => x.Status).IsRequired();
-            entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
-            entity.HasAlternateKey(x => new { x.WorkflowId, x.Seq })
-                .HasName("orch_task_workflow_id_seq_key");
-            entity.HasOne<WorkflowEntity>()
-                .WithMany()
-                .HasForeignKey(x => x.WorkflowId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("fk_orch_task_orch_workflow_workflow_id");
         });
 
         modelBuilder.Entity<RunEntity>(entity =>
         {
             entity.ToTable("orch_run");
             entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
-            entity.Property(x => x.TaskId).HasColumnName("task_id");
+            entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
             entity.Property(x => x.Status).HasColumnName("status");
             entity.Property(x => x.Input).HasColumnName("input");
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
@@ -77,12 +49,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Status).IsRequired();
             entity.Property(x => x.Input).HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
-            entity.HasIndex(x => x.TaskId).HasDatabaseName("ix_orch_run_task_id");
-            entity.HasOne<TaskEntity>()
+            entity.HasIndex(x => x.WorkflowId).HasDatabaseName("ix_orch_run_workflow_id");
+            entity.HasOne<WorkflowEntity>()
                 .WithMany()
-                .HasForeignKey(x => x.TaskId)
+                .HasForeignKey(x => x.WorkflowId)
                 .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("fk_orch_run_orch_task_task_id");
+                .HasConstraintName("fk_orch_run_orch_workflow_workflow_id");
         });
 
         modelBuilder.Entity<EventEntity>(entity =>
@@ -98,7 +70,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.ClaimedUntil).HasColumnName("claimed_until");
             entity.Property(x => x.Attempts).HasColumnName("attempts");
             entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
-            entity.Property(x => x.TaskId).HasColumnName("task_id");
             entity.Property(x => x.RunId).HasColumnName("run_id");
             entity.Property(x => x.CausationId).HasColumnName("causation_id");
             entity.HasKey(x => x.Id).HasName("pk_events");
@@ -114,22 +85,17 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasFilter("processed_at IS NULL")
                 .HasDatabaseName("ix_events_claim");
             entity.HasIndex(x => x.WorkflowId).HasDatabaseName("ix_events_workflow");
-            entity.HasIndex(x => x.TaskId).HasDatabaseName("ix_events_task");
             entity.HasIndex(x => x.RunId).HasDatabaseName("ix_events_run");
-            // ux_events_type_event_id ((payload ->> 'eventId')) is an expression index the Fluent API
-            // cannot declare; it lives only in the raw SQL of the initial migration. EF diffs models,
-            // not the live schema, so it must not be added to the snapshot by hand.
+            // ux_events_type_event_id ((payload ->> 'eventId')) and ux_events_run_event_id are
+            // expression indexes the Fluent API cannot declare; they live only in the raw SQL
+            // of the initial migration. EF diffs models, not the live schema, so they must not
+            // be added to the snapshot by hand.
 
             entity.HasOne<WorkflowEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.WorkflowId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("fk_events_orch_workflow_workflow_id");
-            entity.HasOne<TaskEntity>()
-                .WithMany()
-                .HasForeignKey(x => x.TaskId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("fk_events_orch_task_task_id");
             entity.HasOne<RunEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.RunId)
@@ -148,7 +114,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.LastError).HasColumnName("last_error");
             entity.Property(x => x.DeadAt).HasColumnName("dead_at");
             entity.Property(x => x.WorkflowId).HasColumnName("workflow_id");
-            entity.Property(x => x.TaskId).HasColumnName("task_id");
             entity.Property(x => x.RunId).HasColumnName("run_id");
             entity.HasKey(x => x.Id).HasName("pk_dead_letter");
             entity.Property(x => x.Stream).IsRequired();
@@ -157,18 +122,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.DeadAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
             entity.Property(x => x.Attempts).IsRequired();
             entity.HasIndex(x => x.WorkflowId).HasDatabaseName("ix_dead_letter_workflow");
-            entity.HasIndex(x => x.TaskId).HasDatabaseName("ix_dead_letter_task");
             entity.HasIndex(x => x.RunId).HasDatabaseName("ix_dead_letter_run");
             entity.HasOne<WorkflowEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.WorkflowId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("fk_dead_letter_orch_workflow_workflow_id");
-            entity.HasOne<TaskEntity>()
-                .WithMany()
-                .HasForeignKey(x => x.TaskId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("fk_dead_letter_orch_task_task_id");
             entity.HasOne<RunEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.RunId)

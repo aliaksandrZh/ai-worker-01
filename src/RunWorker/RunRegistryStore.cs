@@ -47,7 +47,7 @@ public sealed class RunRegistryStore
     public async Task<RunEntry?> GetByTokenAsync(string token, CancellationToken ct = default)
     {
         const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            SELECT rc.run_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
             FROM run_container rc
             JOIN orch_run o ON o.id = rc.run_id
             WHERE rc.callback_token = @token AND rc.finished_at IS NULL
@@ -62,7 +62,7 @@ public sealed class RunRegistryStore
     public async Task<IReadOnlyList<RunEntry>> LoadUnfinishedAsync(CancellationToken ct = default)
     {
         const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            SELECT rc.run_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
             FROM run_container rc
             JOIN orch_run o ON o.id = rc.run_id
             WHERE rc.finished_at IS NULL
@@ -81,7 +81,7 @@ public sealed class RunRegistryStore
     public async Task<RunEntry?> GetAsync(long runId, CancellationToken ct = default)
     {
         const string sql = """
-            SELECT rc.run_id, o.task_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
+            SELECT rc.run_id, rc.workflow_id, o.input, rc.container_id, rc.callback_token, rc.started_at
             FROM run_container rc
             JOIN orch_run o ON o.id = rc.run_id
             WHERE rc.run_id = @run AND rc.finished_at IS NULL
@@ -106,13 +106,13 @@ public sealed class RunRegistryStore
 
     private static RunEntry MapEntry(NpgsqlDataReader r)
     {
-        var input = JsonSerializer.Deserialize<RunInput>(r.GetString(3), JsonOptions)!;
+        var input = JsonSerializer.Deserialize<RunInput>(r.GetString(2), JsonOptions)!;
         return new RunEntry(
-            r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), input,
+            r.GetInt64(0), r.GetInt64(1), input,
             // the container handle: the stored docker id addresses inspect/stop robustly
             // (the derived name would also work, the id is the stronger fact we hold)
-            ContainerName: r.GetString(4),
-            Token: r.GetString(5),
-            StartedUtc: r.GetDateTime(6));
+            ContainerName: r.GetString(3),
+            Token: r.GetString(4),
+            StartedUtc: r.GetDateTime(5));
     }
 }

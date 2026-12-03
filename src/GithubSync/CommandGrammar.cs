@@ -3,12 +3,12 @@ using System.Text.RegularExpressions;
 namespace PiAgent.GithubSync;
 
 /// <summary>
-/// The command grammar (simplified port of the approved design, 2026-11-20, extended to
-/// multiple directives per comment): directives inside blockquotes, fenced/indented code
-/// blocks and inline code are not usable; every directive LINE carries the bot login
-/// (case-sensitive, word-bounded, only whitespace before it) and ≥1 space before the slash
-/// token. A comment may hold several directives — one per line (`@bot /approve` then
-/// `@bot /code`); each becomes its own command.
+/// The command grammar (the worker loop's three commands — start, stop, resume; docs/flows
+/// events.md): directives inside blockquotes, fenced/indented code blocks and inline code
+/// are not usable; every directive LINE carries the bot login (case-sensitive, word-bounded,
+/// only whitespace before it) and ≥1 space before the slash token. A comment may hold
+/// several directives — one per line; each becomes its own command, and a directive's
+/// trailing text rides with it (the /resume reply text).
 /// </summary>
 public static partial class CommandGrammar
 {

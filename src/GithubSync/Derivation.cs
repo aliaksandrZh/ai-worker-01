@@ -78,8 +78,9 @@ internal static class Derivation
         };
 
     /// <summary>The events one comment's observation stands for: the CommentChanged record
-    /// always; the parsed directives — decisions at the edge (docs/flows events.md
-    /// "user_decision") and command drafts the worker resolves permission for.</summary>
+    /// always; the parsed command directives — exactly start, stop and resume (docs/flows
+    /// events.md) — as command drafts the worker resolves permission for. Any other
+    /// directive word is context, not a command.</summary>
     public static CommentEvents CommentEvents(
         string owner, string repo, long itemNumber, GithubComment comment, string botLogin)
     {
@@ -96,49 +97,22 @@ internal static class Derivation
             EventId = $"comment:{comment.Id}:{at}:{Sha8(comment.Body)}",
         };
 
-        var decisions = new List<UserDecision>();
         var commands = new List<CommandDraft>();
 
         if (comment.Author.Equals(botLogin, StringComparison.Ordinal))
-            return new(commentEvent, decisions, commands); // the bot's own comments are noise
+            return new(commentEvent, commands); // the bot's own comments are noise
 
         foreach (var parsed in CommandGrammar.ParseAll(comment.Body, botLogin))
         {
-            switch (parsed.Command)
-            {
-                case "approve":
-                    decisions.Add(new UserDecision
-                    {
-                        Kind = DecisionKind.PlanApproved,
-                        Owner = owner,
-                        Repo = repo,
-                        ItemNumber = itemNumber,
-                        Author = comment.Author,
-                        Text = parsed.TrailingContext,
-                        EventId = $"decision:{comment.Id}:{at}:{Sha8(comment.Body)}",
-                    });
-                    break;
-                case "changes":
-                    decisions.Add(new UserDecision
-                    {
-                        Kind = DecisionKind.PlanChangesRequested,
-                        Owner = owner,
-                        Repo = repo,
-                        ItemNumber = itemNumber,
-                        Author = comment.Author,
-                        Text = parsed.TrailingContext,
-                        EventId = $"decision:{comment.Id}:{at}:{Sha8(comment.Body)}",
-                    });
-                    break;
-                default:
-                    commands.Add(new CommandDraft(parsed.Command, owner, repo, itemNumber,
-                        comment.Id, comment.Author, parsed.TrailingContext,
-                        $"command:{comment.Id}:{at}:{parsed.Command}:{Sha8(comment.Body)}"));
-                    break;
-            }
+            if (parsed.Command is not ("start" or "stop" or "resume"))
+                continue; // the grammar's three commands only — everything else is not a wake
+
+            commands.Add(new CommandDraft(parsed.Command, owner, repo, itemNumber,
+                comment.Id, comment.Author, parsed.TrailingContext,
+                $"command:{comment.Id}:{at}:{parsed.Command}:{Sha8(comment.Body)}"));
         }
 
-        return new(commentEvent, decisions, commands);
+        return new(commentEvent, commands);
     }
 
     private static long Unix(DateTime utc) => new DateTimeOffset(utc, TimeSpan.Zero).ToUnixTimeSeconds();
@@ -176,5 +150,4 @@ internal sealed record CommandDraft(
 
 internal sealed record CommentEvents(
     CommentChanged Comment,
-    IReadOnlyList<UserDecision> Decisions,
     IReadOnlyList<CommandDraft> Commands);

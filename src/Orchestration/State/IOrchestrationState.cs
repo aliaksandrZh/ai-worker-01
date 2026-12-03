@@ -23,7 +23,7 @@ public interface IOrchestrationUnitOfWorkFactory
 }
 
 /// <summary>
-/// Orchestration state (Workflow/Task/Run rows). Every operation participates in the
+/// Orchestration state (Workflow/Run rows). Every operation participates in the
 /// unit of work passed to it — the atomicity unit is one event reaction.
 /// </summary>
 public interface IOrchestrationState
@@ -39,46 +39,31 @@ public interface IOrchestrationState
 
     Task SetWorkflowStatusAsync(long workflowId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
-    Task SetWorkflowPlanAsync(long workflowId, bool approved, long planCommentId, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task SetWorkflowNodeAsync(long workflowId, string nodeId, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
     /// <summary>
-    /// Records the Workflow's run-input pointers: the agent branch a fix round continues
-    /// (from the completed Coder run's git facts) and the head commit a review round pins
+    /// Records the Workflow's run-input pointers: the agent branch a resumed Run continues
+    /// (from the completed Run's git facts) and the head commit a review-feedback Run pins
     /// (from the same facts or from pr_updated). Non-null values overwrite; null preserves.
     /// </summary>
     Task SetWorkflowPointersAsync(long workflowId, string? agentBranch, string? headSha, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     /// <summary>
     /// Records the real PR number the Publisher captured on a successful PR
-    /// create/update (PrPublished) — review runs post to it, not to the item number
-    /// (docs/incident-2026-11-26-review-item27.md, Case B).
+    /// create/update (PrPublished) — resumed runs and review feedback post to it.
     /// </summary>
     Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
-    Task IncrementReviewRoundsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task<long> CreateTaskAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task<TaskRow?> GetActiveTaskAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task<TaskRow> GetTaskAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task SetTaskStatusAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    /// <summary>How many tasks of this type the Workflow already has (round caps).</summary>
-    Task<int> CountTasksAsync(long workflowId, string type, IOrchestrationUnitOfWork uow, CancellationToken ct);
-
-    Task<long> CreateRunAsync(long taskId, RunInput input, IOrchestrationUnitOfWork uow, CancellationToken ct);
+    Task<long> CreateRunAsync(long workflowId, RunInput input, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     Task<RunRow> GetRunAsync(long runId, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
-    /// <summary>The Task's most recent run of any status (session-continuation resumes) — null before the Task's first run.</summary>
-    Task<RunRow?> GetLatestRunAsync(long taskId, IOrchestrationUnitOfWork uow, CancellationToken ct);
+    /// <summary>The Workflow's run still in flight (the one-active-run rule) — null when idle.</summary>
+    Task<RunRow?> GetActiveRunAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
+
+    /// <summary>The Workflow's most recent run of any status (session-continuation resumes) — null before the first run.</summary>
+    Task<RunRow?> GetLatestRunAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     Task SetRunStatusAsync(long runId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
-    /// <summary>Runs of the Task still in flight (for the stop path).</summary>
-    Task<IReadOnlyList<RunRow>> ListRunsAsync(long taskId, string status, IOrchestrationUnitOfWork uow, CancellationToken ct);
+    /// <summary>All runs of the Workflow, oldest first (retry accounting, the stop path).</summary>
+    Task<IReadOnlyList<RunRow>> ListRunsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
 }

@@ -6,7 +6,6 @@ public sealed class CorrelationContext
     public string? CorrelationId { get; set; }
     public string? RepositoryId { get; set; }
     public string? WorkflowId { get; set; }
-    public string? TaskId { get; set; }
     public string? RunId { get; set; }
     public string? EventId { get; set; }
 }

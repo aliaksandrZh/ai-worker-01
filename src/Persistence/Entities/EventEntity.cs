@@ -12,7 +12,6 @@ public sealed class EventEntity
     public DateTime? ClaimedUntil { get; set; }
     public int Attempts { get; set; }
     public long? WorkflowId { get; set; }
-    public long? TaskId { get; set; }
     public long? RunId { get; set; }
     public long? CausationId { get; set; }
 }

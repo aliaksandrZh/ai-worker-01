@@ -28,7 +28,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
         await RunContainerSchema.ResetAsync(_fx);
-        await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3, input: InputJson());
+        await RunContainerSchema.SeedRunAsync(_fx, runId: 7, input: InputJson());
     }
 
     public RunRegistryStoreTests(PostgresFixture fx)
@@ -38,7 +38,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
     }
 
     private static RunEntry Entry(long runId = 7, string token = "tok-7") => new(
-        RunId: runId, TaskId: 3, WorkflowId: 2,
+        RunId: runId, WorkflowId: 2,
         Input: new RunInput
         {
             Owner = "o",
@@ -46,8 +46,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = null,
             Command = "implement",
-            PlanCommentId = 0,
-            Profile = "coder",
+                        Profile = "coder",
             AgentBranch = "issue-7",
             DefaultBranch = "main",
             ReviewHeadSha = null,
