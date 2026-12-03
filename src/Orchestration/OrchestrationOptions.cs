@@ -1,8 +1,8 @@
 namespace PiAgent.Orchestration;
 
 /// <summary>
-/// Orchestrator policies (docs/orchestrator.md §4, mirrored in flows/README.md): applied
-/// while processing events, never drawn as flow nodes.
+/// Orchestrator policies: applied while processing events, never drawn as flow nodes.
+/// The deterministic supervisor's knobs — admission, one active run, retries.
 /// </summary>
 public sealed class OrchestrationOptions
 {
@@ -11,16 +11,13 @@ public sealed class OrchestrationOptions
     /// <summary>Minimum GitHub permission a command author must have (payload-resolved).</summary>
     public string MinCommandPermission { get; set; } = "write";
 
-    /// <summary>Does a new implementation command require an approved plan?</summary>
-    public bool PlanApprovalRequired { get; set; } = true;
+    /// <summary>
+    /// The agent profile every Run runs on. The worker model has one profile (azh-worker,
+    /// ticket T4); until that profile exists, the loop runs on the existing coder profile.
+    /// </summary>
+    public string WorkerProfile { get; set; } = "coder";
 
-    /// <summary>Do passing test results require manual user acceptance?</summary>
-    public bool ManualAcceptanceRequired { get; set; }
-
-    /// <summary>Review → fixing rounds before the Workflow parks.</summary>
-    public int MaxReviewRounds { get; set; } = 3;
-
-    /// <summary>Auto-retries of a failed Run before the Task parks.</summary>
+    /// <summary>Auto-retries of a failed Run before the Workflow parks for a human.</summary>
     public int MaxRunRetries { get; set; } = 2;
 
     /// <summary>
@@ -42,10 +39,10 @@ public sealed class OrchestrationOptions
         new Dictionary<string, IReadOnlyList<string>>();
 
     /// <summary>
-    /// Profiles that resume a parked Task by continuing the previous Run's pi session
-    /// (config plane `profile_resume_session`): the resumed Run inherits the previous
-    /// Run's SessionId and the worker mounts its session directory. Profiles absent
-    /// from the map (or listed false) resume with a fresh session — the default.
+    /// Profiles whose resumed Run continues the previous Run's pi session (config plane
+    /// `profile_resume_session`): the resumed Run inherits the previous Run's SessionId
+    /// and the worker mounts its session directory. Profiles absent from the map (or
+    /// listed false) resume with a fresh session — the default.
     /// </summary>
     public IReadOnlyDictionary<string, bool> ProfileResumeSession { get; set; } =
         new Dictionary<string, bool>();

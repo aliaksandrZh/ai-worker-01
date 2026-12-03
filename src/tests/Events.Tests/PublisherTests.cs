@@ -20,7 +20,6 @@ public sealed class PublisherTests : IAsyncLifetime
     {
         public List<PublishComment> Comments { get; } = [];
         public List<PublishPr> Prs { get; } = [];
-        public List<PublishReview> Reviews { get; } = [];
         public GithubExceptionKind FailWith { get; set; } = GithubExceptionKind.None;
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
@@ -33,17 +32,6 @@ public sealed class PublisherTests : IAsyncLifetime
         {
             Prs.Add(evt);
             return FailOrReturnAsync();
-        }
-
-        public Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct)
-        {
-            Reviews.Add(evt);
-            return FailOrReturnAsync();
-        }
-
-        public Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct)
-        {
-            throw new NotImplementedException();
         }
 
         private Task<long> FailOrReturnAsync() => FailWith switch
@@ -72,8 +60,8 @@ public sealed class PublisherTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _fx.ResetAsync();
-        await _fx.SeedCorrelationAsync(2, 3, 7);
-        await _fx.SeedCorrelationAsync(2, 3, 1);
+        await _fx.SeedCorrelationAsync(2, 7);
+        await _fx.SeedCorrelationAsync(2, 1);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -93,7 +81,6 @@ public sealed class PublisherTests : IAsyncLifetime
     {
         var comment = new PublishComment
         {
-            Kind = PublishCommentKind.Plan,
             Owner = "o",
             Repo = "r",
             EntityNumber = 1,
@@ -113,7 +100,6 @@ public sealed class PublisherTests : IAsyncLifetime
         _github.FailWith = GithubExceptionKind.Transient;
         var comment = new PublishComment
         {
-            Kind = PublishCommentKind.Notification,
             Owner = "o",
             Repo = "r",
             EntityNumber = 1,
@@ -130,11 +116,11 @@ public sealed class PublisherTests : IAsyncLifetime
     {
         var queue = _fx.Log;
         var id = await queue.AppendAsync(
-            new PublishReview { Owner = "o", Repo = "r", PrNumber = 1, Verdict = "APPROVE", Body = "ok", RunId = 1, IdempotencyKey = "review:1" },
+            new PublishComment { Owner = "o", Repo = "r", EntityNumber = 1, RunId = 1, IdempotencyKey = "notification:1", Body = "n" },
             CancellationToken.None);
         _github.FailWith = GithubExceptionKind.Permanent;
 
-        var claimed = await queue.ClaimAsync(["PublishReview"], 10, TimeSpan.FromSeconds(1), CancellationToken.None);
+        var claimed = await queue.ClaimAsync(["PublishComment"], 10, TimeSpan.FromSeconds(1), CancellationToken.None);
         try
         {
             await _publisher.HandleAsync(claimed[0].Event, 1, 0, CancellationToken.None);
@@ -160,7 +146,6 @@ public sealed class PublisherTests : IAsyncLifetime
             Owner = "o",
             Repo = "r",
             WorkflowId = 2,
-            TaskId = 3,
             RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
@@ -177,7 +162,7 @@ public sealed class PublisherTests : IAsyncLifetime
             e => e is PrPublished
             {
                 Owner: "o", Repo: "r", ItemNumber: 27, PrNumber: 42,
-                WorkflowId: 2, TaskId: 3, RunId: 7,
+                WorkflowId: 2, RunId: 7,
             });
     }
 
@@ -190,7 +175,6 @@ public sealed class PublisherTests : IAsyncLifetime
             Owner = "o",
             Repo = "r",
             WorkflowId = 2,
-            TaskId = 3,
             RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
@@ -216,7 +200,6 @@ public sealed class PublisherTests : IAsyncLifetime
             Owner = "o",
             Repo = "r",
             WorkflowId = 2,
-            TaskId = 3,
             RunId = 7,
             ItemNumber = 27,
             IdempotencyKey = "pr:1:coder:1",
@@ -236,7 +219,7 @@ public sealed class PublisherTests : IAsyncLifetime
             e => e is PublishFailed
             {
                 Owner: "o", Repo: "r", ItemNumber: 27, Cause: "gone",
-                WorkflowId: 2, TaskId: 3, RunId: 7,
+                WorkflowId: 2, RunId: 7,
             });
     }
 
@@ -246,7 +229,6 @@ public sealed class PublisherTests : IAsyncLifetime
         _github.FailWith = GithubExceptionKind.Permanent;
         var comment = new PublishComment
         {
-            Kind = PublishCommentKind.Notification,
             Owner = "o",
             Repo = "r",
             EntityNumber = 1,

@@ -65,7 +65,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             "open", [], now));
         _github.Comments[301] =
         [
-            new GithubComment(9001, "tester", "@workflow-bot /plan", now, now),
+            new GithubComment(9001, "tester", "@workflow-bot /start", now, now),
         ];
 
         var settings = new Dictionary<string, string?>
@@ -77,8 +77,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:GithubSync:Enabled"] = "true",
-            ["Orchestrator:PlanApprovalRequired"] = "false",
-            ["Orchestrator:ManualAcceptanceRequired"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
@@ -139,7 +137,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         });
 
         var command = Assert.Single(appended.OfType<UserCommand>());
-        Assert.Equal("plan", command.Command);
+        Assert.Equal("start", command.Command);
         Assert.Equal("tester", _github.LastPermissionLookupLogin);
         Assert.Equal("write", command.AuthorPermission);
 
@@ -147,15 +145,15 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal("workflow-tests", run.Input.Owner);
         Assert.Equal("sync-fixture", run.Input.Repo);
         Assert.Equal(301, run.Input.ItemNumber);
-        Assert.Equal("planner", run.Input.Profile);
+        Assert.Equal("coder", run.Input.Profile);
 
         var state = _host!.Services.GetRequiredService<IOrchestrationState>();
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var workflow = await state.FindWorkflowAsync(
             new ItemRef("workflow-tests", "sync-fixture", 301), uow, CancellationToken.None);
         Assert.NotNull(workflow);
-        Assert.Equal(WorkflowStatuses.Active, workflow.Status);
-        Assert.NotNull(await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status);
+        Assert.NotNull(await state.GetActiveRunAsync(workflow.Id, uow, CancellationToken.None));
     }
 
     [Fact]
@@ -170,13 +168,12 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             events => events.Length == 1,
             "GithubSync and Orchestrator to create the initial Workflow",
             events => $"RunScheduled count: {events.Length}");
-        var run = Assert.Single(scheduled);
-        var runId = run.RunId!.Value;
+        var runId = Assert.Single(scheduled).RunId!.Value;
 
-        var initial = await ReadStateAsync(state, runId);
-        Assert.Equal(WorkflowStatuses.Active, initial.Workflow.Status);
-        Assert.Equal(TaskStatuses.Queued, initial.Task.Status);
-        Assert.Equal(RunStatuses.Scheduled, initial.Run.Status);
+        await using var read = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var initial = await state.GetWorkflowAsync(
+            (await state.GetRunAsync(runId, read, CancellationToken.None)).WorkflowId, read, CancellationToken.None);
+        Assert.Equal(WorkflowStatuses.Working, initial.Status);
 
         var closedAt = DateTime.UtcNow.AddSeconds(5);
         _github.Items[0] = new GithubItem(
@@ -199,22 +196,19 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal("workflow-tests", Assert.Single(closed).Owner);
         Assert.Equal("sync-fixture", closed[0].Repo);
 
-        var final = await EventuallyAsync(
-            () => ReadStateAsync(state, runId),
-            value => value.Workflow.Status == WorkflowStatuses.Closed
-                && value.Task.Status == TaskStatuses.Cancelled,
-            "Orchestrator to close the Workflow and cancel its queued Task",
-            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+        var finalWorkflow = await EventuallyAsync(
+            async () => await ReadWorkflowAsync(state, initial.Id),
+            workflow => workflow.Status == WorkflowStatuses.Closed,
+            "Orchestrator to close the Workflow",
+            workflow => $"Workflow={workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
-        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
-        Assert.Equal(RunStatuses.Scheduled, final.Run.Status);
+        Assert.Equal(WorkflowStatuses.Closed, finalWorkflow.Status);
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunStopRequested stop && stop.RunId == runId);
     }
 
     [Fact]
-    public async Task Ordinary_comments_and_bot_notifications_do_not_resume_a_parked_task()
+    public async Task Ordinary_comments_and_bot_notifications_do_not_resume_a_parked_workflow()
     {
         const long itemNumber = 301;
         var log = _host!.Services.GetRequiredService<IEventLog>();
@@ -234,7 +228,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             Repo = "sync-fixture",
             ItemNumber = itemNumber,
             RunId = run.RunId,
-            TaskId = run.TaskId,
             WorkflowId = run.WorkflowId,
             Description = "A human decision is required",
             Cause = "The agent cannot continue autonomously",
@@ -242,14 +235,10 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         }, CancellationToken.None);
 
         await EventuallyAsync(
-            async () =>
-            {
-                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
-                return await state.GetTaskAsync(run.TaskId!.Value, uow, CancellationToken.None);
-            },
-            task => task.Status == TaskStatuses.WaitingForHuman,
-            "Orchestrator to park the Task before checking new comments",
-            task => $"Task status: {task.Status}");
+            async () => await ReadWorkflowAsync(state, run.WorkflowId!.Value),
+            workflow => workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "Orchestrator to park the Workflow before checking new comments",
+            workflow => $"Workflow status: {workflow.Status}");
 
         var originalComment = _github.Comments[itemNumber][0];
         _github.Comments[itemNumber] =
@@ -278,18 +267,14 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             e => e.Input.ItemNumber == itemNumber);
 
         await using var finalUow = await state.Factory.BeginAsync(null, CancellationToken.None);
-        var finalTask = await state.GetTaskAsync(run.TaskId!.Value, finalUow, CancellationToken.None);
-        Assert.Equal(TaskStatuses.WaitingForHuman, finalTask.Status);
+        var finalWorkflow = await state.GetWorkflowAsync(run.WorkflowId!.Value, finalUow, CancellationToken.None);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, finalWorkflow.Status);
     }
 
-    private async Task<(WorkflowRow Workflow, TaskRow Task, RunRow Run)> ReadStateAsync(
-        IOrchestrationState state, long runId)
+    private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, long workflowId)
     {
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
-        var run = await state.GetRunAsync(runId, uow, CancellationToken.None);
-        var task = await state.GetTaskAsync(run.TaskId, uow, CancellationToken.None);
-        var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, CancellationToken.None);
-        return (workflow, task, run);
+        return await state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);
     }
 
     private static async Task<T> EventuallyAsync<T>(

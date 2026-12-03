@@ -64,17 +64,16 @@ public sealed class RunWatchdogTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = null,
             Command = "plan",
-            PlanCommentId = 0,
             Profile = "planner",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = null,
         };
         // the registry reads run facts back from orch_run — seed it with the same input
-        await RunContainerSchema.SeedRunAsync(_fx, runId, taskId: 3,
+        await RunContainerSchema.SeedRunAsync(_fx, runId,
             input: System.Text.Json.JsonSerializer.Serialize(input,
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        await _consumer.HandleAsync(new RunScheduled { RunId = runId, TaskId = 3, WorkflowId = 2, Input = input, Secrets = null },
+        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = 2, Input = input, Secrets = null },
             attempt: 1, causationId: 0, CancellationToken.None);
     }
 
@@ -101,7 +100,6 @@ public sealed class RunWatchdogTests : IAsyncLifetime
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("without a terminal callback", failed.Cause);
         Assert.Equal(2, failed.WorkflowId);
-        Assert.Equal(3, failed.TaskId);
         Assert.Equal(7, failed.RunId);
         Assert.Empty(await _store.LoadUnfinishedAsync());
     }

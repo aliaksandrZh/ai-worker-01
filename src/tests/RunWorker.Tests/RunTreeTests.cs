@@ -57,7 +57,7 @@ public sealed class RunTreeTests : IDisposable
     private static RunInput MinimalInput() => new RunInput
     {
         Owner = "o", Repo = "r", ItemNumber = 27, PrNumber = null, Command = "plan",
-        PlanCommentId = 0, Profile = "planner", AgentBranch = null, DefaultBranch = "main",
+        Profile = "planner", AgentBranch = null, DefaultBranch = "main",
         ReviewHeadSha = null, SessionId = "abc123",
     };
 }

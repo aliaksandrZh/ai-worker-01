@@ -71,7 +71,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     private static RunInput PlannerInput() => new RunInput
     {
         Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null,
-        Command = "/plan", PlanCommentId = 0, Profile = "planner",
+        Command = "/plan", Profile = "planner",
         AgentBranch = null, DefaultBranch = "main", ReviewHeadSha = null,
     };
 
@@ -80,9 +80,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     {
         // the durable registry reads the run facts back from orch_run — seed it with the
         // same input the Orchestrator would have written at run_scheduled
-        await RunContainerSchema.SeedRunAsync(_fx, runId, taskId: 3,
+        await RunContainerSchema.SeedRunAsync(_fx, runId,
             input: JsonSerializer.Serialize(input, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        await _consumer.HandleAsync(new RunScheduled { RunId = runId, TaskId = 3, WorkflowId = 2, Input = input, Secrets = secrets },
+        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = 2, Input = input, Secrets = secrets },
             attempt: 1, causationId: 0, CancellationToken.None);
     }
 
@@ -145,7 +145,6 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             new RunScheduled
             {
                 RunId = 7,
-                TaskId = 3,
                 WorkflowId = 2,
                 Input = PlannerInput(),
                 Secrets = ["github-write-pat.txt"],
@@ -173,7 +172,6 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             new RunScheduled
             {
                 RunId = 7,
-                TaskId = 3,
                 WorkflowId = 2,
                 Input = PlannerInput(),
                 Secrets = ["github-write-pat.txt"],
@@ -184,7 +182,6 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         Assert.Contains("secret_missing", failed.Cause);
         Assert.Contains("github-write-pat.txt", failed.Cause);
         Assert.Equal(2, failed.WorkflowId);
-        Assert.Equal(3, failed.TaskId);
         Assert.Equal(7, failed.RunId);
         Assert.Null(_docker.LastPlan);      // fail closed: nothing was provisioned
         Assert.Empty(await _store.LoadUnfinishedAsync()); // nothing in flight
@@ -212,7 +209,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var consumer = ConsumerWith(stubBehavior: "no_completion");
 
         await consumer.HandleAsync(
-            new RunScheduled { RunId = 7, TaskId = 3, WorkflowId = 2, Input = PlannerInput() with { Profile = "stub" } },
+            new RunScheduled { RunId = 7, WorkflowId = 2, Input = PlannerInput() with { Profile = "stub" } },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Contains("STUB_BEHAVIOR=no_completion", _docker.LastPlan!.Env);
@@ -300,7 +297,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var completed = Assert.Single((await _fx.AppendedAsync()).OfType<RunCompleted>());
         Assert.Equal("ai/task-1", completed.Branch);
         Assert.Equal(2, completed.WorkflowId);
-        Assert.Equal(3, completed.TaskId);
+        Assert.Equal(2, completed.WorkflowId);
         Assert.Equal(7, completed.RunId);
     }
 

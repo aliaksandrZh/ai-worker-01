@@ -41,7 +41,7 @@ public class CorrelationJsonConsoleFormatterTests
     {
         try
         {
-            CorrelationAccessor.Current = new CorrelationContext { TaskId = "t-1" };
+            CorrelationAccessor.Current = new CorrelationContext { RunId = "r-1" };
 
             var json = FormatOne("hello");
 
@@ -53,15 +53,14 @@ public class CorrelationJsonConsoleFormatterTests
             Assert.Equal(System.Text.Json.JsonValueKind.Object, root.ValueKind);
 
             string[] allFields =
-                ["timestamp", "level", "service", "logger", "message", "correlationId", "repositoryId", "workflowId", "taskId", "runId", "eventId"];
+                ["timestamp", "level", "service", "logger", "message", "correlationId", "repositoryId", "workflowId", "runId", "eventId"];
             foreach (var field in allFields)
                 Assert.True(root.TryGetProperty(field, out _), $"missing field {field}");
 
-            Assert.Equal("t-1", root.GetProperty("taskId").GetString());
+            Assert.Equal("r-1", root.GetProperty("runId").GetString());
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("correlationId").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("repositoryId").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("workflowId").ValueKind);
-            Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("runId").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("eventId").ValueKind);
 
             Assert.Equal("test-service", root.GetProperty("service").GetString());

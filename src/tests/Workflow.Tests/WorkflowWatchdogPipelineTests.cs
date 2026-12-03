@@ -44,7 +44,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 publish_marker,
                 run_container,
                 orch_run,
-                orch_task,
                 orch_workflow
             RESTART IDENTITY CASCADE
             """))
@@ -76,7 +75,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["EventLog:MaxAttempts"] = "3",
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
-            ["Orchestrator:PlanApprovalRequired"] = "false",
             ["Orchestrator:MaxRunRetries"] = "0",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
@@ -119,27 +117,28 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             Directory.Delete(_workspaceRoot, recursive: true);
     }
 
+    private UserCommand StartCommand(long itemNumber) => new()
+    {
+        Owner = "workflow-tests",
+        Repo = "watchdog-fixture",
+        ItemNumber = itemNumber,
+        Command = "/start",
+        CommentId = itemNumber,
+        Author = "tester",
+        AuthorPermission = "write",
+        Text = "/start",
+    };
+
     [Fact]
     public async Task Exited_container_without_terminal_callback_is_failed_by_watchdog_and_parked_by_orchestrator()
     {
         const long itemNumber = 501;
         var orchestrator = _host!.Services.GetRequiredService<Orchestrator>();
-        var command = new UserCommand
-        {
-            Owner = "workflow-tests",
-            Repo = "watchdog-fixture",
-            ItemNumber = itemNumber,
-            Command = "/plan",
-            CommentId = itemNumber,
-            Author = "tester",
-            AuthorPermission = "write",
-            Text = "/plan",
-        };
 
-        // Create the real Workflow/Task/Run state through the production Orchestrator.
+        // Create the real Workflow/Run state through the production Orchestrator.
         // Invoke the production Run Worker consumer once before host startup so the watchdog
         // finds a durable in-flight registry row in its immediate first sweep.
-        await orchestrator.HandleUserCommandAsync(command, causationId: 1, CancellationToken.None);
+        await orchestrator.HandleUserCommandAsync(StartCommand(itemNumber), causationId: 1, CancellationToken.None);
 
         var scheduled = Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>());
         _provisioner.NextSnapshot = new ContainerSnapshot(
@@ -168,13 +167,12 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var final = await EventuallyAsync(
             () => ReadStateAsync(state, scheduled.RunId!.Value),
             value => value.Run.Status == RunStatuses.Failed
-                && value.Task.Status == TaskStatuses.WaitingForHuman,
-            "Orchestrator to park the Task after watchdog failure with zero retry budget",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "Orchestrator to park the Workflow after watchdog failure with zero retry budget",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, final.Workflow.Status);
         Assert.Equal(RunStatuses.Failed, final.Run.Status);
-        Assert.Equal(TaskStatuses.WaitingForHuman, final.Task.Status);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
         Assert.Single(await _fx.AppendedAsync(),
             e => e is PublishComment notification
@@ -189,19 +187,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         const string eventId = "watchdog-recorded-terminal-callback";
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var orchestrator = _host.Services.GetRequiredService<Orchestrator>();
-        var command = new UserCommand
-        {
-            Owner = "workflow-tests",
-            Repo = "watchdog-fixture",
-            ItemNumber = itemNumber,
-            Command = "/plan",
-            CommentId = itemNumber,
-            Author = "tester",
-            AuthorPermission = "write",
-            Text = "/plan",
-        };
 
-        await orchestrator.HandleUserCommandAsync(command, causationId: 3, CancellationToken.None);
+        await orchestrator.HandleUserCommandAsync(StartCommand(itemNumber), causationId: 3, CancellationToken.None);
         var scheduled = Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>());
         await _host.Services.GetRequiredService<RunWorkerConsumer>().HandleAsync(
             scheduled, attempt: 1, causationId: 3, CancellationToken.None);
@@ -213,7 +200,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var callback = new AgentCallback
         {
             RunId = scheduled.RunId,
-            TaskId = scheduled.TaskId,
             WorkflowId = scheduled.WorkflowId,
             Route = "completed",
             EventId = eventId,
@@ -253,12 +239,11 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
         var final = await EventuallyAsync(
             () => ReadStateAsync(state, scheduled.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
+            value => value.Run.Status == RunStatuses.Succeeded,
             "Orchestrator to complete the Run instead of accepting watchdog failure",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Equal(WorkflowStatuses.Working, final.Workflow.Status);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunFailed failed && failed.RunId == scheduled.RunId);
@@ -269,19 +254,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
     {
         const long itemNumber = 502;
         var orchestrator = _host!.Services.GetRequiredService<Orchestrator>();
-        var command = new UserCommand
-        {
-            Owner = "workflow-tests",
-            Repo = "watchdog-fixture",
-            ItemNumber = itemNumber,
-            Command = "/plan",
-            CommentId = itemNumber,
-            Author = "tester",
-            AuthorPermission = "write",
-            Text = "/plan",
-        };
 
-        await orchestrator.HandleUserCommandAsync(command, causationId: 2, CancellationToken.None);
+        await orchestrator.HandleUserCommandAsync(StartCommand(itemNumber), causationId: 2, CancellationToken.None);
         var scheduled = Assert.Single((await _fx.AppendedAsync()).OfType<RunScheduled>());
         Assert.Equal("running", _provisioner.NextSnapshot.State);
 
@@ -305,13 +279,12 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var final = await EventuallyAsync(
             () => ReadStateAsync(state, scheduled.RunId!.Value),
             value => value.Run.Status == RunStatuses.Failed
-                && value.Task.Status == TaskStatuses.WaitingForHuman,
-            "Orchestrator to park the Task after watchdog timeout with zero retry budget",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "Orchestrator to park the Workflow after watchdog timeout with zero retry budget",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, final.Workflow.Status);
         Assert.Equal(RunStatuses.Failed, final.Run.Status);
-        Assert.Equal(TaskStatuses.WaitingForHuman, final.Task.Status);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
         Assert.Single(await _fx.AppendedAsync(),
             e => e is PublishComment notification
@@ -319,14 +292,13 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 && notification.Body.Contains("failed after 1 attempts", StringComparison.Ordinal));
     }
 
-    private async Task<(WorkflowRow Workflow, TaskRow Task, RunRow Run)> ReadStateAsync(
+    private async Task<(WorkflowRow Workflow, RunRow Run)> ReadStateAsync(
         IOrchestrationState state, long runId)
     {
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var run = await state.GetRunAsync(runId, uow, CancellationToken.None);
-        var task = await state.GetTaskAsync(run.TaskId, uow, CancellationToken.None);
-        var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, CancellationToken.None);
-        return (workflow, task, run);
+        var workflow = await state.GetWorkflowAsync(run.WorkflowId, uow, CancellationToken.None);
+        return (workflow, run);
     }
 
     private static async Task<T> EventuallyAsync<T>(

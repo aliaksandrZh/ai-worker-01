@@ -2,22 +2,14 @@ namespace PiAgent.Events;
 
 /// <summary>events.md "Publication events (Orchestrator → Publisher)".</summary>
 
-/// <summary>Plan, bug report, notification — an issue or PR comment.</summary>
+/// <summary>A notification comment on the issue (rejections, escalations, progress notes).</summary>
 public sealed record PublishComment : RepositoryEvent
 {
-    public required PublishCommentKind Kind { get; init; }
     public required long EntityNumber { get; init; }
     public required string IdempotencyKey { get; init; }
     public required string Body { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, EntityNumber).Key;
-}
-
-public enum PublishCommentKind
-{
-    Plan,
-    Bug,
-    Notification,
 }
 
 /// <summary>PR creation after an implement Run; PR update on further rounds.</summary>
@@ -57,9 +49,9 @@ public enum PublishPrKind
 
 /// <summary>
 /// A PR publication died permanently (the Publisher announces it before dead-lettering):
-/// the Orchestrator parks the implement Task waiting on that PR — processing must never
-/// be a terminal state. Appended for PublishPr only: the one publication a Task waits
-/// on; comment/board failures are best-effort and leave nothing stranded.
+/// the Orchestrator parks the Workflow waiting on that PR — processing must never be a
+/// terminal state. Appended for PublishPr only: the one publication the delivery waits
+/// on; comment failures are best-effort and leave nothing stranded.
 /// </summary>
 public sealed record PublishFailed : RepositoryEvent
 {
@@ -70,26 +62,3 @@ public sealed record PublishFailed : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
-/// <summary>Review outcome: approve / request changes + inline comments.</summary>
-public sealed record PublishReview : RepositoryEvent
-{
-    public required long PrNumber { get; init; }
-    public required string Verdict { get; init; }
-    public required string Body { get; init; }
-    public required string IdempotencyKey { get; init; }
-    public string? HeadBranch { get; init; }
-
-    public override string StreamKey => new ItemRef(Owner, Repo, PrNumber).Key;
-}
-
-/// <summary>Projects v2 card status (GraphQL option-id resolution inside the Publisher).</summary>
-public sealed record PublishBoardMove : RootEvent
-{
-    public required string Owner { get; init; }
-    public required int ProjectNumber { get; init; }
-    public required string ItemNodeId { get; init; }
-    public required string Status { get; init; }
-    public required string IdempotencyKey { get; init; }
-
-    public override string StreamKey => Streams.Repo(Owner, $"project{ProjectNumber}");
-}

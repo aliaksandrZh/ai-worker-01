@@ -46,31 +46,37 @@ public sealed class DerivationTests
     public void A_comment_yields_comment_changed_plus_its_commands()
     {
         var derived = Derivation.CommentEvents("o", "r", 25,
-            new GithubComment(10, "alice", "@jsxhuz /code fix the bug", Now, Now), Bot);
+            new GithubComment(10, "alice", "@jsxhuz /start fix the bug", Now, Now), Bot);
 
         Assert.IsType<CommentChanged>(derived.Comment);
-        Assert.Empty(derived.Decisions);
         var draft = Assert.Single(derived.Commands);
-        Assert.Equal("code", draft.Command);
+        Assert.Equal("start", draft.Command);
         Assert.Equal("alice", draft.Author);
         Assert.Equal("fix the bug", draft.TrailingContext);
         // the draft is one permission short of the record
         var command = draft.Build("write");
         Assert.IsType<UserCommand>(command);
         Assert.Equal("write", command.AuthorPermission);
-        Assert.Equal("code", command.Command);
+        Assert.Equal("start", command.Command);
     }
 
     [Fact]
-    public void Approve_and_changes_become_decisions_not_commands()
+    public void Approve_and_changes_are_no_longer_commands()
     {
         var derived = Derivation.CommentEvents("o", "r", 25,
             new GithubComment(10, "alice", "@jsxhuz /approve\n@jsxhuz /changes", Now, Now), Bot);
 
         Assert.Empty(derived.Commands);
-        Assert.Equal(2, derived.Decisions.Count);
-        Assert.Contains(derived.Decisions, d => d.Kind == DecisionKind.PlanApproved);
-        Assert.Contains(derived.Decisions, d => d.Kind == DecisionKind.PlanChangesRequested);
+    }
+
+    [Fact]
+    public void Only_the_three_grammar_commands_become_command_drafts()
+    {
+        var derived = Derivation.CommentEvents("o", "r", 25,
+            new GithubComment(10, "alice", "@jsxhuz /start\n@jsxhuz /stop\n@jsxhuz /resume the answer", Now, Now), Bot);
+
+        Assert.Equal(["start", "stop", "resume"], derived.Commands.Select(c => c.Command).ToArray());
+        Assert.Equal("the answer", derived.Commands.Last().TrailingContext);
     }
 
     [Fact]
@@ -79,7 +85,6 @@ public sealed class DerivationTests
         var derived = Derivation.CommentEvents("o", "r", 25,
             new GithubComment(10, Bot, "@jsxhuz /code", Now, Now), Bot);
 
-        Assert.Empty(derived.Decisions);
         Assert.Empty(derived.Commands);
     }
 }

@@ -18,7 +18,7 @@ public sealed class PublisherConsumer(
 {
     public Type[] Consumes { get; } =
     [
-        typeof(PublishComment), typeof(PublishPr), typeof(PublishReview)
+        typeof(PublishComment), typeof(PublishPr)
     ];
 
     public string Name => "Publisher";
@@ -49,7 +49,6 @@ public sealed class PublisherConsumer(
                                 ItemNumber = pr.ItemNumber,
                                 PrNumber = prNumber,
                                 WorkflowId = pr.WorkflowId,
-                                TaskId = pr.TaskId,
                                 RunId = pr.RunId,
                                 CausationId = causationId,
                             }, ct);
@@ -57,10 +56,6 @@ public sealed class PublisherConsumer(
                     }, causationId, ct);
                 break;
 
-            case PublishReview review:
-                await PublishOnceAsync(review, review.IdempotencyKey,
-                    () => github.SubmitReviewAsync(review, ct), causationId, ct);
-                break;
         }
     }
 
@@ -97,7 +92,6 @@ public sealed class PublisherConsumer(
                         IdempotencyKey = pr.IdempotencyKey,
                         Cause = ex.Message,
                         WorkflowId = pr.WorkflowId,
-                        TaskId = pr.TaskId,
                         RunId = pr.RunId,
                         CausationId = causationId,
                     }, ct);

@@ -14,9 +14,9 @@ using Xunit;
 namespace PiAgent.Workflow.Tests;
 
 /// <summary>
-/// The standalone spec/requirements publication beats against the real consumer loop:
-/// a submitted spec or triage requirements publishes one comment keyed on the Run — a
-/// resumed Run's revision publishes a fresh comment instead of being deduplicated away.
+/// The spec publication beat against the real consumer loop: a submitted spec publishes
+/// one comment keyed on the Workflow and the Run — a resumed Run's revision publishes a
+/// fresh comment instead of being deduplicated away.
 /// </summary>
 [Collection("PostgresLog")]
 public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
@@ -73,44 +73,15 @@ public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task To_spec_command_schedules_a_tech_lead_run()
-    {
-        const long itemNumber = 201;
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-
-        await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
-
-        var scheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
-            events => events.Length == 1,
-            "one RunScheduled event",
-            events => $"RunScheduled count: {events.Length}",
-            WaitTimeout);
-
-        var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
-
-        var workflow = await state.FindWorkflowAsync(
-            new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
-        Assert.NotNull(workflow);
-
-        var task = await state.GetActiveTaskAsync(workflow.Id, uow, CancellationToken.None);
-        Assert.NotNull(task);
-        Assert.Equal(TaskTypes.ToSpec, task.Type);
-        Assert.Equal(1, await state.CountTasksAsync(workflow.Id, TaskTypes.ToSpec, uow, CancellationToken.None));
-        Assert.Equal("tech-lead", Assert.Single(scheduled).Input.Profile);
-    }
-
-    [Fact]
     public async Task Specs_submitted_publishes_one_comment_per_run()
     {
-        var (workflowId, taskId, run1, workflow) = await SeedTaskAsync(202, TaskTypes.ToSpec);
+        var (workflowId, run1, _) = await SeedWorkflowAsync(202);
         var log = _host!.Services.GetRequiredService<IEventLog>();
 
-        var run2 = await SeedRunAsync(workflow, taskId);
+        var run2 = await SeedRunAsync(workflowId);
 
-        await log.AppendAsync(Specs(202, workflowId, taskId, run1, "## Spec v1"), CancellationToken.None);
-        await log.AppendAsync(Specs(202, workflowId, taskId, run2, "## Spec v2"), CancellationToken.None);
+        await log.AppendAsync(Specs(202, workflowId, run1, "## Spec v1"), CancellationToken.None);
+        await log.AppendAsync(Specs(202, workflowId, run2, "## Spec v2"), CancellationToken.None);
 
         var published = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<PublishComment>().ToArray(),
@@ -119,55 +90,8 @@ public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
             events => $"PublishComment count: {events.Length}",
             WaitTimeout);
 
-        Assert.All(published, c => Assert.Equal(PublishCommentKind.Notification, c.Kind));
-        Assert.Equal("## Spec v1", Assert.Single(published, c => c.IdempotencyKey == $"specs:{workflowId}:{taskId}:{run1}").Body);
-        Assert.Equal("## Spec v2", Assert.Single(published, c => c.IdempotencyKey == $"specs:{workflowId}:{taskId}:{run2}").Body);
-    }
-
-    [Fact]
-    public async Task Specs_submitted_for_another_task_type_is_ignored()
-    {
-        var (workflowId, taskId, runId, _) = await SeedTaskAsync(203, TaskTypes.Triage);
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-
-        await log.AppendAsync(Specs(203, workflowId, taskId, runId, "## Spec"), CancellationToken.None);
-
-        await EventuallyAsync(
-            ProcessedSpecsCountAsync,
-            count => count == 1,
-            "the SpecsSubmitted event to be acknowledged",
-            count => $"processed SpecsSubmitted count: {count}",
-            WaitTimeout);
-
-        Assert.Empty((await _fx.AppendedAsync()).OfType<PublishComment>());
-    }
-
-    [Fact]
-    public async Task Requirements_submitted_publishes_with_the_run_key()
-    {
-        var (workflowId, taskId, runId, _) = await SeedTaskAsync(204, TaskTypes.Triage);
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-
-        await log.AppendAsync(new RequirementsSubmitted
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = 204,
-            TaskId = taskId,
-            RunId = runId,
-            WorkflowId = workflowId,
-            Requirements = "## Clarified requirements",
-        }, CancellationToken.None);
-
-        var published = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishComment>().ToArray(),
-            events => events.Length == 1,
-            "one PublishComment event",
-            events => $"PublishComment count: {events.Length}",
-            WaitTimeout);
-
-        Assert.Equal("## Clarified requirements", Assert.Single(published).Body);
-        Assert.Equal($"triage:{workflowId}:{taskId}:{runId}", Assert.Single(published).IdempotencyKey);
+        Assert.Equal("## Spec v1", Assert.Single(published, c => c.IdempotencyKey == $"specs:{workflowId}:{run1}").Body);
+        Assert.Equal("## Spec v2", Assert.Single(published, c => c.IdempotencyKey == $"specs:{workflowId}:{run2}").Body);
     }
 
     private async Task<long> ProcessedSpecsCountAsync()
@@ -178,24 +102,24 @@ public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
     }
 
     // the events table carries a foreign key on run_id — runs must exist, not be fabricated
-    private async Task<(long WorkflowId, long TaskId, long RunId, WorkflowRow Workflow)> SeedTaskAsync(long itemNumber, string taskType)
+    private async Task<(long WorkflowId, long RunId, WorkflowRow Workflow)> SeedWorkflowAsync(long itemNumber)
     {
         var state = _host!.Services.GetRequiredService<IOrchestrationState>();
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var workflow = await state.GetOrCreateWorkflowAsync(
             new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
-        var taskId = await state.CreateTaskAsync(workflow.Id, taskType, uow, CancellationToken.None);
-        var runId = await state.CreateRunAsync(taskId, RunInput(workflow), uow, CancellationToken.None);
+        var runId = await state.CreateRunAsync(workflow.Id, RunInput(workflow), uow, CancellationToken.None);
         await uow.Events.CommitAsync(CancellationToken.None);
-        return (workflow.Id, taskId, runId, workflow);
+        return (workflow.Id, runId, workflow);
     }
 
     // the events table carries a foreign key on run_id — runs must exist, not be fabricated
-    private async Task<long> SeedRunAsync(WorkflowRow workflow, long taskId)
+    private async Task<long> SeedRunAsync(long workflowId)
     {
         var state = _host!.Services.GetRequiredService<IOrchestrationState>();
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
-        var runId = await state.CreateRunAsync(taskId, RunInput(workflow), uow, CancellationToken.None);
+        var workflow = await state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);
+        var runId = await state.CreateRunAsync(workflowId, RunInput(workflow), uow, CancellationToken.None);
         await uow.Events.CommitAsync(CancellationToken.None);
         return runId;
     }
@@ -205,37 +129,23 @@ public sealed class WorkflowSpecsPipelineTests : IAsyncLifetime
         Owner = workflow.Owner,
         Repo = workflow.Repo,
         ItemNumber = workflow.ItemNumber,
-        Command = "test",
+        Command = "start",
         PrNumber = null,
-        PlanCommentId = 0,
-        Profile = "tech-lead",
+        Profile = "coder",
         AgentBranch = null,
         DefaultBranch = "main",
         ReviewHeadSha = null,
         SessionId = Guid.NewGuid().ToString("N"),
     };
 
-    private static SpecsSubmitted Specs(long itemNumber, long workflowId, long taskId, long runId, string body) => new()
+    private static SpecsSubmitted Specs(long itemNumber, long workflowId, long runId, string body) => new()
     {
         Owner = "workflow-tests",
         Repo = "fixture",
         ItemNumber = itemNumber,
-        TaskId = taskId,
         RunId = runId,
         WorkflowId = workflowId,
         Specs = body,
-    };
-
-    private static UserCommand Command(long itemNumber, long commentId) => new()
-    {
-        Owner = "workflow-tests",
-        Repo = "fixture",
-        ItemNumber = itemNumber,
-        Command = "/to-spec",
-        CommentId = commentId,
-        Author = "tester",
-        AuthorPermission = "write",
-        Text = "/to-spec",
     };
 
     private static async Task<T> EventuallyAsync<T>(

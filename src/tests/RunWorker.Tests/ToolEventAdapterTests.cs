@@ -49,7 +49,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     private static RunEntry Entry() => new(
-        RunId: 7, TaskId: 3, WorkflowId: 2,
+        RunId: 7, WorkflowId: 2,
         Input: new RunInput
         {
             Owner = "o",
@@ -57,7 +57,6 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = 12,
             Command = "review",
-            PlanCommentId = 0,
             Profile = "reviewer",
             AgentBranch = null,
             DefaultBranch = "main",
@@ -68,7 +67,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     private async Task RegisterRun()
     {
         // the registry reads run facts back from orch_run — seed it with the same input
-        await RunContainerSchema.SeedRunAsync(_fx, Entry().RunId, Entry().TaskId,
+        await RunContainerSchema.SeedRunAsync(_fx, Entry().RunId,
             input: System.Text.Json.JsonSerializer.Serialize(Entry().Input,
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
         await _store.InsertAsync(Entry(), Entry().ContainerName);
@@ -95,7 +94,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         var saved = Assert.Single((await _fx.AppendedAsync()).OfType<PlanSaved>());
         Assert.Equal(new ItemRef("o", "r", 1).Key, saved.StreamKey); // the root item's stream, not Global
         Assert.Equal(2, saved.WorkflowId);
-        Assert.Equal(3, saved.TaskId);
+        Assert.Equal(2, saved.WorkflowId);
         Assert.Equal(7, saved.RunId);
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new[] { "read", "write" }), saved.Steps ?? default));
     }
@@ -114,7 +113,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal("does the thing", submitted.Body);
         Assert.Equal(12, submitted.PrNumber); // the Run's linked PR, from the run input
         Assert.Equal(2, submitted.WorkflowId);
-        Assert.Equal(3, submitted.TaskId);
+        Assert.Equal(2, submitted.WorkflowId);
         Assert.Equal(7, submitted.RunId);
         Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey);
     }
@@ -153,7 +152,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal(new ItemRef("o", "r", 1).Key, evt.StreamKey);
         var root = Assert.IsAssignableFrom<RootEvent>(evt);
         Assert.Equal(2, root.WorkflowId);
-        Assert.Equal(3, root.TaskId);
+        Assert.Equal(2, root.WorkflowId);
         Assert.Equal(7, root.RunId);
     }
 

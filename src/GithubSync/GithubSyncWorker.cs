@@ -92,9 +92,6 @@ public sealed class GithubSyncWorker(
                 var derived = Derivation.CommentEvents(repo.Owner, repo.Name, item.Number, comment, config.BotLogin);
                 await log.AppendAsync(derived.Comment, ct);
 
-                foreach (var decision in derived.Decisions)
-                    await log.AppendAsync(decision, ct);
-
                 foreach (var draft in derived.Commands)
                 {
                     var permission = await github.GetPermissionAsync(repo.Owner, repo.Name, draft.Author, ct) ?? "read";

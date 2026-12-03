@@ -56,18 +56,17 @@ public sealed class PostgresFixture : IAsyncLifetime
                 publish_marker,
                 run_container,
                 orch_run,
-                orch_task,
                 orch_workflow
             RESTART IDENTITY CASCADE
             """);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task SeedCorrelationAsync(long workflowId, long taskId, long runId, CancellationToken ct = default)
+    public async Task SeedCorrelationAsync(long workflowId, long runId, CancellationToken ct = default)
     {
         await using (var workflow = DataSource.CreateCommand("""
             INSERT INTO orch_workflow (id, owner, repo, item_number, status)
-            VALUES (@id, 'test', 'test', @id, 'active')
+            VALUES (@id, 'test', 'test', @id, 'working')
             ON CONFLICT (id) DO NOTHING
             """))
         {
@@ -75,25 +74,13 @@ public sealed class PostgresFixture : IAsyncLifetime
             await workflow.ExecuteNonQueryAsync(ct);
         }
 
-        await using (var task = DataSource.CreateCommand("""
-            INSERT INTO orch_task (id, workflow_id, seq, type, status)
-            VALUES (@id, @workflow, @seq, 'test', 'queued')
-            ON CONFLICT (id) DO NOTHING
-            """))
-        {
-            task.Parameters.AddWithValue("id", taskId);
-            task.Parameters.AddWithValue("workflow", workflowId);
-            task.Parameters.AddWithValue("seq", (int)taskId);
-            await task.ExecuteNonQueryAsync(ct);
-        }
-
         await using var run = DataSource.CreateCommand("""
-            INSERT INTO orch_run (id, task_id, status, input)
-            VALUES (@id, @task, 'scheduled', '{}'::jsonb)
+            INSERT INTO orch_run (id, workflow_id, status, input)
+            VALUES (@id, @workflow, 'scheduled', '{}'::jsonb)
             ON CONFLICT (id) DO NOTHING
             """);
         run.Parameters.AddWithValue("id", runId);
-        run.Parameters.AddWithValue("task", taskId);
+        run.Parameters.AddWithValue("workflow", workflowId);
         await run.ExecuteNonQueryAsync(ct);
     }
 
@@ -102,15 +89,14 @@ public sealed class PostgresFixture : IAsyncLifetime
     {
         var appended = new List<IEvent>();
         await using var cmd = DataSource.CreateCommand(
-            "SELECT type, payload, workflow_id, task_id, run_id FROM events ORDER BY id");
+            "SELECT type, payload, workflow_id, run_id FROM events ORDER BY id");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             appended.Add(EventRegistry.Deserialize(
                 reader.GetString(0),
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetInt64(2),
-                reader.IsDBNull(3) ? null : reader.GetInt64(3),
-                reader.IsDBNull(4) ? null : reader.GetInt64(4)));
+                reader.IsDBNull(3) ? null : reader.GetInt64(3)));
         return appended;
     }
 

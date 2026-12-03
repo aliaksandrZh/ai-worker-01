@@ -5,7 +5,7 @@ namespace PiAgent.Events;
 /// <summary>
 /// Pointers-only run input v2 (ADR-0006: agents read GitHub themselves;
 /// docs/run-worker.md "Run input (pointers v2)"). The Orchestrator fills every pointer
-/// from Workflow/Task state at run_scheduled; the worker exports the entry-facing subset
+/// from Workflow state at run_scheduled; the worker exports the entry-facing subset
 /// as container env and the Bridge renders the task prompt from the same file.
 /// SessionId is the Orchestrator's globally unique pi session id (docs/run-session-id.md):
 /// it scopes the Bridge's terminal eventIds and the worker's callback guard. Null on rows
@@ -16,7 +16,6 @@ public sealed record RunInput : RepositoryEvent
     public required long ItemNumber { get; init; }
     public required long? PrNumber { get; init; }
     public required string Command { get; init; }
-    public required long PlanCommentId { get; init; }
     public required string Profile { get; init; }
     public required string? AgentBranch { get; init; }
     public required string DefaultBranch { get; init; }

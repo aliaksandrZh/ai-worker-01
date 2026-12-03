@@ -22,6 +22,8 @@ namespace PiAgent.Workflow.Tests;
 /// <summary>
 /// Exercises the production EventLog, Orchestrator and Run Worker consumers against
 /// PostgreSQL. Only the external container engine is replaced; no agent process starts.
+/// The scenario is the worker loop (ADR-0007): /start → Run → PR published → delivered;
+/// escalations park the Workflow; /resume and retries start new Runs.
 /// </summary>
 [Collection("PostgresLog")]
 public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
@@ -48,7 +50,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 publish_marker,
                 run_container,
                 orch_run,
-                orch_task,
                 orch_workflow
             RESTART IDENTITY CASCADE
             """))
@@ -66,9 +67,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",
-            ["Orchestrator:PlanApprovalRequired"] = "false",
-            ["Orchestrator:ManualAcceptanceRequired"] = "true",
-            ["Orchestrator:MaxReviewRounds"] = "0",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
@@ -111,6 +109,18 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             Directory.Delete(_workspaceRoot, recursive: true);
     }
 
+    private static UserCommand Command(long itemNumber, string command = "/start", long? commentId = null, string? text = null) => new()
+    {
+        Owner = "workflow-tests",
+        Repo = "fixture",
+        ItemNumber = itemNumber,
+        Command = command,
+        CommentId = commentId ?? itemNumber,
+        Author = "tester",
+        AuthorPermission = "write",
+        Text = text,
+    };
+
     [Fact]
     public async Task Scheduled_run_is_provisioned_then_completed_through_the_real_consumers()
     {
@@ -134,7 +144,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var runScheduled = Assert.Single(scheduled);
         Assert.Single(processing);
         var firstPlan = Assert.Single(_provisioner.Plans);
-        Assert.Equal("agent-planner:latest", firstPlan.Image);
+        Assert.Equal("agent-coder:latest", firstPlan.Image);
         Assert.Contains(_workspaceRoot + "/run-" + runScheduled.RunId + "/workspace:/workspace",
             firstPlan.Binds);
 
@@ -144,17 +154,15 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
         var current = await EventuallyAsync(
             () => ReadStateAsync(state, runScheduled.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Processing
-                && value.Task.Status == TaskStatuses.Processing,
+            value => value.Run.Status == RunStatuses.Processing,
             "Orchestrator to observe RunProcessing",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
         // Simulate the callback row produced by the Bridge. The event then traverses
         // the real Run Worker consumer and the real OrchestratorAgent consumer.
         await log.AppendAsync(new AgentCallback
         {
             RunId = runScheduled.RunId,
-            TaskId = runScheduled.TaskId,
             WorkflowId = runScheduled.WorkflowId,
             Route = "tool",
             EventId = "workflow-test-tool-call",
@@ -162,27 +170,24 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             {
                 sessionId = runInput.SessionId,
                 eventId = "workflow-test-tool-call",
-                toolName = "save_plan",
-                args = new
-                {
-                    goals = "Exercise the event pipeline",
-                    scope = "Workflow integration tests",
-                    acceptanceCriteria = "The plan event is persisted",
-                    steps = new[] { "Provision a fake container", "Deliver callbacks" },
-                },
+                toolName = "submit_specs",
+                args = new { specs = "## The spec" },
             }),
         }, CancellationToken.None);
 
         var publishedComments = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<PublishComment>().ToArray(),
             events => events.Length == 1,
-            "OrchestratorAgent to process PlanSaved",
+            "OrchestratorAgent to process SpecsSubmitted",
             events => $"PublishComment count: {events.Length}");
+        Assert.Equal("## The spec", Assert.Single(publishedComments).Body);
+        Assert.Equal($"specs:{runScheduled.WorkflowId}:{runScheduled.RunId}",
+            Assert.Single(publishedComments).IdempotencyKey);
 
         await EventuallyAsync(
             () => Task.FromResult(_github.Comments.Count),
             count => count == 1,
-            "Publisher to publish the plan comment through the fake GitHub API",
+            "Publisher to publish the spec comment through the fake GitHub API",
             count => $"GitHub comment calls: {count}");
 
         // Re-appending the same publication intent must pass through the real Publisher
@@ -195,13 +200,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             count => $"processed PublishComment count: {count}");
         Assert.Single(_github.Comments);
 
-        var workflow = await ReadWorkflowAsync(state, runScheduled.WorkflowId!.Value);
-        Assert.True(workflow.PlanApproved);
-
         await log.AppendAsync(new AgentCallback
         {
             RunId = runScheduled.RunId,
-            TaskId = runScheduled.TaskId,
             WorkflowId = runScheduled.WorkflowId,
             Route = "completed",
             EventId = "workflow-test-terminal",
@@ -221,18 +222,18 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         current = await EventuallyAsync(
             () => ReadStateAsync(state, runScheduled.RunId!.Value),
             value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to settle the Run and Task",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "Orchestrator to settle the Run and park the Workflow without git facts",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Active, current.Workflow.Status);
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishPr);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
             .LoadUnfinishedAsync());
         Assert.Single(_provisioner.StoppedContainers);
     }
 
     [Fact]
-    public async Task Implement_run_publishes_a_pr_then_review_approves_it_and_schedules_testing()
+    public async Task Implement_run_publishes_a_pr_from_its_description_and_the_workflow_is_delivered()
     {
         const long itemNumber = 205;
         const string agentBranch = "agent/workflow-test-205";
@@ -240,47 +241,50 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
 
-        await log.AppendAsync(Command(itemNumber) with
-        {
-            Command = "/code",
-            Text = "/code",
-        }, CancellationToken.None);
+        await log.AppendAsync(Command(itemNumber), CancellationToken.None);
 
         var scheduled = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
                 .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
             events => events.Length == 1,
-            "Orchestrator to schedule the Implement Run",
+            "Orchestrator to schedule the Run",
             events => $"RunScheduled count: {events.Length}");
 
-        var implementRun = Assert.Single(scheduled);
-        Assert.Equal("coder", implementRun.Input.Profile);
-        await WaitForRunProcessingAsync(implementRun);
+        var run = Assert.Single(scheduled);
+        Assert.Equal("coder", run.Input.Profile);
+        await WaitForRunProcessingAsync(run);
 
+        // the worker pushes its branch, describes the PR, then completes
         await log.AppendAsync(new AgentCallback
         {
-            RunId = implementRun.RunId,
-            TaskId = implementRun.TaskId,
-            WorkflowId = implementRun.WorkflowId,
-            Route = "completed",
-            EventId = "workflow-implement-completed",
+            RunId = run.RunId,
+            WorkflowId = run.WorkflowId,
+            Route = "tool",
+            EventId = "workflow-pr-description",
             Body = JsonSerializer.Serialize(new
             {
-                sessionId = implementRun.Input.SessionId,
-                result = new { branch = agentBranch, commitSha = headSha },
+                sessionId = run.Input.SessionId,
+                eventId = "workflow-pr-description",
+                toolName = "submit_pr_description",
+                args = new { title = "The PR title", body = "The PR body" },
             }),
         }, CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(run, "workflow-implement-completed", agentBranch, headSha),
+            CancellationToken.None);
 
         var publishedPrs = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
                 .Where(e => e.ItemNumber == itemNumber).ToArray(),
             events => events.Length == 1,
-            "Orchestrator to request PR publication after Implement completion",
+            "Orchestrator to request PR publication after completion",
             events => $"PublishPr count: {events.Length}");
 
         var publishPr = Assert.Single(publishedPrs);
         Assert.Equal(agentBranch, publishPr.HeadBranch);
         Assert.Equal("main", publishPr.BaseBranch);
+        Assert.Equal("The PR title", publishPr.Title);
+        Assert.Equal("The PR body", publishPr.Body);
         Assert.Null(publishPr.PrNumber);
 
         await EventuallyAsync(
@@ -298,6 +302,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(456, Assert.Single(publishedPr).PrNumber);
         Assert.Single(_github.PullRequests);
 
+        // duplicate delivery of the publication intent does not repeat the side effect
         await log.AppendAsync(publishPr, CancellationToken.None);
         await EventuallyAsync(
             () => ProcessedPublicationCountAsync(nameof(PublishPr), publishPr.IdempotencyKey),
@@ -306,271 +311,77 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             count => $"processed PublishPr count: {count}");
         Assert.Single(_github.PullRequests);
 
-        var scheduledWithReview = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 2,
-            "Publisher and Orchestrator to create the Review Run after PR publication",
-            events => $"RunScheduled count: {events.Length}");
-
-        var reviewRun = scheduledWithReview[1];
-        Assert.Equal("reviewer", reviewRun.Input.Profile);
-        Assert.Equal<long?>(456, reviewRun.Input.PrNumber);
-        Assert.Equal(headSha, reviewRun.Input.ReviewHeadSha);
-        await WaitForRunProcessingAsync(reviewRun);
-
-        var implementState = await ReadStateAsync(state, implementRun.RunId!.Value);
-        Assert.Equal(RunStatuses.Succeeded, implementState.Run.Status);
-        Assert.Equal(TaskStatuses.Succeeded, implementState.Task.Status);
-        Assert.Equal(agentBranch, implementState.Workflow.AgentBranch);
-        Assert.Equal(headSha, implementState.Workflow.HeadSha);
-        Assert.Equal<long?>(456, implementState.Workflow.HeadPrNumber);
-
-        await log.AppendAsync(CompletedCallback(reviewRun, "workflow-review-completed"), CancellationToken.None);
-
-        var publishedReviews = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishReview>().ToArray(),
-            events => events.Length == 1,
-            "Orchestrator to publish an approval after a clean Review Run",
-            events => $"PublishReview count: {events.Length}");
-
-        var publishReview = Assert.Single(publishedReviews);
-        Assert.Equal(456, publishReview.PrNumber);
-        Assert.Equal("APPROVE", publishReview.Verdict);
-
-        await EventuallyAsync(
-            () => Task.FromResult(_github.Reviews.Count),
-            count => count == 1,
-            "Publisher to submit the review through the fake GitHub API",
-            count => $"GitHub review calls: {count}");
-
-        var scheduledWithTesting = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 3,
-            "Orchestrator to schedule the TestDesign Run after Review",
-            events => $"RunScheduled count: {events.Length}");
-
-        var testingRun = scheduledWithTesting[2];
-        Assert.Equal("testing", testingRun.Input.Profile);
-        Assert.NotEqual(reviewRun.TaskId, testingRun.TaskId);
-        await WaitForRunProcessingAsync(testingRun);
-
-        await log.AppendAsync(publishReview, CancellationToken.None);
-        await EventuallyAsync(
-            () => ProcessedPublicationCountAsync(nameof(PublishReview), publishReview.IdempotencyKey),
-            count => count == 2,
-            "Publisher to acknowledge duplicate review publication without repeating the side effect",
-            count => $"processed PublishReview count: {count}");
-        Assert.Single(_github.Reviews);
-
-        var reviewState = await ReadStateAsync(state, reviewRun.RunId!.Value);
-        Assert.Equal(RunStatuses.Succeeded, reviewState.Run.Status);
-        Assert.Equal(TaskStatuses.Succeeded, reviewState.Task.Status);
-        Assert.Equal(3, _provisioner.Plans.Count);
-        Assert.Single(_github.PullRequests);
-        Assert.Single(_github.Reviews);
+        var finalState = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Delivered,
+            "Orchestrator to mark the Workflow delivered on PrPublished",
+            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
+        Assert.Equal(RunStatuses.Succeeded, finalState.Run.Status);
+        Assert.Equal(agentBranch, finalState.Workflow.AgentBranch);
+        Assert.Equal(headSha, finalState.Workflow.HeadSha);
+        Assert.Equal<long?>(456, finalState.Workflow.HeadPrNumber);
+        Assert.Equal(WorkflowStatuses.Delivered, finalState.Workflow.Status);
+        Assert.Single(_provisioner.Plans);
     }
 
     [Fact]
-    public async Task Review_changes_park_the_review_task_when_the_review_round_cap_is_reached()
+    public async Task A_second_start_on_a_delivered_workflow_schedules_round_2()
     {
-        const long itemNumber = 211;
-        const string agentBranch = "agent/review-cap-211";
-        const string headSha = "review-cap-head-211";
+        const long itemNumber = 213;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
 
-        await log.AppendAsync(Command(itemNumber) with
-        {
-            Command = "/code",
-            Text = "/code",
-        }, CancellationToken.None);
-
-        var initial = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "Orchestrator to schedule the initial Implement Run",
-            events => $"RunScheduled count: {events.Length}");
-        var implementRun = Assert.Single(initial);
-        Assert.Equal("coder", implementRun.Input.Profile);
-        await WaitForRunProcessingAsync(implementRun);
-
+        var firstRun = await StartRunAsync(itemNumber);
         await log.AppendAsync(
-            CompletedCallback(implementRun, "workflow-review-cap-implement", agentBranch, headSha),
+            CompletedCallback(firstRun, "round-1-completed", "agent/round-1", "sha-1"),
             CancellationToken.None);
-
         await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
-                .Any(e => e.ItemNumber == itemNumber),
-            published => published,
-            "Orchestrator to request PR publication",
-            published => $"PR publication requested: {published}");
-
-        await EventuallyAsync(
-            () => Task.FromResult(_github.PullRequests.Count),
+                .Count(e => e.ItemNumber == itemNumber),
             count => count == 1,
-            "Publisher to create the PR",
-            count => $"GitHub PR calls: {count}");
+            "Orchestrator to request the round-1 PR publication",
+            count => $"PublishPr count: {count}");
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
+                .Count(e => e.ItemNumber == itemNumber),
+            count => count == 1,
+            "Publisher to confirm the round-1 PR",
+            count => $"PrPublished count: {count}");
+
+        var afterRound1 = await EventuallyAsync(
+            () => ReadStateAsync(state, firstRun.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Delivered,
+            "Orchestrator to mark the Workflow delivered on PrPublished",
+            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
+
+        await log.AppendAsync(Command(itemNumber, commentId: itemNumber + 900), CancellationToken.None);
 
         var scheduled = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
                 .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
             events => events.Length == 2,
-            "Publisher and Orchestrator to schedule Review",
+            "Orchestrator to schedule the round-2 Run",
             events => $"RunScheduled count: {events.Length}");
-        var reviewRun = scheduled[1];
-        Assert.Equal("reviewer", reviewRun.Input.Profile);
-        await WaitForRunProcessingAsync(reviewRun);
 
-        await log.AppendAsync(new ReviewCommentsSubmitted
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = itemNumber,
-            PrNumber = 456,
-            WorkflowId = reviewRun.WorkflowId,
-            TaskId = reviewRun.TaskId,
-            RunId = reviewRun.RunId,
-            Comments =
-            [
-                new ReviewFinding("src/App.cs", 42, "high", "The change introduces a regression."),
-            ],
-        }, CancellationToken.None);
-        await log.AppendAsync(
-            CompletedCallback(reviewRun, "workflow-review-cap-completed"),
-            CancellationToken.None);
+        var round2 = scheduled[1];
+        Assert.NotEqual(firstRun.RunId, round2.RunId);
+        Assert.NotEqual(firstRun.Input.SessionId, round2.Input.SessionId);
+        Assert.Null(round2.Input.AgentBranch); // a fresh round clones plain
+        await WaitForRunProcessingAsync(round2);
 
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishReview>()
-                .Any(e => e.RunId == reviewRun.RunId && e.Verdict == "REQUEST_CHANGES"),
-            published => published,
-            "Orchestrator to publish the requested changes verdict",
-            published => $"REQUEST_CHANGES published: {published}");
-
-        await EventuallyAsync(
-            () => Task.FromResult(_github.Reviews.Count),
-            count => count == 1,
-            "Publisher to submit the review changes",
-            count => $"GitHub review calls: {count}");
-
-        var final = await EventuallyAsync(
-            () => ReadStateAsync(state, reviewRun.RunId!.Value),
-            value => value.Task.Status == TaskStatuses.WaitingForHuman,
-            "Orchestrator to park the Review Task after the round cap",
-            value => $"Task={value.Task.Status}, Run={value.Run.Status}");
-
-        Assert.Equal(RunStatuses.Succeeded, final.Run.Status);
-        Assert.Equal(TaskTypes.Review, final.Task.Type);
-        Assert.Equal(WorkflowStatuses.Active, final.Workflow.Status);
-        Assert.Single(await _fx.AppendedAsync(),
-            e => e is PublishComment notification
-                && notification.EntityNumber == itemNumber
-                && notification.Body.Contains("review round cap reached", StringComparison.Ordinal));
-        Assert.Equal(2, (await _fx.AppendedAsync()).OfType<RunScheduled>()
-            .Count(e => e.Input.ItemNumber == itemNumber));
-        Assert.Single(_github.PullRequests);
-        Assert.Single(_github.Reviews);
+        Assert.Equal(WorkflowStatuses.Working, (await ReadWorkflowAsync(state, afterRound1.Workflow.Id)).Status);
+        Assert.Equal(2, _provisioner.Plans.Count);
     }
 
     [Fact]
-    public async Task Test_results_require_explicit_manual_acceptance()
-    {
-        const long itemNumber = 212;
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-        var state = _host.Services.GetRequiredService<IOrchestrationState>();
-
-        await log.AppendAsync(Command(itemNumber) with
-        {
-            Command = "/test",
-            Text = "/test",
-        }, CancellationToken.None);
-
-        var scheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "Orchestrator to schedule the TestDesign Run",
-            events => $"RunScheduled count: {events.Length}");
-        var testingRun = Assert.Single(scheduled);
-        Assert.Equal("testing", testingRun.Input.Profile);
-        await WaitForRunProcessingAsync(testingRun);
-
-        await log.AppendAsync(new TestsPassed
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = itemNumber,
-            WorkflowId = testingRun.WorkflowId,
-            TaskId = testingRun.TaskId,
-            RunId = testingRun.RunId,
-            Summary = "All acceptance checks passed.",
-        }, CancellationToken.None);
-        await log.AppendAsync(
-            CompletedCallback(testingRun, "workflow-manual-acceptance-tests-completed"),
-            CancellationToken.None);
-
-        var awaitingAcceptance = await EventuallyAsync(
-            () => Task.FromResult(_github.Comments.FirstOrDefault(comment =>
-                comment.Body.Contains("awaiting manual acceptance", StringComparison.Ordinal))),
-            comment => comment is not null,
-            "Publisher to notify that tests passed and manual acceptance is required",
-            comment => $"acceptance notification published: {comment is not null}");
-        Assert.NotNull(awaitingAcceptance);
-
-        var completedRun = await EventuallyAsync(
-            () => ReadStateAsync(state, testingRun.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to settle the TestDesign Run without completing the Workflow",
-            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
-
-        Assert.Equal(WorkflowStatuses.Active, completedRun.Workflow.Status);
-        Assert.Single(await _fx.AppendedAsync(),
-            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
-
-        await log.AppendAsync(new UserDecision
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = itemNumber,
-            Kind = DecisionKind.TestsAccepted,
-            Author = "tester",
-            Text = "Accepted",
-        }, CancellationToken.None);
-
-        var accepted = await EventuallyAsync(
-            () => Task.FromResult(_github.Comments.FirstOrDefault(comment =>
-                comment.Body.Contains("workflow completed", StringComparison.Ordinal))),
-            comment => comment is not null,
-            "Publisher to publish the final acceptance notification after TestsAccepted",
-            comment => $"final acceptance notification published: {comment is not null}");
-        Assert.NotNull(accepted);
-        Assert.Equal(2, _github.Comments.Count(comment => comment.EntityNumber == itemNumber));
-        Assert.Single(await _fx.AppendedAsync(),
-            e => e is RunScheduled scheduledRun && scheduledRun.Input.ItemNumber == itemNumber);
-
-        var finalWorkflow = await ReadWorkflowAsync(state, testingRun.WorkflowId!.Value);
-        Assert.Equal(WorkflowStatuses.Active, finalWorkflow.Status);
-    }
-
-    [Fact]
-    public async Task User_cancel_stops_the_running_container_and_cancels_the_workflow_task_and_run()
+    public async Task Stop_cancels_the_workflow_and_settles_the_running_run()
     {
         const long itemNumber = 209;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var run = await StartPlanRunAsync(itemNumber);
+        var run = await StartRunAsync(itemNumber);
 
-        await log.AppendAsync(new UserCancel
-        {
-            Owner = "workflow-tests",
-            Repo = "fixture",
-            ItemNumber = itemNumber,
-            Author = "tester",
-            Reason = "The work is no longer needed.",
-        }, CancellationToken.None);
+        await log.AppendAsync(Command(itemNumber, command: "/stop", commentId: itemNumber + 800), CancellationToken.None);
 
         await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunStopRequested>()
@@ -582,13 +393,11 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var final = await EventuallyAsync(
             () => ReadStateAsync(state, run.RunId!.Value),
             value => value.Workflow.Status == WorkflowStatuses.Cancelled
-                && value.Task.Status == TaskStatuses.Cancelled
                 && value.Run.Status == RunStatuses.Cancelled,
             "Run Worker and Orchestrator to settle cancellation",
-            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
 
         Assert.Equal(WorkflowStatuses.Cancelled, final.Workflow.Status);
-        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
         Assert.Contains(_provisioner.StoppedContainers,
             container => container == $"fake-container-pi-session-{run.RunId}");
@@ -606,7 +415,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         var afterLateCallback = await ReadStateAsync(state, run.RunId!.Value);
         Assert.Equal(RunStatuses.Cancelled, afterLateCallback.Run.Status);
-        Assert.Equal(TaskStatuses.Cancelled, afterLateCallback.Task.Status);
         Assert.Equal(WorkflowStatuses.Cancelled, afterLateCallback.Workflow.Status);
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunCompleted completed && completed.RunId == run.RunId);
@@ -618,7 +426,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         const long itemNumber = 210;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var run = await StartPlanRunAsync(itemNumber);
+        var run = await StartRunAsync(itemNumber);
 
         await log.AppendAsync(new ItemClosed
         {
@@ -637,13 +445,11 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var final = await EventuallyAsync(
             () => ReadStateAsync(state, run.RunId!.Value),
             value => value.Workflow.Status == WorkflowStatuses.Closed
-                && value.Task.Status == TaskStatuses.Cancelled
                 && value.Run.Status == RunStatuses.Cancelled,
             "Run Worker and Orchestrator to settle the closed Workflow",
-            value => $"Workflow={value.Workflow.Status}, Task={value.Task.Status}, Run={value.Run.Status}");
+            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
 
         Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
-        Assert.Equal(TaskStatuses.Cancelled, final.Task.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
         Assert.Contains(_provisioner.StoppedContainers,
             container => container == $"fake-container-pi-session-{run.RunId}");
@@ -690,19 +496,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => $"RunScheduled count: {events.Length}");
 
         var retry = scheduled[1];
-        Assert.Equal(firstRun.TaskId, retry.TaskId);
         Assert.NotEqual(firstRun.RunId, retry.RunId);
         await WaitForRunProcessingAsync(retry);
 
         var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
         var current = await EventuallyAsync(
             () => ReadStateAsync(state, retry.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Processing
-                && value.Task.Status == TaskStatuses.Processing,
+            value => value.Run.Status == RunStatuses.Processing,
             "Orchestrator to process RunProcessing for the retried Run",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
         Assert.Equal(RunStatuses.Failed, previous.Run.Status);
-        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
         Assert.Equal(RunStatuses.Processing, current.Run.Status);
         Assert.Single(_provisioner.Plans);
     }
@@ -744,12 +547,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => $"RunScheduled count: {events.Length}");
 
         var retry = scheduled[1];
-        Assert.Equal(firstRun.TaskId, retry.TaskId);
         Assert.NotEqual(firstRun.RunId, retry.RunId);
         Assert.NotEqual(firstRun.Input.SessionId, retry.Input.SessionId);
         await WaitForRunProcessingAsync(retry);
 
-        await log.AppendAsync(CompletedCallback(retry, "workflow-provisioning-retry-completed"),
+        await log.AppendAsync(
+            CompletedCallback(retry, "workflow-provisioning-retry-completed", "agent/retry", "sha-retry"),
             CancellationToken.None);
 
         await EventuallyAsync(
@@ -762,14 +565,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
         var current = await EventuallyAsync(
             () => ReadStateAsync(state, retry.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to settle the retried Run and Task",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => value.Run.Status == RunStatuses.Succeeded,
+            "Orchestrator to settle the retried Run",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
         Assert.Equal(RunStatuses.Failed, previous.Run.Status);
         Assert.Equal(RunStatuses.Succeeded, current.Run.Status);
-        Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
         Assert.Equal(2, _provisioner.Plans.Count);
         Assert.Single(_provisioner.StoppedContainers);
     }
@@ -798,6 +599,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => events.Length == 1,
             "Run Worker to report that the container did not reach running",
             events => $"RunFailed count: {events.Length}");
+
         Assert.Contains("container pi-session-", Assert.Single(failures).Cause);
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunProcessing processing && processing.RunId == firstRun.RunId);
@@ -813,12 +615,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => $"RunScheduled count: {events.Length}");
 
         var retry = scheduled[1];
-        Assert.Equal(firstRun.TaskId, retry.TaskId);
         Assert.NotEqual(firstRun.RunId, retry.RunId);
         Assert.NotEqual(firstRun.Input.SessionId, retry.Input.SessionId);
         await WaitForRunProcessingAsync(retry);
 
-        await log.AppendAsync(CompletedCallback(retry, "workflow-container-start-retry-completed"),
+        await log.AppendAsync(
+            CompletedCallback(retry, "workflow-container-start-retry-completed", "agent/retry", "sha-retry"),
             CancellationToken.None);
 
         await EventuallyAsync(
@@ -831,14 +633,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
         var current = await EventuallyAsync(
             () => ReadStateAsync(state, retry.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to settle the retried Run and Task",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => value.Run.Status == RunStatuses.Succeeded,
+            "Orchestrator to settle the retried Run",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
         Assert.Equal(RunStatuses.Failed, previous.Run.Status);
         Assert.Equal(RunStatuses.Succeeded, current.Run.Status);
-        Assert.Equal(TaskStatuses.Succeeded, current.Task.Status);
         Assert.Equal(2, _provisioner.Plans.Count);
     }
 
@@ -848,7 +648,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         const long itemNumber = 202;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var firstRun = await StartPlanRunAsync(itemNumber);
+        var firstRun = await StartRunAsync(itemNumber);
 
         await log.AppendAsync(FailedCallback(firstRun, "workflow-retry-failure-1"), CancellationToken.None);
 
@@ -860,13 +660,14 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => $"RunScheduled count for item {itemNumber}: {events.Length}");
 
         var retry = scheduled[1];
-        Assert.Equal(firstRun.TaskId, retry.TaskId);
         Assert.NotEqual(firstRun.RunId, retry.RunId);
         Assert.NotEqual(firstRun.Input.SessionId, retry.Input.SessionId);
         Assert.Null(retry.Input.ResumeRunId);
         await WaitForRunProcessingAsync(retry);
 
-        await log.AppendAsync(CompletedCallback(retry, "workflow-retry-completed-2"), CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(retry, "workflow-retry-completed-2", "agent/retry-2", "sha-2"),
+            CancellationToken.None);
 
         await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
@@ -879,27 +680,24 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             () => ReadStateAsync(state, firstRun.RunId!.Value),
             value => value.Run.Status == RunStatuses.Failed,
             "Orchestrator to persist the first Run failure",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
         var retryState = await EventuallyAsync(
             () => ReadStateAsync(state, retry.RunId!.Value),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to complete the retried Task",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => value.Run.Status == RunStatuses.Succeeded,
+            "Orchestrator to complete the retried Run",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(firstRun.TaskId, retry.TaskId);
-        Assert.Equal(TaskTypes.Plan, firstState.Task.Type);
-        Assert.Equal(WorkflowStatuses.Active, retryState.Workflow.Status);
+        Assert.Equal(WorkflowStatuses.Working, retryState.Workflow.Status);
         Assert.Equal(2, _provisioner.Plans.Count);
     }
 
     [Fact]
-    public async Task A_run_failure_retry_limit_parks_the_task_without_scheduling_another_run()
+    public async Task A_run_failure_retry_limit_parks_the_workflow_without_scheduling_another_run()
     {
         const long itemNumber = 203;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var runs = new List<RunScheduled> { await StartPlanRunAsync(itemNumber) };
+        var runs = new List<RunScheduled> { await StartRunAsync(itemNumber) };
 
         // MaxRunRetries defaults to 2: the initial Run plus two retries, then park.
         for (var attempt = 1; attempt <= 3; attempt++)
@@ -927,18 +725,21 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var finalState = await EventuallyAsync(
             () => ReadStateAsync(state, finalRun.RunId!.Value),
             value => value.Run.Status == RunStatuses.Failed
-                && value.Task.Status == TaskStatuses.WaitingForHuman,
-            "Orchestrator to park the Task after exhausting retries",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "Orchestrator to park the Workflow after exhausting retries",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
         var scheduledRuns = (await _fx.AppendedAsync()).OfType<RunScheduled>()
             .Count(e => e.Input.ItemNumber == itemNumber);
         Assert.Equal(3, scheduledRuns);
-        Assert.Equal(3, await FailedRunCountAsync(state, finalRun.TaskId!.Value));
-        Assert.Equal(TaskStatuses.WaitingForHuman, finalState.Task.Status);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, finalState.Workflow.Status);
+        Assert.Contains(await _fx.AppendedAsync(),
+            e => e is PublishComment notification
+                && notification.EntityNumber == itemNumber
+                && notification.Body.Contains("failed after 3 attempts", StringComparison.Ordinal));
     }
 
-    private async Task<RunScheduled> StartPlanRunAsync(long itemNumber)
+    private async Task<RunScheduled> StartRunAsync(long itemNumber)
     {
         var log = _host!.Services.GetRequiredService<IEventLog>();
         await log.AppendAsync(Command(itemNumber), CancellationToken.None);
@@ -956,278 +757,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Review_and_fix_flow_completes_multiple_successful_iterations_before_testing()
-    {
-        const long itemNumber = 212;
-        const string agentBranch = "agent/review-rounds-212";
-        _host!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OrchestrationOptions>>()
-            .Value.MaxReviewRounds = 3;
-        var log = _host.Services.GetRequiredService<IEventLog>();
-        var state = _host.Services.GetRequiredService<IOrchestrationState>();
-
-        await log.AppendAsync(Command(itemNumber) with
-        {
-            Command = "/code",
-            Text = "/code",
-        }, CancellationToken.None);
-
-        var scheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "Orchestrator to schedule the initial Implement Run",
-            events => $"RunScheduled count: {events.Length}");
-        var implementRun = Assert.Single(scheduled);
-        await WaitForRunProcessingAsync(implementRun);
-
-        async Task<RunScheduled> CompleteImplementAndGetReviewAsync(
-            RunScheduled current, int iteration)
-        {
-            await log.AppendAsync(
-                CompletedCallback(current, $"review-rounds-implement-{iteration}",
-                    agentBranch, $"review-rounds-head-{iteration}"),
-                CancellationToken.None);
-
-            await EventuallyAsync(
-                async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
-                    .Count(e => e.ItemNumber == itemNumber),
-                count => count == iteration,
-                $"Orchestrator to publish PR update for implementation round {iteration}",
-                count => $"PublishPr count: {count}");
-
-            await EventuallyAsync(
-                async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
-                    .Count(e => e.ItemNumber == itemNumber),
-                count => count == iteration,
-                $"Publisher to confirm PR update for implementation round {iteration}",
-                count => $"PrPublished count: {count}");
-
-            var next = await EventuallyAsync(
-                async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                    .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-                events => events.Length == iteration * 2,
-                $"Orchestrator to schedule Review round {iteration + 1}",
-                events => $"RunScheduled count: {events.Length}");
-            var review = next[^1];
-            Assert.Equal("reviewer", review.Input.Profile);
-            await WaitForRunProcessingAsync(review);
-            return review;
-        }
-
-        var reviewRun = await CompleteImplementAndGetReviewAsync(implementRun, 1);
-
-        for (var round = 1; round <= 2; round++)
-        {
-            await log.AppendAsync(new ReviewCommentsSubmitted
-            {
-                Owner = "workflow-tests",
-                Repo = "fixture",
-                ItemNumber = itemNumber,
-                PrNumber = 456,
-                WorkflowId = reviewRun.WorkflowId,
-                TaskId = reviewRun.TaskId,
-                RunId = reviewRun.RunId,
-                Comments =
-                [
-                    new ReviewFinding("src/App.cs", 40 + round, "high",
-                        $"Fix required in review round {round}."),
-                ],
-            }, CancellationToken.None);
-            await log.AppendAsync(
-                CompletedCallback(reviewRun, $"review-rounds-review-{round}"),
-                CancellationToken.None);
-
-            var afterFix = await EventuallyAsync(
-                async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                    .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-                events => events.Length == round * 2 + 1,
-                $"Orchestrator to schedule Implement after review round {round}",
-                events => $"RunScheduled count: {events.Length}");
-
-            await EventuallyAsync(
-                async () => (await _fx.AppendedAsync()).OfType<PublishReview>()
-                    .Count(e => e.PrNumber == 456),
-                count => count == round,
-                $"Orchestrator to publish REQUEST_CHANGES for review round {round}",
-                count => $"PublishReview count: {count}");
-
-            var nextImplement = afterFix[^1];
-            Assert.Equal("coder", nextImplement.Input.Profile);
-            await WaitForRunProcessingAsync(nextImplement);
-            reviewRun = await CompleteImplementAndGetReviewAsync(nextImplement, round + 1);
-        }
-
-        await log.AppendAsync(
-            CompletedCallback(reviewRun, "review-rounds-final-review-approved"),
-            CancellationToken.None);
-
-        var finalScheduled = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
-                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 7,
-            "Orchestrator to schedule TestDesign after the final clean review",
-            events => $"RunScheduled count: {events.Length}");
-        Assert.Equal("testing", finalScheduled[^1].Input.Profile);
-
-        var verdicts = (await _fx.AppendedAsync()).OfType<PublishReview>()
-            .Where(e => e.PrNumber == 456).ToArray();
-        Assert.Equal(3, verdicts.Length);
-        Assert.Equal(new[] { "REQUEST_CHANGES", "REQUEST_CHANGES", "APPROVE" },
-            verdicts.Select(e => e.Verdict).ToArray());
-
-        var finalState = await ReadStateAsync(state, reviewRun.RunId!.Value);
-        Assert.Equal(2, finalState.Workflow.ReviewRounds);
-        Assert.Equal(TaskStatuses.Succeeded, finalState.Task.Status);
-        Assert.Equal(TaskTypes.TestDesign,
-            (await ReadStateAsync(state, finalScheduled[^1].RunId!.Value)).Task.Type);
-        Assert.Equal(3, _github.PullRequests.Count);
-        await EventuallyAsync(
-            () => Task.FromResult(_github.Reviews.Count),
-            count => count == 3,
-            "Publisher to submit all three review verdicts",
-            count => $"GitHub review calls: {count}");
-    }
-
-    private async Task WaitForRunProcessingAsync(RunScheduled run)
-    {
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunProcessing>()
-                .Count(e => e.RunId == run.RunId),
-            count => count == 1,
-            $"Run Worker to provision Run {run.RunId}",
-            count => $"RunProcessing count: {count}");
-    }
-
-    private async Task<int> FailedRunCountAsync(IOrchestrationState state, long taskId)
-    {
-        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
-        return (await state.ListRunsAsync(
-            taskId, RunStatuses.Failed, uow, CancellationToken.None)).Count;
-    }
-
-    private static AgentCallback FailedCallback(RunScheduled run, string eventId) => new()
-    {
-        RunId = run.RunId,
-        TaskId = run.TaskId,
-        WorkflowId = run.WorkflowId,
-        Route = "failed",
-        EventId = eventId,
-        Body = JsonSerializer.Serialize(new
-        {
-            sessionId = run.Input.SessionId,
-            error = "Simulated agent failure without report_completion.",
-        }),
-    };
-
-    private static AgentCallback CompletedCallback(
-        RunScheduled run, string eventId, string? branch = null, string? commitSha = null) => new()
-    {
-        RunId = run.RunId,
-        TaskId = run.TaskId,
-        WorkflowId = run.WorkflowId,
-        Route = "completed",
-        EventId = eventId,
-        Body = JsonSerializer.Serialize(new
-        {
-            sessionId = run.Input.SessionId,
-            result = new { branch, commitSha },
-        }),
-    };
-
-    [Fact]
-    public async Task A_callback_with_a_mismatched_session_is_ignored_while_the_run_is_active()
-    {
-        const long itemNumber = 206;
-        const string eventId = "workflow-mismatched-session-callback";
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-        var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var run = await StartPlanRunAsync(itemNumber);
-        var runId = run.RunId!.Value;
-
-        await log.AppendAsync(new AgentCallback
-        {
-            RunId = run.RunId,
-            TaskId = run.TaskId,
-            WorkflowId = run.WorkflowId,
-            Route = "completed",
-            EventId = eventId,
-            Body = JsonSerializer.Serialize(new
-            {
-                sessionId = "a-different-session",
-                result = new { branch = "agent/stale", commitSha = "deadbeef" },
-            }),
-        }, CancellationToken.None);
-
-        await EventuallyAsync(
-            () => IsCallbackProcessedAsync(runId, eventId),
-            processed => processed,
-            "Run Worker to acknowledge the callback from a different session",
-            processed => $"callback processed: {processed}");
-
-        var current = await ReadStateAsync(state, runId);
-        Assert.Equal(RunStatuses.Processing, current.Run.Status);
-        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
-        Assert.Contains(
-            await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync(),
-            entry => entry.RunId == runId);
-        Assert.DoesNotContain(await _fx.AppendedAsync(),
-            e => e is RunCompleted completed && completed.RunId == runId);
-        Assert.DoesNotContain(await _fx.AppendedAsync(),
-            e => e is RunFailed failed && failed.RunId == runId);
-    }
-
-    [Fact]
-    public async Task Multiple_terminal_callbacks_for_one_run_settle_it_only_once()
-    {
-        const long itemNumber = 207;
-        const string firstEventId = "workflow-terminal-callback-first";
-        const string secondEventId = "workflow-terminal-callback-second";
-        var log = _host!.Services.GetRequiredService<IEventLog>();
-        var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var run = await StartPlanRunAsync(itemNumber);
-        var runId = run.RunId!.Value;
-
-        await log.AppendAsync(CompletedCallback(run, firstEventId), CancellationToken.None);
-        await log.AppendAsync(CompletedCallback(run, secondEventId), CancellationToken.None);
-
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
-                .Count(e => e.RunId == runId),
-            count => count == 1,
-            "Run Worker to settle the terminal callbacks exactly once",
-            count => $"RunCompleted count: {count}");
-
-        await EventuallyAsync(
-            async () => await IsCallbackProcessedAsync(runId, firstEventId)
-                && await IsCallbackProcessedAsync(runId, secondEventId),
-            processed => processed,
-            "Run Worker to acknowledge both terminal callback records",
-            processed => $"both callbacks processed: {processed}");
-
-        var current = await EventuallyAsync(
-            () => ReadStateAsync(state, runId),
-            value => value.Run.Status == RunStatuses.Succeeded
-                && value.Task.Status == TaskStatuses.Succeeded,
-            "Orchestrator to process the single RunCompleted event",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
-        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
-            .LoadUnfinishedAsync());
-        Assert.Single(await _fx.AppendedAsync(),
-            e => e is RunCompleted completed && completed.RunId == runId);
-    }
-
-    [Fact]
-    public async Task Escalation_parks_the_task_and_resume_starts_a_fresh_run_without_accepting_a_stale_callback()
+    public async Task Escalation_parks_the_workflow_and_resume_starts_a_fresh_run_without_accepting_a_stale_callback()
     {
         const long itemNumber = 204;
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
-        var firstRun = await StartPlanRunAsync(itemNumber);
+        var firstRun = await StartRunAsync(itemNumber);
 
         await log.AppendAsync(new AgentCallback
         {
             RunId = firstRun.RunId,
-            TaskId = firstRun.TaskId,
             WorkflowId = firstRun.WorkflowId,
             Route = "tool",
             EventId = "workflow-escalation-tool-call",
@@ -1255,32 +794,31 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var parked = await EventuallyAsync(
             () => ReadStateAsync(state, firstRun.RunId!.Value),
             value => value.Run.Status == RunStatuses.Cancelled
-                && value.Task.Status == TaskStatuses.WaitingForHuman,
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
             "Run Worker and Orchestrator to stop and park the escalated Run",
-            value => $"Run={value.Run.Status}, Task={value.Task.Status}");
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(TaskTypes.Plan, parked.Task.Type);
         Assert.Single(_provisioner.StoppedContainers);
+        Assert.Contains(await _fx.AppendedAsync(),
+            e => e is PublishComment notification
+                && notification.EntityNumber == itemNumber
+                && notification.Body.Contains("blocked", StringComparison.Ordinal));
 
-        await log.AppendAsync(Command(itemNumber) with
-        {
-            Command = "/resume",
-            Text = "/resume",
-            CommentId = itemNumber + 1000,
-        }, CancellationToken.None);
+        await log.AppendAsync(Command(itemNumber, command: "/resume",
+            commentId: itemNumber + 1000, text: "the answer"), CancellationToken.None);
 
         var scheduled = await EventuallyAsync(
             async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
                 .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
             events => events.Length == 2,
-            "Orchestrator to resume the parked Task with a new Run",
+            "Orchestrator to resume the parked Workflow with a new Run",
             events => $"RunScheduled count: {events.Length}");
 
         var resumedRun = scheduled[1];
-        Assert.Equal(firstRun.TaskId, resumedRun.TaskId);
         Assert.NotEqual(firstRun.RunId, resumedRun.RunId);
         Assert.NotEqual(firstRun.Input.SessionId, resumedRun.Input.SessionId);
         Assert.Null(resumedRun.Input.ResumeRunId);
+        Assert.Equal("the answer", resumedRun.Input.Command); // the reply reaches the Run input
         await WaitForRunProcessingAsync(resumedRun);
 
         // A terminal callback from the previous Run can arrive after /resume. The old
@@ -1296,14 +834,135 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         var current = await ReadStateAsync(state, resumedRun.RunId!.Value);
         Assert.Equal(RunStatuses.Processing, current.Run.Status);
-        Assert.Equal(TaskStatuses.Processing, current.Task.Status);
 
         var previous = await ReadStateAsync(state, firstRun.RunId!.Value);
         Assert.Equal(RunStatuses.Cancelled, previous.Run.Status);
-        Assert.Equal(resumedRun.TaskId, previous.Task.Id);
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunCompleted { RunId: var runId } && runId == firstRun.RunId);
     }
+
+    [Fact]
+    public async Task A_callback_with_a_mismatched_session_is_ignored_while_the_run_is_active()
+    {
+        const long itemNumber = 206;
+        const string eventId = "workflow-mismatched-session-callback";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartRunAsync(itemNumber);
+        var runId = run.RunId!.Value;
+
+        // the run is active: RunProcessing observed, the registry row in flight
+        await EventuallyAsync(
+            () => ReadStateAsync(state, runId),
+            value => value.Run.Status == RunStatuses.Processing,
+            "Orchestrator to observe RunProcessing",
+            value => $"Run={value.Run.Status}");
+
+        await log.AppendAsync(new AgentCallback
+        {
+            RunId = run.RunId,
+            WorkflowId = run.WorkflowId,
+            Route = "completed",
+            EventId = eventId,
+            Body = JsonSerializer.Serialize(new
+            {
+                sessionId = "a-different-session",
+                result = new { branch = "agent/stale", commitSha = "deadbeef" },
+            }),
+        }, CancellationToken.None);
+
+        await EventuallyAsync(
+            () => IsCallbackProcessedAsync(runId, eventId),
+            processed => processed,
+            "Run Worker to acknowledge the callback from a different session",
+            processed => $"callback processed: {processed}");
+
+        var current = await ReadStateAsync(state, runId);
+        Assert.Equal(RunStatuses.Processing, current.Run.Status);
+        Assert.Contains(
+            await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync(),
+            entry => entry.RunId == runId);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunCompleted completed && completed.RunId == runId);
+        Assert.DoesNotContain(await _fx.AppendedAsync(),
+            e => e is RunFailed failed && failed.RunId == runId);
+    }
+
+    [Fact]
+    public async Task Multiple_terminal_callbacks_for_one_run_settle_it_only_once()
+    {
+        const long itemNumber = 207;
+        const string firstEventId = "workflow-terminal-callback-first";
+        const string secondEventId = "workflow-terminal-callback-second";
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+        var run = await StartRunAsync(itemNumber);
+        var runId = run.RunId!.Value;
+
+        await log.AppendAsync(CompletedCallback(run, firstEventId), CancellationToken.None);
+        await log.AppendAsync(CompletedCallback(run, secondEventId), CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunCompleted>()
+                .Count(e => e.RunId == runId),
+            count => count == 1,
+            "Run Worker to settle the terminal callbacks exactly once",
+            count => $"RunCompleted count: {count}");
+
+        await EventuallyAsync(
+            async () => await IsCallbackProcessedAsync(runId, firstEventId)
+                && await IsCallbackProcessedAsync(runId, secondEventId),
+            processed => processed,
+            "Run Worker to acknowledge both terminal callback records",
+            processed => $"both callbacks processed: {processed}");
+
+        var current = await EventuallyAsync(
+            () => ReadStateAsync(state, runId),
+            value => value.Run.Status == RunStatuses.Succeeded,
+            "Orchestrator to process the single RunCompleted event",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
+        Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
+            .LoadUnfinishedAsync());
+        Assert.Single(await _fx.AppendedAsync(),
+            e => e is RunCompleted completed && completed.RunId == runId);
+    }
+
+    private async Task WaitForRunProcessingAsync(RunScheduled run)
+    {
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunProcessing>()
+                .Count(e => e.RunId == run.RunId),
+            count => count == 1,
+            $"Run Worker to provision Run {run.RunId}",
+            count => $"RunProcessing count: {count}");
+    }
+
+    private static AgentCallback FailedCallback(RunScheduled run, string eventId) => new()
+    {
+        RunId = run.RunId,
+        WorkflowId = run.WorkflowId,
+        Route = "failed",
+        EventId = eventId,
+        Body = JsonSerializer.Serialize(new
+        {
+            sessionId = run.Input.SessionId,
+            error = "Simulated agent failure without report_completion.",
+        }),
+    };
+
+    private static AgentCallback CompletedCallback(
+        RunScheduled run, string eventId, string? branch = null, string? commitSha = null) => new()
+    {
+        RunId = run.RunId,
+        WorkflowId = run.WorkflowId,
+        Route = "completed",
+        EventId = eventId,
+        Body = JsonSerializer.Serialize(new
+        {
+            sessionId = run.Input.SessionId,
+            result = new { branch, commitSha },
+        }),
+    };
 
     private async Task<bool> IsCallbackProcessedAsync(long runId, string eventId)
     {
@@ -1343,14 +1002,13 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         return (int)(long)(await command.ExecuteScalarAsync())!;
     }
 
-    private async Task<(WorkflowRow Workflow, TaskRow Task, RunRow Run)> ReadStateAsync(
+    private async Task<(WorkflowRow Workflow, RunRow Run)> ReadStateAsync(
         IOrchestrationState state, long runId)
     {
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var run = await state.GetRunAsync(runId, uow, CancellationToken.None);
-        var task = await state.GetTaskAsync(run.TaskId, uow, CancellationToken.None);
-        var workflow = await state.GetWorkflowAsync(task.WorkflowId, uow, CancellationToken.None);
-        return (workflow, task, run);
+        var workflow = await state.GetWorkflowAsync(run.WorkflowId, uow, CancellationToken.None);
+        return (workflow, run);
     }
 
     private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, long workflowId)
@@ -1358,18 +1016,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         return await state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);
     }
-
-    private static UserCommand Command(long itemNumber) => new()
-    {
-        Owner = "workflow-tests",
-        Repo = "fixture",
-        ItemNumber = itemNumber,
-        Command = "/plan",
-        CommentId = itemNumber,
-        Author = "tester",
-        AuthorPermission = "write",
-        Text = "/plan",
-    };
 
     private static async Task<T> EventuallyAsync<T>(
         Func<Task<T>> read,
@@ -1398,7 +1044,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
     {
         public ConcurrentQueue<PublishComment> Comments { get; } = new();
         public ConcurrentQueue<PublishPr> PullRequests { get; } = new();
-        public ConcurrentQueue<PublishReview> Reviews { get; } = new();
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
         {
@@ -1411,15 +1056,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             PullRequests.Enqueue(evt);
             return Task.FromResult(456L);
         }
-
-        public Task<long> SubmitReviewAsync(PublishReview evt, CancellationToken ct)
-        {
-            Reviews.Enqueue(evt);
-            return Task.FromResult(789L);
-        }
-
-        public Task MoveBoardItemAsync(PublishBoardMove evt, CancellationToken ct) =>
-            Task.CompletedTask;
     }
 
     private sealed class RecordingProvisioner : IContainerProvisioner

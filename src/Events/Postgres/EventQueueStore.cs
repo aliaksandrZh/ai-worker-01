@@ -79,8 +79,8 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         // creation; the transaction's processed event is the default causation
         const string sql = """
             WITH inserted AS (
-                INSERT INTO events (stream, type, payload, workflow_id, task_id, run_id, causation_id)
-                VALUES (@stream, @type, @payload::jsonb, @workflow_id, @task_id, @run_id, @causation_id)
+                INSERT INTO events (stream, type, payload, workflow_id, run_id, causation_id)
+                VALUES (@stream, @type, @payload::jsonb, @workflow_id, @run_id, @causation_id)
                 ON CONFLICT DO NOTHING
                 RETURNING id
             ), redelivered AS (
@@ -100,7 +100,6 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         cmd.Parameters.AddWithValue("payload", payload);
         cmd.Parameters.AddWithValue("event_id", (object?)root?.EventId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("workflow_id", (object?)root?.WorkflowId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("task_id", (object?)root?.TaskId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("run_id", (object?)root?.RunId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("causation_id", (object?)root?.CausationId ?? (object?)txCausationId ?? DBNull.Value);
         var id = await cmd.ExecuteScalarAsync(ct);
@@ -154,7 +153,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             FROM candidates c
             WHERE e.id = c.id
             RETURNING e.id, e.stream, e.type, e.payload, e.attempts,
-                      e.workflow_id, e.task_id, e.run_id
+                      e.workflow_id, e.run_id
             """;
 
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
@@ -172,8 +171,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                 reader.GetString(2),
                 payload,
                 reader.IsDBNull(5) ? null : reader.GetInt64(5),
-                reader.IsDBNull(6) ? null : reader.GetInt64(6),
-                reader.IsDBNull(7) ? null : reader.GetInt64(7));
+                reader.IsDBNull(6) ? null : reader.GetInt64(6));
             claimed.Add(new ClaimedEvent(reader.GetInt64(0), evt, reader.GetInt32(4)));
         }
 
@@ -197,14 +195,14 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             WITH moved AS (
                 DELETE FROM events
                 WHERE id = @id AND attempts >= @maxAttempts
-                RETURNING stream, type, payload, attempts, workflow_id, task_id, run_id
+                RETURNING stream, type, payload, attempts, workflow_id, run_id
             ), released AS (
                 UPDATE events SET claimed_until = NULL
                 WHERE id = @id AND attempts < @maxAttempts
             )
             INSERT INTO dead_letter (
-                stream, type, payload, attempts, last_error, workflow_id, task_id, run_id)
-            SELECT stream, type, payload, attempts, @error, workflow_id, task_id, run_id
+                stream, type, payload, attempts, last_error, workflow_id, run_id)
+            SELECT stream, type, payload, attempts, @error, workflow_id, run_id
             FROM moved
             RETURNING id
             """;
@@ -225,11 +223,11 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             WITH moved AS (
                 DELETE FROM events
                 WHERE id = @id
-                RETURNING stream, type, payload, attempts, workflow_id, task_id, run_id
+                RETURNING stream, type, payload, attempts, workflow_id, run_id
             )
             INSERT INTO dead_letter (
-                stream, type, payload, attempts, last_error, workflow_id, task_id, run_id)
-            SELECT stream, type, payload, attempts, @error, workflow_id, task_id, run_id
+                stream, type, payload, attempts, last_error, workflow_id, run_id)
+            SELECT stream, type, payload, attempts, @error, workflow_id, run_id
             FROM moved
             RETURNING id
             """;
@@ -252,7 +250,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
     public async Task<IReadOnlyList<T>> ReadByRunIdAsync<T>(long runId, CancellationToken ct) where T : IEvent
     {
         const string sql = """
-            SELECT type, payload, workflow_id, task_id, run_id FROM events
+            SELECT type, payload, workflow_id, run_id FROM events
             WHERE type = @type AND run_id = @runId
             ORDER BY id
             """;
@@ -269,8 +267,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
                     reader.GetString(0),
                     reader.GetString(1),
                     reader.IsDBNull(2) ? null : reader.GetInt64(2),
-                    reader.IsDBNull(3) ? null : reader.GetInt64(3),
-                    reader.IsDBNull(4) ? null : reader.GetInt64(4)) is T typed)
+                    reader.IsDBNull(3) ? null : reader.GetInt64(3)) is T typed)
                 events.Add(typed);
         }
 
@@ -305,11 +302,11 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         const string sql = """
             WITH parked AS (
                 DELETE FROM dead_letter WHERE id = @id
-                RETURNING stream, type, payload, workflow_id, task_id, run_id
+                RETURNING stream, type, payload, workflow_id, run_id
             )
             INSERT INTO events (
-                stream, type, payload, workflow_id, task_id, run_id)
-            SELECT stream, type, payload, workflow_id, task_id, run_id
+                stream, type, payload, workflow_id, run_id)
+            SELECT stream, type, payload, workflow_id, run_id
             FROM parked
             RETURNING id
             """;

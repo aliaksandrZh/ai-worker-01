@@ -39,7 +39,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
 
-        await _fx.SeedCorrelationAsync(workflowId: 2, taskId: 3, runId: RunId);
+        await _fx.SeedCorrelationAsync(workflowId: 2, runId: RunId);
 
         await using (var update = _fx.DataSource.CreateCommand("""
             UPDATE orch_run
@@ -55,9 +55,8 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
                   "repo": "fixture",
                   "itemNumber": 1,
                   "prNumber": null,
-                  "command": "/plan",
-                  "planCommentId": 10,
-                  "profile": "planner",
+                  "command": "/start",
+                  "profile": "coder",
                   "agentBranch": null,
                   "defaultBranch": "main",
                   "reviewHeadSha": null,
@@ -147,7 +146,6 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
         var callback = Assert.Single((await _fx.AppendedAsync()).OfType<AgentCallback>());
         Assert.Equal(RunId, callback.RunId);
         Assert.Equal(2, callback.WorkflowId);
-        Assert.Equal(3, callback.TaskId);
         Assert.Equal("tool", callback.Route);
         Assert.Equal("bridge-tool-call-1", callback.EventId);
         Assert.Contains("save_plan", callback.Body);

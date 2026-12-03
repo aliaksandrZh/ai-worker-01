@@ -17,26 +17,25 @@ internal static class RunContainerSchema
     /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)
     {
-        await SeedRunAsync(fx, runId: 7, taskId: 3, ct: ct);
+        await SeedRunAsync(fx, runId: 7, ct: ct);
     }
 
     /// <summary>The FK parent every provisioned run needs. The registry reads its input back on recovery.</summary>
-    public static async Task SeedRunAsync(PostgresFixture fx, long runId, long taskId, string input = DefaultInput, CancellationToken ct = default)
+    public static async Task SeedRunAsync(PostgresFixture fx, long runId, string input = DefaultInput, CancellationToken ct = default)
     {
-        await fx.SeedCorrelationAsync(2, taskId, runId, ct);
+        await fx.SeedCorrelationAsync(2, runId);
         await using var cmd = fx.DataSource.CreateCommand("""
             UPDATE orch_run
-            SET task_id = @task, status = 'scheduled', input = @input::jsonb
+            SET status = 'scheduled', input = @input::jsonb
             WHERE id = @id
             """);
         cmd.Parameters.AddWithValue("id", runId);
-        cmd.Parameters.AddWithValue("task", taskId);
         cmd.Parameters.AddWithValue("input", input);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
     private const string DefaultInput = """
-        {"owner":"o","repo":"r","itemNumber":1,"prNumber":null,"command":"/plan","planCommentId":0,"profile":"planner","agentBranch":null,"defaultBranch":"main","reviewHeadSha":null,"sessionId":null}
+        {"owner":"o","repo":"r","itemNumber":1,"prNumber":null,"command":"/start","profile":"coder","agentBranch":null,"defaultBranch":"main","reviewHeadSha":null,"sessionId":null}
         """;
 
     private static async Task Exec(PostgresFixture fx, string sql, CancellationToken ct)

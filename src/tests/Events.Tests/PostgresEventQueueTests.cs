@@ -55,9 +55,9 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Read_by_run_id_returns_only_that_runs_events_oldest_first()
     {
-        await _fx.SeedCorrelationAsync(2, 3, 7);
-        await _fx.SeedCorrelationAsync(2, 4, 8);
-        await _fx.SeedCorrelationAsync(2, 1, 9);
+        await _fx.SeedCorrelationAsync(2, 7);
+        await _fx.SeedCorrelationAsync(2, 8);
+        await _fx.SeedCorrelationAsync(2, 9);
 
         // the read side (IEventReader, Block 3.3b): the aggregation source for one reviewer run
         await _store.AppendAsync(new ReviewCommentsSubmitted
@@ -87,7 +87,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             RunId = 7,
             Comments = [new ReviewFinding("b.cs", 2, "minor", "second")],
         }, CancellationToken.None);
-        await _store.AppendAsync(new BugReported { Owner = "o", Repo = "r", ItemNumber = 1, TaskId = 1, Summary = "s", ReproSteps = [], TestResults = "t" }, CancellationToken.None);
+        await _store.AppendAsync(new BugReported { Owner = "o", Repo = "r", ItemNumber = 1, Summary = "s", ReproSteps = [], TestResults = "t" }, CancellationToken.None);
 
         var read = await _store.ReadByRunIdAsync<ReviewCommentsSubmitted>(7, CancellationToken.None);
 
@@ -101,7 +101,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Correlation_columns_reject_unknown_orchestration_ids()
     {
-        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 7);
 
         await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
             new RunFailed
@@ -114,14 +114,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             new RunFailed
             {
                 Owner = "o", Repo = "r", ItemNumber = 1,
-                WorkflowId = 2, TaskId = 999, Cause = "unknown task",
-            },
-            CancellationToken.None));
-        await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
-            new RunFailed
-            {
-                Owner = "o", Repo = "r", ItemNumber = 1,
-                WorkflowId = 2, TaskId = 3, RunId = 999, Cause = "unknown run",
+                WorkflowId = 2, RunId = 999, Cause = "unknown run",
             },
             CancellationToken.None));
     }
@@ -129,11 +122,11 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Event_and_dead_letter_rows_restrict_run_deletion()
     {
-        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 7);
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "permanent",
+            WorkflowId = 2, RunId = 7, Cause = "permanent",
         }, CancellationToken.None);
 
         await using (var eventParent = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7"))
@@ -173,12 +166,12 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     [Fact]
     public async Task Replay_dead_letter_restores_correlation_columns()
     {
-        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 7);
 
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = 2, TaskId = 3, RunId = 7, Cause = "boom",
+            WorkflowId = 2, RunId = 7, Cause = "boom",
         }, CancellationToken.None);
 
         await using (var payloadCommand = _fx.DataSource.CreateCommand("SELECT payload::text FROM events WHERE id = @id"))
@@ -186,14 +179,12 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             payloadCommand.Parameters.AddWithValue("id", id);
             var payload = (string)(await payloadCommand.ExecuteScalarAsync())!;
             Assert.DoesNotContain("workflowId", payload);
-            Assert.DoesNotContain("taskId", payload);
             Assert.DoesNotContain("runId", payload);
         }
 
         var claimed = await _store.ClaimAsync([nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None);
         var original = Assert.IsType<RunFailed>(Assert.Single(claimed).Event);
         Assert.Equal(2, original.WorkflowId);
-        Assert.Equal(3, original.TaskId);
         Assert.Equal(7, original.RunId);
         await _store.FailAsync(id, "boom", 1, CancellationToken.None);
 
@@ -203,58 +194,55 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var replayed = Assert.Single(await _store.ClaimAsync(
             [nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None));
         await using var cmd = _fx.DataSource.CreateCommand(
-            "SELECT workflow_id, task_id, run_id FROM events WHERE id = @id");
+            "SELECT workflow_id, run_id FROM events WHERE id = @id");
         cmd.Parameters.AddWithValue("id", replayed.Id);
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync());
         Assert.Equal(2, reader.GetInt64(0));
-        Assert.Equal(3, reader.GetInt64(1));
-        Assert.Equal(7, reader.GetInt64(2));
+        Assert.Equal(7, reader.GetInt64(1));
         var replayedEvent = Assert.IsType<RunFailed>(replayed.Event);
         Assert.Equal(2, replayedEvent.WorkflowId);
-        Assert.Equal(3, replayedEvent.TaskId);
         Assert.Equal(7, replayedEvent.RunId);
     }
 
     [Fact]
     public async Task Poisoned_event_preserves_correlation_columns_in_dead_letter()
     {
-        await _fx.SeedCorrelationAsync(12, 13, 17);
+        await _fx.SeedCorrelationAsync(12, 17);
 
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = 12, TaskId = 13, RunId = 17, Cause = "permanent",
+            WorkflowId = 12, RunId = 17, Cause = "permanent",
         }, CancellationToken.None);
 
         await _store.PoisonAsync(id, "permanent", CancellationToken.None);
 
         var dead = Assert.Single(await _store.ListDeadLettersAsync(10, CancellationToken.None));
         await using var cmd = _fx.DataSource.CreateCommand(
-            "SELECT workflow_id, task_id, run_id FROM dead_letter WHERE id = @id");
+            "SELECT workflow_id, run_id FROM dead_letter WHERE id = @id");
         cmd.Parameters.AddWithValue("id", dead.Id);
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync());
         Assert.Equal(12, reader.GetInt64(0));
-        Assert.Equal(13, reader.GetInt64(1));
-        Assert.Equal(17, reader.GetInt64(2));
+        Assert.Equal(17, reader.GetInt64(1));
     }
 
     [Fact]
     public async Task Correlation_columns_follow_the_event_and_the_transaction()
     {
-        await _fx.SeedCorrelationAsync(2, 3, 7);
+        await _fx.SeedCorrelationAsync(2, 7);
 
         // the event carries what it knows at creation (like StreamKey) — the columns follow
         var rootId = await _store.AppendAsync(new RunScheduled
         {
-            RunId = 7, TaskId = 3, WorkflowId = 2,
+            RunId = 7, WorkflowId = 2,
             Input = new RunInput
             {
-                Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, Command = "/plan",
-                PlanCommentId = 0, Profile = "planner", AgentBranch = null,
+                Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, Command = "/start",
+                Profile = "coder", AgentBranch = null,
                 DefaultBranch = "main", ReviewHeadSha = null,
             },
         }, CancellationToken.None);
@@ -263,27 +251,24 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var tx = await _store.BeginTransactionAsync(99, CancellationToken.None);
         var childId = await _store.AppendAsync(new PublishComment
         {
-            Kind = PublishCommentKind.Notification,
             Owner = "o", Repo = "r", EntityNumber = 1,
             IdempotencyKey = "correlation-test", Body = "b", WorkflowId = 2,
         }, tx, CancellationToken.None);
         await tx.CommitAsync(CancellationToken.None);
 
         await using var cmd = _fx.DataSource.CreateCommand(
-            "SELECT workflow_id, task_id, run_id, causation_id FROM events WHERE id = ANY(@ids) ORDER BY id");
+            "SELECT workflow_id, run_id, causation_id FROM events WHERE id = ANY(@ids) ORDER BY id");
         cmd.Parameters.AddWithValue("ids", new[] { rootId, childId });
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync()); // run_scheduled: ids from the payload itself
         Assert.Equal(2, reader.GetInt64(0));
-        Assert.Equal(3, reader.GetInt64(1));
-        Assert.Equal(7, reader.GetInt64(2));
-        Assert.True(reader.IsDBNull(3)); // a root appended outside a transaction has no cause
+        Assert.Equal(7, reader.GetInt64(1));
+        Assert.True(reader.IsDBNull(2)); // a root appended outside a transaction has no cause
 
         Assert.True(await reader.ReadAsync()); // publish_comment: workflow from the event
         Assert.Equal(2, reader.GetInt64(0));
         Assert.True(reader.IsDBNull(1));
-        Assert.True(reader.IsDBNull(2));
-        Assert.Equal(99, reader.GetInt64(3)); // causation from the transaction
+        Assert.Equal(99, reader.GetInt64(2)); // causation from the transaction
     }
 }

@@ -107,7 +107,7 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
     public async Task A_command_comment_becomes_comment_changed_plus_user_command_with_permission()
     {
         var now = DateTime.UtcNow;
-        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /code", now, now)];
+        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /start", now, now)];
         _api.Items.Add(new GithubItem(1, IsPullRequest: false, "t", "b", "open", [], now));
 
         await _worker.SyncRepoAsync(new SyncConfig.RepoConfig("o", "r"), CancellationToken.None);
@@ -116,7 +116,7 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
         Assert.Contains(appended, e =>
             e is CommentChanged c && c.ItemNumber == 1 && c.CommentId == 10 && !c.Deleted);
         Assert.Contains(appended, e =>
-            e is UserCommand u && u.Command == "code" && u.AuthorPermission == "write" && u.CommentId == 10);
+            e is UserCommand u && u.Command == "start" && u.AuthorPermission == "write" && u.CommentId == 10);
     }
 
     [Fact]
@@ -158,7 +158,7 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
         _api.Items.Add(new GithubItem(1, IsPullRequest: true, "t", "b", "closed",
             ["AI:Code"], now));
         _api.Reviews = [new GithubReview(5, 1, "alice", "CHANGES_REQUESTED", "fix", now)];
-        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /code", now, now)];
+        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /start", now, now)];
 
         await _worker.SyncRepoAsync(new SyncConfig.RepoConfig("o", "r"), CancellationToken.None);
 
@@ -217,7 +217,7 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
     {
         var now = DateTime.UtcNow;
         _api.Items.Add(new GithubItem(1, IsPullRequest: false, "t", "b", "open", [], now));
-        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /code", now, now)];
+        _api.Comments[1] = [new GithubComment(10, "alice", "@jsxhuz /start", now, now)];
 
         await _worker.SyncRepoAsync(new SyncConfig.RepoConfig("o", "r"), CancellationToken.None);
         var afterFirst = (await _fx.AppendedAsync()).Count;

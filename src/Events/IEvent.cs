@@ -30,9 +30,6 @@ public abstract record RootEvent : IEvent
     /// <summary>The Workflow this event belongs to; stored in the event row, not the JSON payload.</summary>
     [JsonIgnore]
     public long? WorkflowId { get; init; }
-    /// <summary>The Task this event belongs to, when known at creation.</summary>
-    [JsonIgnore]
-    public long? TaskId { get; init; }
     /// <summary>The Run this event belongs to, when known at creation.</summary>
     [JsonIgnore]
     public long? RunId { get; init; }

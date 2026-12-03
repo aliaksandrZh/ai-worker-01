@@ -10,6 +10,5 @@ public sealed class DeadLetterEntity
     public string? LastError { get; set; }
     public DateTime DeadAt { get; set; }
     public long? WorkflowId { get; set; }
-    public long? TaskId { get; set; }
     public long? RunId { get; set; }
 }

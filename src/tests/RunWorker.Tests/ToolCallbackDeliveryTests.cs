@@ -37,7 +37,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
         await RunContainerSchema.ResetAsync(_fx);
-        await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3);
+        await RunContainerSchema.SeedRunAsync(_fx, runId: 7);
     }
 
     private static AgentCallback ToolCallback(string eventId) => new AgentCallback
@@ -83,17 +83,16 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = 1,
             Command = "plan",
-            PlanCommentId = 0,
             Profile = "planner",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = null,
         };
         // the registry reads run facts back from orch_run — seed it with the same input
-        await RunContainerSchema.SeedRunAsync(_fx, runId: 7, taskId: 3,
+        await RunContainerSchema.SeedRunAsync(_fx, runId: 7,
             input: System.Text.Json.JsonSerializer.Serialize(input,
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        await store.InsertAsync(new RunEntry(7, TaskId: 3, WorkflowId: 2,
+        await store.InsertAsync(new RunEntry(7, WorkflowId: 2,
             Input: input,
             ContainerName: "pi-session-7", Token: "t", StartedUtc: DateTime.UtcNow),
             containerId: "pi-session-7", CancellationToken.None);

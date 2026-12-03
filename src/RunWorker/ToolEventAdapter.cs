@@ -84,7 +84,6 @@ public static class ToolEventAdapter
                 ? rooted with
                 {
                     WorkflowId = entry.WorkflowId,
-                    TaskId = entry.TaskId,
                     RunId = entry.RunId,
                     CausationId = causationId ?? rooted.CausationId,
                 }
@@ -138,7 +137,6 @@ public static class ToolEventAdapter
                     Owner = owner,
                     Repo = repo,
                     ItemNumber = item,
-                    WorkflowId = entry.WorkflowId,
                     Goals = p.Goals,
                     Scope = p.Scope,
                     AcceptanceCriteria = p.AcceptanceCriteria,
@@ -195,7 +193,6 @@ public static class ToolEventAdapter
                     Owner = owner,
                     Repo = repo,
                     ItemNumber = item,
-                    TaskId = entry.TaskId,
                     Summary = p.Summary,
                     ReproSteps = p.ReproSteps,
                     TestResults = p.TestResults,
@@ -205,7 +202,7 @@ public static class ToolEventAdapter
             {
                 var p = Payload<EnvIssuePayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, TaskId = entry.TaskId, Description = p.Description, WhatIsNeeded = p.WhatIsNeeded };
+                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, Description = p.Description, WhatIsNeeded = p.WhatIsNeeded };
             },
             ["request_criteria_clarification"] = (args, entry) =>
             {
@@ -216,7 +213,6 @@ public static class ToolEventAdapter
                     Owner = owner,
                     Repo = repo,
                     ItemNumber = item,
-                    TaskId = entry.TaskId,
                     Question = p.Question,
                     Context = p.Context,
                 };
@@ -225,7 +221,7 @@ public static class ToolEventAdapter
             {
                 var p = Payload<TestsSummary>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new TestsPassed { Owner = owner, Repo = repo, ItemNumber = item, TaskId = entry.TaskId, Summary = p.Summary };
+                return new TestsPassed { Owner = owner, Repo = repo, ItemNumber = item, Summary = p.Summary };
             },
             ["submit_pr_description"] = (args, entry) =>
             {
