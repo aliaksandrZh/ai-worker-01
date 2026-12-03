@@ -470,6 +470,22 @@ The exact label vocabulary is repository configuration. The Lifecycle Agent uses
 
 The selected Skills are instruction files, not a hosted workflow service. V1 packages project-owned, adapted copies of the required instructions with the Lifecycle Agent. They must not depend on the external setup process, Skill tool, repository, or third-party runtime packages.
 
+### Model invocation and Skill discovery
+
+Every Skill included in the Lifecycle Agent bundle must be available for **automatic model invocation**. The model, not only the user, decides when a Skill is relevant and loads its instructions while handling the current Issue.
+
+The source Skills `grill-with-docs`, `to-spec`, `to-tickets`, `implement`, and `triage` declare `disable-model-invocation: true`. Remove this frontmatter field from the adapted copies. Do not retain it as `true`, because Pi then hides the Skill from automatic model selection and leaves explicit `/skill:name` invocation as the only route. The setup Skill is excluded entirely.
+
+Pi discovers the bundled Skills at startup and exposes each Skill's `name`, `description`, and path to the model. The model reads the full `SKILL.md` when the description and current task indicate that it is relevant. Therefore:
+
+- Package every selected Skill in a Pi-discoverable skills location in the Lifecycle Agent image.
+- Keep a meaningful `name` and write a precise `description` that states both what the Skill does and when the Lifecycle Agent should use it. Review descriptions as routing instructions, not just documentation summaries.
+- Do not require a slash command, explicit user request, or an external Skill tool for the Lifecycle Agent to load a Skill.
+- Keep `/skill:name` available as a manual user override where Pi interactive commands are enabled; it is supplementary, not the invocation mechanism the flow depends on.
+- Model invocation does not force a Skill to run on every event. The Lifecycle Agent chooses a Skill only after inspecting the current Issue, its discussion/artifacts, and the current state of the work.
+
+Pi's Skill discovery and invocation behavior is documented at [Pi Skills](https://docs.pi.dev/latest/skills).
+
 ### Skill-by-skill adaptation
 
 | Skill | V1 adaptation |
@@ -491,7 +507,7 @@ The selected Skills are instruction files, not a hosted workflow service. V1 pac
 
 | Capability | V1 provision |
 |---|---|
-| Skill loading | Bake the adapted `SKILL.md` files and their required supporting documents into the Lifecycle Agent image. The agent reads them through normal filesystem access; no external Skill tool or runtime download |
+| Skill discovery and invocation | Place all adapted `SKILL.md` directories in a Pi-discoverable location in the Lifecycle Agent image. Leave automatic model invocation enabled, expose accurate names/descriptions to Pi, and load full instructions on demand. Remove `disable-model-invocation: true` from every included Skill that currently declares it. User `/skill:name` commands are an optional manual override, not a prerequisite |
 | GitHub Issues | Include the `gh` CLI in the agent image and provide repository-scoped credentials with the permissions required for Issue, comment, label, sub-issue, dependency, and PR operations. Use a project-owned GitHub operating guide; verify the target repository before writes |
 | Sub-agents | Provide Pi sub-agent execution with isolated context and parallel invocation. This is required by `code-review` for the Standards and Spec reviews and is useful for independent fact-finding during `grilling`. Do not create a separate Orchestrator Agent for this |
 | Repository and test operations | Use the existing container filesystem, git, shell, language toolchains, and repository test commands. No extra testing service is required by these Skills |
@@ -524,7 +540,7 @@ The Run input is based on the existing `RunInput` contract and its V1 field sema
 
 The remaining implementation dependencies are:
 
-1. Package the adapted Skills and supporting documents in the Lifecycle Agent image; remove external Skill-tool and setup-Skill dependencies.
+1. Package the adapted Skills and supporting documents in a Pi-discoverable location in the Lifecycle Agent image; remove external Skill-tool and setup-Skill dependencies, and ensure every included Skill is automatically model-invocable.
 2. Provide Pi sub-agent execution with isolated contexts and parallel invocation for the two-axis code review.
 3. Include `gh` and repository-scoped credentials in the Lifecycle Agent runtime.
 4. The current runtime does not implement the declared `web_search` tool. External research is optional in the selected Skills, so it is not a prerequisite for the V1 lifecycle. If external research is required for a particular task, provide a project-owned read-only search capability; do not install a third-party package. Until then, the agent must state when external information could not be verified.
@@ -538,7 +554,7 @@ The remaining implementation dependencies are:
 
 ## References
 
-The V1 agent image contains project-owned adaptations of these Skills and supporting instructions:
+The V1 agent image contains project-owned, model-invocable adaptations of these Skills and supporting instructions:
 
 - `grill-with-docs`
 - `grilling`
