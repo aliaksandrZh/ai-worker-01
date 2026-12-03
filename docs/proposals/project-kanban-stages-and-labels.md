@@ -15,7 +15,7 @@
 
 ## 2. The existing architecture stays
 
-The previous component table described responsibilities that already exist. This proposal does **not** introduce replacement components such as a new Agent Runtime or Tool Gateway.
+The current system already has the components required to receive events, execute agent Runs, communicate agent results, and publish GitHub changes. This proposal retains those components and changes only where development-lifecycle decisions are made.
 
 | Existing component | Responsibility retained |
 |---|---|
