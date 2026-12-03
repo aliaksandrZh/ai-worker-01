@@ -145,7 +145,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal("workflow-tests", run.Input.Owner);
         Assert.Equal("sync-fixture", run.Input.Repo);
         Assert.Equal(301, run.Input.ItemNumber);
-        Assert.Equal("coder", run.Input.Profile);
+        Assert.Equal("azh-worker", run.Input.Profile);
 
         var state = _host!.Services.GetRequiredService<IOrchestrationState>();
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);

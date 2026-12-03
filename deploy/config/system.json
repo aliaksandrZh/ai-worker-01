@@ -25,16 +25,10 @@
   "orphan_grace_period": "24h",
   "orphan_quarantine_period": "24h",
   "profile_secrets": {
-    "coder": ["github-write-pat.txt"],
-    "triage": ["github-read-pat.txt"],
-    "tech-lead": ["github-read-pat.txt"],
-    "planner": ["github-read-pat.txt"],
-    "reviewer": ["github-read-pat.txt"],
+    "azh-worker": ["github-write-pat.txt"],
     "stub": []
   },
   "profile_resume_session": {
-    "coder": true,
-    "triage": true,
-    "tech-lead": true
+    "azh-worker": true
   }
 }

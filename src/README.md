@@ -35,7 +35,7 @@ Outside `src/` (repo root):
 
 | path | what |
 |---|---|
-| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json`, `routing.json`, `projects.json` (`//` comments allowed) — mounted read-only at the config root |
+| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json`, `projects.json` (`//` comments allowed) — mounted read-only at the config root |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
@@ -65,10 +65,10 @@ YAML in `deploy/config/` is the desired configuration; PostgreSQL holds the runt
 (the EventLog + orchestration state + cursors + dead-letter + Publisher markers — nothing
 else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
 
-- `system.json` — `github.bot_login` + operational knobs.
+- `system.json` — `github.bot_login` + operational knobs + the profile maps
+  (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
 - `repositories.json` — registered repositories (allowlist semantics) + the default-branch
   map the Orchestrator reads for `RunInput.DefaultBranch`.
-- `routing.json` — routing rules; the referenced version is pinned on the Task at creation.
 - `projects.json` — Projects v2 boards: column/label triggers (`auto_plan`/`auto_code`/
   `auto_review`/`auto_fix`) and the review-loop cap.
 - `agents/<name>/agent.json` — the agent's full tool catalog + clone_mode + prompt path;
@@ -84,9 +84,9 @@ printf '<your-write-pat>' > secrets/github-write-pat.txt               # the Pub
 
 Agent profiles name their own secrets in `deploy/config/system.json` (`profile_secrets`) —
 the Orchestrator freezes the names into the Run at scheduling and the Run Worker binds the
-host files read-only at `/run/secrets/<name>`: read-only PAT for planner/reviewer, the write
-PAT for the coder (git push only, ADR-0001 carve-out). Missing secret file → fail-closed
-(`run_failed`, cause `secret_missing`).
+host files read-only at `/run/secrets/<name>`: the write PAT for the azh-worker (git push
+only, ADR-0001 carve-out). Missing secret file → fail-closed (`run_failed`, cause
+`secret_missing`).
 
 ## Ports and exposure
 
@@ -112,9 +112,11 @@ task build-agents          # agent-runtime-base:latest, then agent-<profile>:lat
 The shared runtime is assembled once as `agent-runtime-base` from `agents/_runtime/`
 (pinned pi + Bridge + MCP bundle built at image build + the ONE
 entry; OCI label `pi.version`). Each profile is a slim layer over it: `agent.json` + the
-baked prompt (+ the .NET SDK for the coder); `mcp.json` is generated from the manifest at
-build. The stub agent (also on the base) drives the failure/human levers
-(`RUN_WORKER_STUB_BEHAVIOR`: `succeed | no_completion | escalate | bad_payload | …`).
+baked prompt + the baked skills (+ the .NET SDK for the azh-worker); `mcp.json` is
+generated from the manifest at build. The stub agent (also on the base) drives the
+failure/human levers (`RUN_WORKER_STUB_BEHAVIOR`: `succeed | no_completion | escalate |
+bad_payload | … | worker_loop`) and the worker_loop lever's spec-approval gate
+(`RUN_WORKER_STUB_SPEC_APPROVAL`).
 
 ## A Run end-to-end
 

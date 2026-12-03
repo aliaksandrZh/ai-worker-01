@@ -144,7 +144,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var runScheduled = Assert.Single(scheduled);
         Assert.Single(processing);
         var firstPlan = Assert.Single(_provisioner.Plans);
-        Assert.Equal("agent-coder:latest", firstPlan.Image);
+        Assert.Equal("agent-azh-worker:latest", firstPlan.Image);
         Assert.Contains(_workspaceRoot + "/run-" + runScheduled.RunId + "/workspace:/workspace",
             firstPlan.Binds);
 
@@ -251,7 +251,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             events => $"RunScheduled count: {events.Length}");
 
         var run = Assert.Single(scheduled);
-        Assert.Equal("coder", run.Input.Profile);
+        Assert.Equal("azh-worker", run.Input.Profile);
         await WaitForRunProcessingAsync(run);
 
         // the worker pushes its branch, describes the PR, then completes
@@ -816,8 +816,11 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
 
         var resumedRun = scheduled[1];
         Assert.NotEqual(firstRun.RunId, resumedRun.RunId);
-        Assert.NotEqual(firstRun.Input.SessionId, resumedRun.Input.SessionId);
-        Assert.Null(resumedRun.Input.ResumeRunId);
+        // the azh-worker profile continues its pi session across the handoff (the config
+        // plane's profile_resume_session): the resumed Run inherits the session id and names
+        // the session home's tree via ResumeRunId
+        Assert.Equal(firstRun.Input.SessionId, resumedRun.Input.SessionId);
+        Assert.Equal(firstRun.RunId, resumedRun.Input.ResumeRunId);
         Assert.Equal("the answer", resumedRun.Input.Command); // the reply reaches the Run input
         await WaitForRunProcessingAsync(resumedRun);
 
@@ -839,6 +842,122 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(RunStatuses.Cancelled, previous.Run.Status);
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunCompleted { RunId: var runId } && runId == firstRun.RunId);
+    }
+
+    /// <summary>
+    /// The acceptance scenario (issue 40 / proposal §9) with the approval gate on:
+    /// start → clarify → resume → spec → decision park → resume → implement → PR →
+    /// delivered — every Run on the azh-worker profile, the continuation Runs reopening
+    /// the SAME pi session (the anchor stays the first Run's tree).
+    /// </summary>
+    [Fact]
+    public async Task The_worker_loop_runs_to_delivery_on_the_azh_worker_profile_with_session_continuation()
+    {
+        const long itemNumber = 214;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        // /start — the worker clarifies and hands off
+        await log.AppendAsync(Command(itemNumber), CancellationToken.None);
+
+        var clarifyRuns = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 1,
+            "Orchestrator to schedule the clarify Run",
+            events => $"RunScheduled count: {events.Length}");
+        var clarify = Assert.Single(clarifyRuns);
+        Assert.Equal("azh-worker", clarify.Input.Profile);
+        await WaitForRunProcessingAsync(clarify);
+        Assert.Equal("agent-azh-worker:latest", Assert.Single(_provisioner.Plans).Image);
+
+        await log.AppendAsync(ToolCallback(clarify, "worker-loop-clarify", "request_clarification",
+            new { question = "Q1: the delivery shape — the minimal slice?", context = "grilling round 1" }),
+            CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunStopRequested>()
+                .Count(e => e.RunId == clarify.RunId),
+            count => count == 1,
+            "Orchestrator to stop the escalated clarify Run",
+            count => $"RunStopRequested count: {count}");
+        var parked = await EventuallyAsync(
+            () => ReadStateAsync(state, clarify.RunId!.Value),
+            value => value.Run.Status == RunStatuses.Cancelled
+                && value.Workflow.Status == WorkflowStatuses.WaitingForHuman,
+            "the clarify handoff to park the Workflow",
+            value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
+
+        // /resume — the reply text reaches a new Run that CONTINUES the session
+        await log.AppendAsync(Command(itemNumber, command: "/resume",
+            commentId: itemNumber + 1100, text: "the answer"), CancellationToken.None);
+        var specRuns = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 2,
+            "Orchestrator to schedule the spec Run on /resume",
+            events => $"RunScheduled count: {events.Length}");
+        var spec = specRuns[1];
+        Assert.Equal("the answer", spec.Input.Command);
+        Assert.Equal(clarify.Input.SessionId, spec.Input.SessionId);
+        Assert.Equal(clarify.RunId, spec.Input.ResumeRunId); // the anchor is the session home
+        await WaitForRunProcessingAsync(spec);
+
+        // the spec is published as a comment, then the approval gate requests a decision
+        await log.AppendAsync(ToolCallback(spec, "worker-loop-specs", "submit_specs",
+            new { specs = "## The spec" }), CancellationToken.None);
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishComment>()
+                .Count(e => e.IdempotencyKey.StartsWith("specs:", StringComparison.Ordinal)),
+            count => count == 1,
+            "Orchestrator to publish the spec comment",
+            count => $"spec PublishComment count: {count}");
+        await log.AppendAsync(ToolCallback(spec, "worker-loop-decision", "request_decision",
+            new { issue = "approve the spec", context = "the spec is published",
+                options = new[] { "approve", "revise" } }), CancellationToken.None);
+
+        await EventuallyAsync(
+            () => ReadStateAsync(state, spec.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.WaitingForHuman
+                && value.Run.Status == RunStatuses.Cancelled,
+            "the decision handoff to park the Workflow again (the stopped Run settles)",
+            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
+
+        // /resume — the approval releases the implement Run: the SAME session home
+        await log.AppendAsync(Command(itemNumber, command: "/resume",
+            commentId: itemNumber + 1200, text: "approved"), CancellationToken.None);
+        var implementRuns = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>()
+                .Where(e => e.Input.ItemNumber == itemNumber).ToArray(),
+            events => events.Length == 3,
+            "Orchestrator to schedule the implement Run on /resume",
+            events => $"RunScheduled count: {events.Length}");
+        var implement = implementRuns[2];
+        Assert.Equal("approved", implement.Input.Command);
+        Assert.Equal(clarify.Input.SessionId, implement.Input.SessionId);
+        Assert.Equal(clarify.RunId, implement.Input.ResumeRunId);
+        await WaitForRunProcessingAsync(implement);
+
+        // implement: describe the PR, push the branch (git facts), complete — delivered
+        await log.AppendAsync(ToolCallback(implement, "worker-loop-pr", "submit_pr_description",
+            new { title = "The PR title", body = "The PR body" }), CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(implement, "worker-loop-completed", "agent/214-slice", "sha214"),
+            CancellationToken.None);
+
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
+                .Count(e => e.ItemNumber == itemNumber),
+            count => count == 1,
+            "Orchestrator to request the PR publication",
+            count => $"PublishPr count: {count}");
+        var delivered = await EventuallyAsync(
+            () => ReadWorkflowAsync(state, parked.Workflow.Id),
+            value => value.Status == WorkflowStatuses.Delivered,
+            "the PR publication to deliver the Workflow",
+            value => $"Workflow={value.Status}");
+        Assert.Equal("agent/214-slice", delivered.AgentBranch);
+        Assert.Equal("sha214", delivered.HeadSha);
     }
 
     [Fact]
@@ -936,6 +1055,21 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             $"Run Worker to provision Run {run.RunId}",
             count => $"RunProcessing count: {count}");
     }
+
+    private static AgentCallback ToolCallback(RunScheduled run, string eventId, string toolName, object args) => new()
+    {
+        RunId = run.RunId,
+        WorkflowId = run.WorkflowId,
+        Route = "tool",
+        EventId = eventId,
+        Body = JsonSerializer.Serialize(new
+        {
+            sessionId = run.Input.SessionId,
+            eventId,
+            toolName,
+            args,
+        }),
+    };
 
     private static AgentCallback FailedCallback(RunScheduled run, string eventId) => new()
     {

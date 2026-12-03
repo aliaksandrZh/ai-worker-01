@@ -34,7 +34,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             _state, _log, _log, Options.Create(new OrchestrationOptions
             {
                 MaxRunRetries = 2,
-                ProfileResumeSession = new Dictionary<string, bool> { ["triage"] = true },
+                ProfileResumeSession = new Dictionary<string, bool> { ["azh-worker"] = true },
             }),
             NullLogger<Orchestrator>.Instance);
     }
@@ -93,7 +93,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Working, workflow.Status);
         var active = await ActiveRunAsync(workflow.Id);
         Assert.Equal(RunStatuses.Scheduled, Assert.IsType<RunRow>(active).Status);
-        Assert.Contains(await AppendedAsync(), e => e is RunScheduled s && s.Input.Profile == "coder");
+        Assert.Contains(await AppendedAsync(), e => e is RunScheduled s && s.Input.Profile == "azh-worker");
     }
 
     [Fact]
@@ -582,15 +582,12 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     // ---- session continuation (profile_resume_session) -------------------------
 
     [Fact]
-    public async Task A_triage_profile_resume_continues_the_previous_runs_pi_session()
+    public async Task A_worker_profile_resume_continues_the_previous_runs_pi_session()
     {
-        // profile_resume_session: triage → the resumed Run inherits the previous SessionId
+        // profile_resume_session: the azh-worker default → the resumed Run inherits the
+        // previous SessionId
         var orchestrator = new Orchestrator(_state, _log, _log,
-            Options.Create(new OrchestrationOptions
-            {
-                WorkerProfile = "triage",
-                ProfileResumeSession = new Dictionary<string, bool> { ["triage"] = true },
-            }),
+            Options.Create(new OrchestrationOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
@@ -613,11 +610,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // the session file lives in the FIRST run's tree: every hop must keep pointing at it,
         // not at the immediately previous run (whose tree never held the file)
         var orchestrator = new Orchestrator(_state, _log, _log,
-            Options.Create(new OrchestrationOptions
-            {
-                WorkerProfile = "triage",
-                ProfileResumeSession = new Dictionary<string, bool> { ["triage"] = true },
-            }),
+            Options.Create(new OrchestrationOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
@@ -643,12 +636,19 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     [Fact]
     public async Task A_resume_of_a_non_continuing_profile_starts_a_fresh_session()
     {
-        var workflow = await RunCommandAsync(Command()); // coder — not in profile_resume_session
+        // the stub is not in profile_resume_session (its one-shot runs never resume)
+        var orchestrator = new Orchestrator(_state, _log, _log,
+            Options.Create(new OrchestrationOptions { WorkerProfile = "stub" }),
+            NullLogger<Orchestrator>.Instance);
+        await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
 
-        await EscalateAsync(workflow.Id, first.RunId!.Value);
+        var workflow = await WorkflowAsync(first.WorkflowId!.Value);
+        await orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
+            "blocked", 0, CancellationToken.None);
         await SettleParkedRunAsync(first.RunId!.Value);
-        await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
+        await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
         var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
         Assert.NotEqual(first.Input.SessionId, resumed.Input.SessionId);
@@ -656,14 +656,15 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_coder_resume_with_resume_session_configured_continues_the_persisted_session()
+    public async Task A_resume_with_resume_session_configured_continues_the_persisted_session()
     {
         // the acceptance path: /resume starts a new Run that restores the same persisted
-        // session (deploy config: profile_resume_session.coder = true)
+        // session (deploy config: profile_resume_session.<profile> = true)
         var orchestrator = new Orchestrator(_state, _log, _log,
             Options.Create(new OrchestrationOptions
             {
-                ProfileResumeSession = new Dictionary<string, bool> { ["coder"] = true },
+                WorkerProfile = "custom",
+                ProfileResumeSession = new Dictionary<string, bool> { ["custom"] = true },
             }),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);

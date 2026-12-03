@@ -1278,3 +1278,65 @@ test("stub agent never_start behavior accepts the prompt and emits nothing (star
   assert.equal(accepted, true);
   assert.equal(sawAgentStart, false); // the readiness fact never comes — the sweeper judges it
 });
+
+// ---- worker loop (T4): the stub's scripted azh-worker loop across continuation Runs ----
+
+test("bridge end-to-end worker loop: clarify → spec + decision gate → implement across three continuation Runs", async () => {
+  const workspace = tempDir("ws-loop-");
+  const sessionDir = tempDir("session-loop-");
+  const profileDir = tempDir("profile-loop-");
+  const tokenFile = join(tempDir("tok-loop-"), "callback-token");
+  writeFileSync(tokenFile, "per-run-callback-token");
+  const inputPath = join(dirname(tokenFile), "input.json");
+  const fake = fakeRuntimeApi();
+  const port = await listen(fake.server);
+
+  // The stub's stand-in manifest: every communication tool the loop calls. The session id is
+  // SHARED across the Runs (session continuation — the resumed Run inherits it), so the stub
+  // reads its stage from the persisted session file; the spec-approval gate is on (env
+  // STUB_SPEC_APPROVAL simulates the profile setting `require_spec_approval`).
+  const tools = ["report_progress", "request_clarification", "submit_specs",
+    "request_decision", "submit_pr_description", "report_completion"];
+  const spawnLoopRun = (runId, command) => {
+    writeFileSync(inputPath, JSON.stringify({ command }));
+    return spawnE2eBridge({
+      runId, port, behavior: "worker_loop", tools,
+      dirs: {
+        workspace, sessionDir, profileDir, tokenFile,
+        logsDir: tempDir("logs-loop-"),
+        spoolDir: tempDir("spool-loop-"),
+      },
+      extraEnv: { PI_SESSION_ID: "sess-worker-loop", STUB_SPEC_APPROVAL: "true" },
+    });
+  };
+
+  const exit1 = await bridgeExit(spawnLoopRun("worker-loop-r1", "start"));
+  const exit2 = await bridgeExit(spawnLoopRun("worker-loop-r2", "the interview answer"));
+  const exit3 = await bridgeExit(spawnLoopRun("worker-loop-r3", "approved — implement"));
+  fake.server.close();
+
+  assert.equal(exit1, 0);
+  assert.equal(exit2, 0);
+  assert.equal(exit3, 0);
+  assert.deepEqual(fake.failedBodies, []);
+  assert.equal(fake.completedBodies.length, 3); // every Run settles with the mandatory completion
+
+  // round 1 (/start): the grilling round parks on the clarification handoff
+  // round 2 (/resume): the spec is published, then the decision request parks — the gate
+  // round 3 (/resume): the decision arrived — implement, describe the PR, complete
+  const byRun = (runId) => fake.toolBodies
+    .filter((b) => b.eventId.startsWith(`${runId}-tool-`));
+  assert.deepEqual(byRun("worker-loop-r1").map((b) => b.toolName),
+    ["report_progress", "request_clarification"]);
+  assert.deepEqual(byRun("worker-loop-r1")[0].args,
+    { status: "grilling", note: "starting the requirements interview" });
+  assert.deepEqual(byRun("worker-loop-r2").map((b) => b.toolName),
+    ["report_progress", "submit_specs", "request_decision"]);
+  assert.deepEqual(byRun("worker-loop-r3").map((b) => b.toolName),
+    ["report_progress", "submit_pr_description"]);
+  assert.equal(byRun("worker-loop-r2").find((b) => b.toolName === "submit_specs")
+    .args.specs.includes("stub worker loop"), true);
+
+  for (const dir of [workspace, sessionDir, profileDir, dirname(tokenFile)])
+    rmSync(dir, { recursive: true, force: true });
+});
