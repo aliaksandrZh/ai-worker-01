@@ -220,6 +220,23 @@ GitHub Wiki is supported, editable locally, and keeps its own Git history, but i
 
 GitHub Pages or a documentation generator such as MkDocs can be added later as a **rendering/publishing layer** over the repository's Markdown. They need not become another source of truth.
 
+### Agent working copies and documentation synchronization
+
+Each Run works in its own isolated checkout. Documentation is therefore not synchronized directly between agent containers; Git is the synchronization mechanism, and the remote repository is the canonical source of truth.
+
+- **Run start:** create or update the working copy from the selected repository ref and record the exact starting commit SHA. A new Run starts from the latest eligible repository revision.
+- **During a Run:** the agent reads and edits documentation in its own checkout. Its documentation changes are committed and published through the same branch and PR process as code changes.
+- **After merge:** the merged commit becomes the canonical version. Other active checkouts do not change automatically; subsequent Runs pick up the merged revision when they are created or refreshed.
+- **Long-running Runs:** before publishing, check whether the working branch is behind its target branch. Integrate the required upstream changes and resolve conflicts before publication; do not silently overwrite newer documentation.
+- **Concurrent edits:** if multiple agents change the same document, normal Git merge/conflict handling applies. A conflict must be resolved explicitly as part of branch integration.
+
+A Run must retain the commit SHA it started from so its decisions and changes can be traced to the exact code and documentation revision it saw. Reusing an existing checkout or agent session must not make its contents implicitly current.
+
+Task dependencies also apply to documentation decisions. If implementation depends on an ADR or other document change that has not yet been merged, the dependent Run must not assume that change is present in the canonical repository. It should wait for the prerequisite change to be merged, or be explicitly given the prerequisite branch/commit and integrate against that exact revision. The dependency should be represented in the work-item relationship rather than relying on agents to discover an unmerged change by chance.
+
+The Orchestrator/Run Worker owns checkout lifecycle and revision tracking: preparing the checkout from the selected ref, recording the starting SHA, refreshing it at defined boundaries, and ensuring the branch is up to date before publication. Agents continue to edit files and request supported Git/publication operations through the existing communication boundary; they do not synchronize files directly with other agent containers.
+
+
 ### Retrieval and RAG
 
 A vector RAG system is not required initially.
