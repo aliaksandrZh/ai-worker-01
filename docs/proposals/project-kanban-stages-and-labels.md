@@ -10,7 +10,7 @@
 - Use Matt Pocock's engineering Skills as the primary lifecycle foundation, adapting their local-agent assumptions to this deployed runtime.
 - Keep GitHub Issues and Projects V2 as the first Work Tracker and Project Board providers.
 - Keep Work Tracker and Project Board as separate provider capabilities so GitLab can be added later.
-- Preserve deterministic execution guarantees: authorization, idempotency, concurrency limits, retries, cancellation, run timeouts, durable event delivery, and controlled publication.
+- Preserve deterministic execution guarantees for the control plane: authorization, event/run idempotency, concurrency limits, retries, cancellation, run timeouts, and durable event delivery. In V1, the Lifecycle Agent performs GitHub Work Tracker operations directly through `gh` using repository-scoped credentials; a provider-neutral mediation layer may be introduced in V2.
 - Avoid implementing the development lifecycle twice: once in Skills and again as a hard-coded Orchestrator state machine.
 
 ## 2. The existing architecture stays
@@ -24,7 +24,7 @@ The current system already has the components required to receive events, execut
 | Orchestrator | Owns Workflow/Task/Run records, event admission, execution state, and reliable scheduling |
 | Run Worker | Starts and supervises agent containers and sessions; reports Run lifecycle events |
 | Agent profiles and communication tools | Execute agent work and report typed outcomes through the existing event callback mechanism |
-| Publisher | Performs GitHub writes through the existing publication path; the Coder's branch push remains the documented exception |
+| Publisher | Remains available for control-plane-originated GitHub publications and notifications; it is not the mandatory write path for the Lifecycle Agent's direct `gh` operations |
 | PostgreSQL | Stores the EventLog and technical execution state |
 
 The part that changes is the **division of decision-making between the Orchestrator and the agent**.
@@ -78,17 +78,26 @@ GitHub / configured external source
         and chooses a Skill/action
               |
               v
-     Existing communication boundary
-       (typed, validated operations)
+     Agent communication tools
+       (handoff / completion)
               |
-       +------+------------------+
-       |                         |
-       v                         v
-   Publisher                 EventLog
-   GitHub writes             state / run events
-       |
-       v
-     GitHub
+              v
+          EventLog
+       state / run events
+
+     Agent's gh CLI
+       (Work Tracker reads/writes)
+              |
+              v
+            GitHub
+
+     Orchestrator-originated publications
+              |
+              v
+           Publisher
+              |
+              v
+            GitHub
 ~~~
 
 The agent answers **what should happen next?** The control plane answers **is this operation allowed, and how is it executed reliably?**
@@ -148,7 +157,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
 - Validate agent-requested operations against a fixed tool contract.
-- Publish external changes through Publisher and handle publication retries.
+- Publish control-plane-originated changes and notifications through Publisher where applicable. Agent-initiated Work Tracker operations in V1 are performed directly by the agent through `gh`, not proxied by the Orchestrator.
 
 ### Orchestrator responsibilities proposed for removal
 
@@ -158,7 +167,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Hard-coded branching from review/testing outcomes into the next development stage.
 - Board-column transitions that directly select a particular development stage.
 
-This does not mean that the agent can execute arbitrary code against PostgreSQL or write directly to GitHub. It requests supported operations through communication tools; the control plane validates and performs them.
+In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and operations. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, continuation requests, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
 
 ### Trigger events, Run input, and context retrieval
 
@@ -166,7 +175,7 @@ The event that wakes the agent and the context the agent needs to do its work ar
 
 - The **trigger event** explains why this Run was scheduled. It identifies the event type, source event ID(s), and the affected resource.
 - **Run input** carries internal correlation IDs and pointers to the relevant Work Item, related resources, and checkout revision. It is not a preassembled copy of the entire Workflow context.
-- The **agent retrieves working context** through its read tools: current Issue and discussion, specification, delivery tickets and dependencies, PR and review data, repository documentation, and source code as needed.
+- The **agent retrieves working context** through `gh` and repository tools: current Issue and discussion, specification, delivery tickets and dependencies, PR and review data, repository documentation, and source code as needed.
 
 Do not copy an entire Issue, comment history, specification, repository documentation, or PR diff into every Run input by default. For a comment-triggered Run, the comment ID and Work Item reference are normally sufficient to let the agent read the current discussion. The full comment body remains in the durable source event; it need not be duplicated in Run input unless exact event-time content is required and cannot otherwise be retrieved.
 
@@ -315,7 +324,7 @@ GitHub Pages or a documentation generator such as MkDocs can be added later as a
 Each Run works in its own isolated checkout. Documentation is therefore not synchronized directly between agent containers; Git is the synchronization mechanism, and the remote repository is the canonical source of truth.
 
 - **Run start:** create or update the working copy from the selected repository ref and record the exact starting commit SHA. A new Run starts from the latest eligible repository revision.
-- **During a Run:** the agent reads and edits documentation in its own checkout. Its documentation changes are committed and published through the same branch and PR process as code changes.
+- **During a Run:** the agent reads and edits documentation in its own checkout. Its documentation changes are committed and pushed to its assigned branch; the agent uses `gh` to create or update the associated PR and link the work item as required.
 - **After merge:** the merged commit becomes the canonical version. Other active checkouts do not change automatically; subsequent Runs pick up the merged revision when they are created or refreshed.
 - **Long-running Runs:** before publishing, check whether the working branch is behind its target branch. Integrate the required upstream changes and resolve conflicts before publication; do not silently overwrite newer documentation.
 - **Concurrent edits:** if multiple agents change the same document, normal Git merge/conflict handling applies. A conflict must be resolved explicitly as part of branch integration.
@@ -324,7 +333,7 @@ A Run must retain the commit SHA it started from so its decisions and changes ca
 
 Task dependencies also apply to documentation decisions. If implementation depends on an ADR or other document change that has not yet been merged, the dependent Run must not assume that change is present in the canonical repository. It should wait for the prerequisite change to be merged, or be explicitly given the prerequisite branch/commit and integrate against that exact revision. The dependency should be represented in the work-item relationship rather than relying on agents to discover an unmerged change by chance.
 
-The Orchestrator/Run Worker owns checkout lifecycle and revision tracking: preparing the checkout from the selected ref, recording the starting SHA, refreshing it at defined boundaries, and ensuring the branch is up to date before publication. Agents continue to edit files and request supported Git/publication operations through the existing communication boundary; they do not synchronize files directly with other agent containers.
+The Orchestrator/Run Worker owns checkout lifecycle and revision tracking: preparing the checkout from the selected ref, recording the starting SHA, refreshing it at defined boundaries, and ensuring the branch is up to date before publication. Agents edit files and use Git directly within their assigned checkout. In V1, they may use `gh` directly for the associated GitHub Work Tracker and PR operations; they do not synchronize files directly with other agent containers.
 
 
 ### Retrieval and RAG
@@ -452,13 +461,17 @@ The Skills are instruction files, not a complete hosted workflow service. The cu
 |---|---|---|
 | Skill loading | Agent profiles already bundle local Skills | Pin the selected upstream Skill instructions and dependencies into the Lifecycle Agent image; provide a supported way for the agent to discover/load referenced instructions |
 | Repository access | Coder and Tech Lead have repository access; Triage is intentionally repository-free | The lifecycle agent needs repository access for grill-with-docs, to-spec, and implementation |
-| Work Tracker tools | Agents currently read GitHub entities through GitHub tools | Provide one provider-neutral tool contract for Work Tracker reads and writes; the GitHub adapter may use `gh` or the GitHub API internally, without exposing either implementation to the agent |
-| Ticket creation | Current communication tools do not expose the full to-tickets publication flow | Add validated operations to create/update child issues and their blocking relationships |
-| Labels and board | Current project synchronization reads board state; Publisher has a limited publication vocabulary | Add the required label/board operations through Publisher, not direct agent GitHub writes |
-| Agent actions | Current communication tools report a fixed set of stage-specific outcomes | Replace stage-specific outcomes with a small, capability-oriented Work Tracker operation contract and explicit execution/handoff operations |
+| Work Tracker tools | Current agents use a limited set of GitHub/MCP and communication tools | In V1, provide the Lifecycle Agent with the `gh` CLI and repository-scoped credentials for direct Work Tracker reads and writes. Use the Matt Pocock GitHub issue-tracker instruction as the initial operating guide, adapted to the configured target repository |
+| Ticket creation | Current communication tools do not expose the full to-tickets publication flow | In V1, create child issues and native blocking relationships directly with `gh` following the issue-tracker instruction; do not build a parallel set of stage-specific publication tools |
+| Labels and board | Current project synchronization reads board state; Publisher has a limited publication vocabulary | In V1, the agent may use `gh` for supported issue/PR labels and Project operations where the configured credentials and CLI support them. Keep control-plane-originated notifications/publications separate |
+| Agent actions | Current communication tools report a fixed set of stage-specific outcomes | Retain a small runtime communication contract for completion, handoff, continuation, and other execution control; do not use it as a duplicate Work Tracker API |
 | Skill composition | Some upstream Skills call a host-specific Skill tool | Adapt invocation to the deployed Pi runtime or load the referenced Skill instructions in a compatible way |
 
 The selected Skills should be pinned and packaged with the deployed agent rather than downloaded at runtime. Start with the Matt Pocock lifecycle; do not install the whole Superpowers workflow alongside it. Add individual skills from another library only where a concrete gap is identified, and evaluate their cost in actual runs.
+
+For V1 GitHub issue-tracker operations, use the upstream [GitHub issue-tracker instruction](https://github.com/mattpocock/skills/blob/main/skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md) as the initial operating guide. Adapt its repository safety checks and conventions to the configured repository; the agent must verify the target repository before creating issues and must never create project issues in the upstream Skills repository. V1 intentionally gives the agent direct `gh` access rather than introducing a project-owned Work Tracker tool layer.
+
+A provider-neutral Work Tracker adapter may be considered for V2 if GitLab support or stronger centralized mutation controls justify the additional abstraction. It is not a V1 prerequisite.
 
 ## 9. Decisions established by this proposal
 
@@ -470,14 +483,14 @@ The selected Skills should be pinned and packaged with the deployed agent rather
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
 8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Work Item initially. Additional events are durably retained as pending triggers and considered after the active Run settles. Cancellation/closure and explicitly superseding events require control handling.
-9. **Work Tracker tools:** the Lifecycle Agent uses the project's own provider-neutral Work Tracker tools for both reads and writes. The agent does not invoke `gh` directly and does not receive provider credentials. GitHub-specific adapter implementations may use the `gh` CLI or GitHub API internally; another provider can implement the same tool contract. Write operations are validated by the control plane and executed through the publication/provider write path. The existing implementation branch `git push` exception is retained; it is a Git operation against the agent's assigned working branch, not a general Work Tracker write permission.
+9. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repository permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
 
 1. **Run splitting policy:** the guidance in §3 is the recommended starting point: keep coherent work in one Run; create a new Run for human handoffs, a fresh execution context, or a separate delivery ticket. Decide whether the agent may explicitly request a continuation Run and what budgets/limits apply.
 2. **Run continuation operation:** choose between external-event-only continuation and an explicit agent request (recommended: a validated `request_followup_run` operation carrying a reason, objective, and resource references). The agent must not select a profile, Task Type, or Skill for the next Run.
 3. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
-4. **Tool access — decided:** the agent uses one project-owned, provider-neutral Work Tracker tool contract for reads and writes. It does not invoke `gh` directly and receives no GitHub credentials. The GitHub adapter may implement this contract using `gh` or the GitHub API; other providers implement the same contract. The control plane validates writes and routes them through the publication/provider write path. Preserve the existing implementation branch `git push` exception for the assigned working branch.
+4. **V2 Work Tracker abstraction:** consider introducing a provider-neutral Work Tracker tool/API layer if GitLab support or stronger centralized write controls justify it. This is not required for V1; V1 uses direct `gh` from the Lifecycle Agent.
 5. **Pending-event policy:** finalize which event types can be coalesced, which must be retained individually, and which invalidate/interrupt a running execution. The examples in §3 are the proposed default.
 6. **Run input schema:** finalize provider-neutral identifiers for root/current Work Items, event references, immutable trigger facts, related PR/ticket references, checkout branch/ref and starting SHA. Avoid embedding full source objects or a preassembled Workflow context.
 7. **Work-item structure:** decide whether the specification lives on the root Issue or as a separate linked artifact; confirm provider-neutral representation of child delivery tickets and blocking dependencies.
@@ -495,6 +508,7 @@ The selected Skills should be pinned and packaged with the deployed agent rather
 ## References
 
 - [Matt Pocock Skills repository](https://github.com/mattpocock/skills)
+- [GitHub issue-tracker instruction](https://github.com/mattpocock/skills/blob/main/skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md)
 - [grill-with-docs](https://github.com/mattpocock/skills/blob/main/skills/engineering/grill-with-docs/SKILL.md)
 - [grilling](https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md)
 - [domain-modeling](https://github.com/mattpocock/skills/blob/main/skills/engineering/domain-modeling/SKILL.md)
