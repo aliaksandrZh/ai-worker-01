@@ -302,7 +302,7 @@ Run once per ready ticket, or directly against the specification when no decompo
 - Implement the requested behavior using TDD where practical.
 - Run relevant type checks and tests during implementation, then the full test suite at the end.
 - Commit the implementation.
-- Invoke the code-review Skill and commit any fixes it identifies.
+- Apply the bundled `code-review` Skill and commit any fixes it identifies.
 
 Therefore, code review is part of the implementation Skill's completion procedure; it is not a separate fixed Orchestrator transition. The adapted `code-review` Skill runs its Standards and Spec reviews concurrently as isolated Pi sub-agents, then reports the two axes separately.
 
@@ -310,7 +310,7 @@ Therefore, code review is part of the implementation Skill's completion procedur
 
 - **Triage** is for incoming work that arrived independently of this agent-led process. It is not a mandatory stage and is not run over tickets produced by to-tickets.
 - **Retro** is an optional retrospective on an agent session, used to propose improvements to the agent environment and repository guardrails. It is not a mandatory step for every issue.
-The specification and, when needed, the approved ticket breakdown provide the inputs for implementation.
+The specification and, when needed, the approved Child Issue breakdown provide the inputs for implementation.
 
 ## 5. Durable work context
 
@@ -321,7 +321,7 @@ The durable context should live in existing project artifacts:
 | Information | Durable location |
 |---|---|
 | Initial request and user discussion | Root GitHub Issues item and its comments |
-| Confirmed requirements / specification | Published specification linked to the root item |
+| Confirmed requirements / specification | Specification comment on the same parent Issue |
 | Delivery breakdown | Child issues or linked delivery tickets |
 | Ticket dependencies | Native blocking relationships where supported |
 | Design vocabulary and durable decisions | Repository glossary and ADRs |
@@ -512,7 +512,7 @@ There is no separate Verification Skill, Verification Agent, or Verifying Workfl
 5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
-8. **Workflow ownership and concurrency:** each Issue/Issue has its own Workflow. Allow no more than one active primary Run per Workflow. Different Issues, including a parent Issue and its Child Issues, may have active Runs concurrently. GitHub `Blocked by` relationships are checked by the Lifecycle Agent and do not cause the Orchestrator to serialize separate Workflows.
+8. **Workflow ownership and concurrency:** each Issue has its own Workflow. Allow no more than one active primary Run per Workflow. Different Issues, including a parent Issue and its Child Issues, may have active Runs concurrently. GitHub `Blocked by` relationships are checked by the Lifecycle Agent and do not cause the Orchestrator to serialize separate Workflows.
 9. **Child Issue event routing:** qualifying events on a Child Issue are routed to that Child Issue's own Workflow. Closing a Child Issue additionally emits a closure event for the parent Issue's Workflow. The Orchestrator does not inspect parent/child relationships to evaluate blockers, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Issue or its Workflow.
 10. **Event handling:** EventLog remains the only durable event storage. Ordinary Issue changes that are not explicitly configured triggers require no agent action and are not queued or deferred. They do not interrupt an active Run. Explicit control commands and Issue closure are handled according to their defined semantics. Event redelivery and Run admission remain idempotent.
 11. **Primary Run initiation:** only configured external events can initiate a new primary Lifecycle Agent Run. The Lifecycle Agent cannot request a follow-up primary Run. The agent uses sub-agents for delegated work that needs an independent context or parallel execution; these do not create additional primary Runs for the Workflow.
@@ -520,14 +520,14 @@ There is no separate Verification Skill, Verification Agent, or Verifying Workfl
 
 ## 10. Remaining V1 capability work
 
-The Run input is based on the existing `RunInput` contract and the changes are specified in Section 3. GitHub Issue structure, specification placement, human handoff/session restoration, and the absence of a separate verification stage are also decided in this proposal.
+The Run input is based on the existing `RunInput` contract and its V1 field semantics are specified in Section 3. GitHub Issue structure, specification placement, human handoff/session restoration, and the absence of a separate verification stage are decided in this proposal.
 
-The remaining implementation dependencies are not open lifecycle-design questions:
+The remaining implementation dependencies are:
 
-1. Package the adapted Skills and supporting documents in the Lifecycle Agent image; remove all external Skill-tool and setup-skill dependencies.
+1. Package the adapted Skills and supporting documents in the Lifecycle Agent image; remove external Skill-tool and setup-Skill dependencies.
 2. Provide Pi sub-agent execution with isolated contexts and parallel invocation for the two-axis code review.
 3. Include `gh` and repository-scoped credentials in the Lifecycle Agent runtime.
-4. Decide whether V1 needs external web research. The current runtime does not implement the declared `web_search` tool. If it is required, provide a project-owned read-only search capability; do not install the external third-party package. Core repository-based clarification, specification, ticketing, implementation, and review do not depend on web search.
+4. The current runtime does not implement the declared `web_search` tool. External research is optional in the selected Skills, so it is not a prerequisite for the V1 lifecycle. If external research is required for a particular task, provide a project-owned read-only search capability; do not install a third-party package. Until then, the agent must state when external information could not be verified.
 
 ## 11. Scope
 
