@@ -2,7 +2,7 @@
 
 > **Status: proposal for discussion. No runtime or persistence changes are included.**
 >
-> This proposal replaces the previous idea of a declarative Flow-transition graph. The goal is a deployable agent that can carry a software change from requirements discovery through implementation and verification, while the existing control plane remains responsible for reliable execution.
+> This proposal describes an agent-directed development lifecycle for a deployable agent that carries a software change from requirements discovery through implementation and verification, while the existing control plane remains responsible for reliable execution.
 
 ## 1. Goals
 
