@@ -153,7 +153,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Route a qualifying event for an Issue to that Issue's Workflow. When a Child Issue is closed, also emit the corresponding event for its parent Issue's Workflow. This routing does not make the Child Issue part of the parent's Workflow. The Orchestrator does not inspect parent/sub-issue graphs or issue dependencies, determine whether a Child Issue is blocked or unblocked, calculate the frontier, or choose a Child Issue for implementation. Closing a Child Issue does not close its parent Issue or parent Workflow.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
-- Validate the Lifecycle Agent's runtime communication operations (completion and handoff) against a fixed tool contract. GitHub GitHub Issues commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
+- Validate the Lifecycle Agent's runtime communication operations (completion and handoff) against a fixed tool contract. GitHub Issue commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
 - Publish control-plane-originated changes and notifications through Publisher where applicable. Agent-initiated GitHub Issue and PR operations in V1 are performed directly by the agent through `gh`, not proxied by the Orchestrator.
 
 ### Orchestrator responsibilities proposed for removal
@@ -164,7 +164,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Hard-coded branching from review/testing outcomes into the next development stage.
 - Board-column transitions that directly select a particular development stage.
 
-In V1, the Lifecycle Agent is allowed to perform GitHub GitHub Issue and PR reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and the minimum required GitHub permissions. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
+In V1, the Lifecycle Agent is allowed to perform GitHub Issue and PR reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and the minimum required GitHub permissions. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
 
 ### Trigger events, Run input, and context retrieval
 
@@ -215,7 +215,7 @@ Trigger {
 - `Decision` carries the resolved user decision for a `user_decision` trigger.
 - `ReviewId` identifies the review event. For PR update/review events, `PrNumber` and `ReviewHeadSha` pin the relevant PR revision.
 
-`Type` uses the existing event vocabulary (`user_command`, `user_decision`, `item_closed`, `pr_updated`, `review_added`, or the configured Issue-creation event); it is not a new Skill/stage name.
+`Type` uses the existing event vocabulary (`user_command`, `user_decision`, `item_changed` (for a configured new-Issue trigger), `item_closed`, `pr_updated`, or `review_added`); it is not a new Skill/stage name.
 
 Do not add `rootWorkItem`, `currentWorkItem`, `relatedResources`, a full Issue/comment snapshot, or a preassembled Workflow context. The Workflow already identifies one GitHub Issue. The agent retrieves its current title, body, labels, comments, child Issues, blocking relationships, PR details, repository documentation, and source code through `gh` and the normal repository tools.
 
@@ -323,10 +323,10 @@ The durable context should live in existing project artifacts:
 | Initial request and user discussion | Parent GitHub Issue and its comments |
 | Confirmed requirements / specification | Specification comment on the same parent Issue |
 | Delivery breakdown | Child Issues |
-| Ticket dependencies | Native blocking relationships where supported |
+| Ticket dependencies | Native GitHub `Blocked by` relationships |
 | Design vocabulary and durable decisions | Repository glossary and ADRs |
 | Implementation state | Repository branch, commits, and linked PR |
-| Review feedback and decisions | PR reviews/comments and the root/ticket discussion |
+| Review feedback and decisions | PR reviews/comments and the parent/Child Issue discussions |
 
 After a human handoff, the next Run starts in a new container and restores the same persisted Pi session. Session restoration is part of the resume contract, not an optional optimization. GitHub Issues, repository state, PRs, and recorded artifacts remain the durable source of project truth; the session preserves the conversation and working context across the handoff.
 
@@ -510,7 +510,7 @@ There is no separate Verification Skill, Verification Agent, or Verifying Workfl
 3. **Skill semantics:** a Skill is a text instruction set (typically `SKILL.md`), not an agent, process, or independently executing activity. The Lifecycle Agent reads and applies the relevant instructions.
 4. **Run/Skill relationship and splitting policy:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow belongs to one Issue and may span one or multiple Runs. A new primary Run starts only in response to a qualifying configured external event; the Lifecycle Agent cannot request a follow-up primary Run. Human handoffs settle the current Run and wait for a later qualifying external event. Sub-agents are used for delegated work, parallel analysis, or an independent context within the current primary Run.
 5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
-6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
+6. **Context ownership:** Run input carries the existing Issue/PR/checkout pointers plus the trigger reference and necessary immutable event-time facts. The agent retrieves current working context through `gh` and repository tools; the Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
 8. **Workflow ownership and concurrency:** each Issue has its own Workflow. Allow no more than one active primary Run per Workflow. Different Issues, including a parent Issue and its Child Issues, may have active Runs concurrently. GitHub `Blocked by` relationships are checked by the Lifecycle Agent and do not cause the Orchestrator to serialize separate Workflows.
 9. **Child Issue event routing:** qualifying events on a Child Issue are routed to that Child Issue's own Workflow. Closing a Child Issue additionally emits a closure event for the parent Issue's Workflow. The Orchestrator does not inspect parent/child relationships to evaluate blockers, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Issue or its Workflow.
