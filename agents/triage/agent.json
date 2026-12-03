@@ -1,7 +1,7 @@
 {
   "name": "triage",
   "clone_mode": "none",
-  "tools": ["issue_read", "report_completion", "request_clarification", "submit_requirements"],
+  "tools": ["issue_read", "report_completion", "request_clarification"],
   "system_prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",
   "initial_prompt": "/opt/pi-agent/profile/INITIAL_PROMPT.md",
   "forward_progress_events": [],

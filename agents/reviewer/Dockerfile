@@ -2,8 +2,8 @@
 # Runtime Bridge + the communication-channel bundle + the ONE shared entry). The agent delta
 # is data: agent.json (clone_mode = pinned-review + tools) + the prompt; mcp.json is GENERATED
 # at build from agent.json (the ticket-04 generator baked in the base). The GitHub MCP
-# allow-list is READ-ONLY: the review is delivered through submit_review_comments /
-# request_decision — agents never write to GitHub (ADR-0001), not even the review submission.
+# allow-list is READ-ONLY: the review is delivered through request_decision —
+# agents never write to GitHub (ADR-0001), not even the review submission.
 FROM agent-runtime-base:latest
 
 COPY agent.json APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/

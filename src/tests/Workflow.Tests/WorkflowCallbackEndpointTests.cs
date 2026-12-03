@@ -126,13 +126,11 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
             {
                 eventId = "bridge-tool-call-1",
                 sessionId = "session-7",
-                toolName = "save_plan",
+                toolName = "report_progress",
                 args = new
                 {
-                    goals = "Exercise callback ingestion",
-                    scope = "HTTP endpoint",
-                    acceptanceCriteria = "One EventLog row",
-                    steps = new[] { "Post callback", "Retry callback" },
+                    status = "implementing",
+                    note = "Exercise callback ingestion",
                 },
             },
         };
@@ -148,7 +146,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
         Assert.Equal(2, callback.WorkflowId);
         Assert.Equal("tool", callback.Route);
         Assert.Equal("bridge-tool-call-1", callback.EventId);
-        Assert.Contains("save_plan", callback.Body);
+        Assert.Contains("report_progress", callback.Body);
     }
 
     [Fact]

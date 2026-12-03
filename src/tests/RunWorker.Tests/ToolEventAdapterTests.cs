@@ -85,18 +85,16 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         + toolName + "\",\"args\":" + argsJson + "}";
 
     [Fact]
-    public async Task Save_plan_callback_becomes_PlanSaved_on_the_item_stream_with_steps()
+    public async Task Submit_specs_callback_becomes_SpecsSubmitted_on_the_item_stream()
     {
         await RegisterRun();
-        await DeliverToolAsync("save_plan",
-            """{"goals":"g","scope":"s","acceptanceCriteria":"a","steps":["read","write"]}""");
+        await DeliverToolAsync("submit_specs", """{"specs":"## Implementation spec"}""");
 
-        var saved = Assert.Single((await _fx.AppendedAsync()).OfType<PlanSaved>());
-        Assert.Equal(new ItemRef("o", "r", 1).Key, saved.StreamKey); // the root item's stream, not Global
-        Assert.Equal(2, saved.WorkflowId);
-        Assert.Equal(2, saved.WorkflowId);
-        Assert.Equal(7, saved.RunId);
-        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new[] { "read", "write" }), saved.Steps ?? default));
+        var submitted = Assert.Single((await _fx.AppendedAsync()).OfType<SpecsSubmitted>());
+        Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey); // the root item's stream, not Global
+        Assert.Equal(2, submitted.WorkflowId);
+        Assert.Equal(7, submitted.RunId);
+        Assert.Equal("## Implementation spec", submitted.Specs);
     }
 
     [Fact]
@@ -147,27 +145,16 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("submit_requirements",
-        """{"requirements":"## Clarified requirements"}""", nameof(RequirementsSubmitted))]
     [InlineData("submit_specs",
         """{"specs":"## Implementation spec"}""", nameof(SpecsSubmitted))]
     [InlineData("request_clarification",
         """{"question":"which env?","context":"staging is ambiguous"}""", nameof(ClarificationRequested))]
     [InlineData("mcp__communication__report_blocker",
         """{"description":"d","cause":"c","options":["opt"]}""", nameof(BlockerReported))]
-    [InlineData("submit_review_comments",
-        """{"comments":[{"file":"a.cs","line":3,"severity":"major","message":"m"}]}""",
-        nameof(ReviewCommentsSubmitted))]
     [InlineData("request_decision",
         """{"issue":"i","context":"c","options":["fixes"]}""", nameof(ReviewDecisionRequested))]
-    [InlineData("report_bug",
-        """{"summary":"s","reproSteps":["r1"],"testResults":"t"}""", nameof(BugReported))]
     [InlineData("report_env_issue",
         """{"description":"d","whatIsNeeded":"n"}""", nameof(EnvIssueReported))]
-    [InlineData("request_criteria_clarification",
-        """{"question":"q","context":"c"}""", nameof(CriteriaClarificationRequested))]
-    [InlineData("report_tests_passed",
-        """{"summary":"all green"}""", nameof(TestsPassed))]
     [InlineData("report_progress",
         """{"status":"writing-spec","note":"drafting"}""", nameof(ProgressReported))]
     public async Task Communication_tool_callbacks_translate_to_their_typed_events(
@@ -187,10 +174,11 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Map_covers_the_communication_carrier_of_the_tool_catalog()
+    public void Map_covers_the_communication_carrier_of_the_trimmed_tool_catalog()
     {
-        // the contract: agents/_runtime/tools.json carrier "communication" — fourteen names;
-        // thirteen ride the map, report_completion is the Bridge's settle mandate (terminal route)
+        // the contract: agents/_runtime/tools.json carrier "communication" — the trimmed worker
+        // loop's eight names (T3); seven ride the map, report_completion is the Bridge's settle
+        // mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
@@ -199,7 +187,11 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             .Select(t => t.Name)
             .ToHashSet();
 
-        Assert.Equal(14, documented.Count);
+        Assert.Equal(new[]
+            {
+                "submit_specs", "request_clarification", "report_blocker", "request_decision",
+                "report_env_issue", "report_progress", "submit_pr_description", "report_completion",
+            }.ToHashSet(), documented);
         Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
     }
 
@@ -208,9 +200,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         // via the seatbelt: an unknown name is garbage, every mapped name is not
         foreach (var name in new[]
                  {
-                     "submit_requirements", "submit_specs", "save_plan", "request_clarification", "report_blocker", "submit_review_comments",
-                     "request_decision", "report_bug", "report_env_issue", "request_criteria_clarification",
-                     "report_tests_passed", "submit_pr_description", "report_progress",
+                     "submit_specs", "request_clarification", "report_blocker",
+                     "request_decision", "report_env_issue", "report_progress", "submit_pr_description",
                  })
         {
             Assert.True(ToolEventAdapter.IsCommunicationTool(name), name);
@@ -236,10 +227,10 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     public async Task Payload_not_matching_the_contract_shape_fails_the_run()
     {
         await RegisterRun();
-        await DeliverToolAsync("save_plan", "{\"goals\":\"g\"}"); // scope/criteria/steps missing
+        await DeliverToolAsync("report_blocker", "{\"description\":\"d\"}"); // cause/options missing
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
-        Assert.Contains("save_plan", failed.Cause);
+        Assert.Contains("report_blocker", failed.Cause);
         Assert.Empty(await _store.LoadUnfinishedAsync());
     }
 
@@ -256,7 +247,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Callback_for_an_already_settled_run_is_ignored()
     {
-        await DeliverToolAsync("save_plan", """{"goals":"g","scope":"s","acceptanceCriteria":"a","steps":[]}""");
+        await DeliverToolAsync("report_progress", """{"status":"implementing"}""");
 
         Assert.Empty(await _fx.AppendedAsync()); // the watchdog already settled this run — no envelope, no event
     }

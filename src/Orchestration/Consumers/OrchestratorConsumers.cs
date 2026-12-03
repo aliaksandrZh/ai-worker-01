@@ -52,9 +52,8 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
     [
         typeof(SpecsSubmitted), typeof(PrDescriptionSubmitted),
         typeof(ClarificationRequested), typeof(BlockerReported),
-        typeof(ReviewDecisionRequested), typeof(EnvIssueReported), typeof(CriteriaClarificationRequested),
-        typeof(PlanSaved), typeof(RequirementsSubmitted), typeof(BugReported), typeof(TestsPassed),
-        typeof(ReviewCommentsSubmitted), typeof(ProgressReported),
+        typeof(ReviewDecisionRequested), typeof(EnvIssueReported),
+        typeof(ProgressReported),
         typeof(PrUpdated), typeof(PrPublished), typeof(PublishFailed),
     ];
 
@@ -63,11 +62,6 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
     public Task HandleAsync(IEvent evt, int attempt, long causationId, CancellationToken ct) => evt switch
     {
         SpecsSubmitted specs => core.HandleSpecsSubmittedAsync(specs, causationId, ct),
-        PlanSaved plan => core.HandlePlanSavedAsync(plan, causationId, ct),
-        RequirementsSubmitted requirements => core.HandleRequirementsSubmittedAsync(requirements, causationId, ct),
-        BugReported bug => core.HandleBugReportedAsync(bug, causationId, ct),
-        TestsPassed tests => core.HandleTestsPassedAsync(tests, causationId, ct),
-        ReviewCommentsSubmitted comments => core.HandleReviewCommentsSubmittedAsync(comments, causationId, ct),
         ProgressReported progress => core.HandleProgressReportedAsync(progress, causationId, ct),
         // every escalation comment instructs the reply: /resume is the only release
         ClarificationRequested c => core.HandleEscalationAsync(c,
@@ -78,8 +72,6 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
             $"decision needed: {r.Issue}\n\n{string.Join('\n', r.Options.Select(o => $"- {o}"))}{ResumeHint}", causationId, ct),
         EnvIssueReported e => core.HandleEscalationAsync(e,
             $"environment issue: {e.Description} — needs: {e.WhatIsNeeded}{ResumeHintWhenRestored}", causationId, ct),
-        CriteriaClarificationRequested c => core.HandleEscalationAsync(c,
-            $"acceptance criteria need clarification: {c.Question}{ResumeHint}", causationId, ct),
         PrUpdated updated => core.HandlePrUpdatedAsync(updated, causationId, ct),
         PrPublished published => core.HandlePrPublishedAsync(published, causationId, ct),
         PublishFailed failed => core.HandlePublishFailedAsync(failed, causationId, ct),

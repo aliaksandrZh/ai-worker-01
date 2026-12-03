@@ -28,7 +28,7 @@ export const VOCABULARY = Object.freeze(new Set(Object.keys(TOOLS)));
 
 /** The catalog's carrier classification: only the `communication` carrier's calls ride the
  * route-tool wire and register here; `github-mcp` entries are the GitHub MCP server's context
- * tools, `none` is declared-but-unimplemented (web_search). */
+ * tools. */
 export const isCommunicationTool = (name) => CATALOG[name]?.carrier === "communication";
 
 // The escalation pattern of docs/flows/tools.md: what happened, context, options -> the flow

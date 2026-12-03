@@ -291,15 +291,6 @@ public sealed class Orchestrator(
         await uow.Events.CommitAsync(ct);
     }
 
-    // artifacts of the deleted stages (save_plan, submit_requirements, report_bug,
-    // report_tests_passed, submit_review_comments): their tools stay in the manifest until
-    // the tool trim, so the events are delivered and acked — they route nowhere.
-    public Task HandlePlanSavedAsync(PlanSaved evt, long causationId, CancellationToken ct) => Task.CompletedTask;
-    public Task HandleRequirementsSubmittedAsync(RequirementsSubmitted evt, long causationId, CancellationToken ct) => Task.CompletedTask;
-    public Task HandleBugReportedAsync(BugReported evt, long causationId, CancellationToken ct) => Task.CompletedTask;
-    public Task HandleTestsPassedAsync(TestsPassed evt, long causationId, CancellationToken ct) => Task.CompletedTask;
-    public Task HandleReviewCommentsSubmittedAsync(ReviewCommentsSubmitted evt, long causationId, CancellationToken ct) => Task.CompletedTask;
-
     /// <summary>
     /// Escalations park the Workflow and stop the waiting Run: clarification, decision,
     /// blocker or environment issue — the user replies with /resume (GLOSSARY "Handoff").
@@ -313,7 +304,6 @@ public sealed class Orchestrator(
             ClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), c.RunId),
             ReviewDecisionRequested r => (new ItemRef(r.Owner, r.Repo, r.ItemNumber), r.RunId),
             EnvIssueReported e => (new ItemRef(e.Owner, e.Repo, e.ItemNumber), e.RunId),
-            CriteriaClarificationRequested c => (new ItemRef(c.Owner, c.Repo, c.ItemNumber), c.RunId),
             _ => throw new InvalidOperationException($"not an escalation: {evt.GetType().Name}"),
         };
 

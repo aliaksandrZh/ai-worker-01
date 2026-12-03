@@ -43,7 +43,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
     private static AgentCallback ToolCallback(string eventId) => new AgentCallback
     {
         RunId = 7, Route = "tool",
-        Body = "{\"eventId\":\"" + eventId + "\",\"occurredAt\":\"2026-01-01T00:00:00Z\",\"toolName\":\"save_plan\",\"args\":{\"goals\":\"g\",\"scope\":\"s\",\"acceptanceCriteria\":\"a\",\"steps\":[]}}",
+        Body = "{\"eventId\":\"" + eventId + "\",\"occurredAt\":\"2026-01-01T00:00:00Z\",\"toolName\":\"report_progress\",\"args\":{\"status\":\"implementing\",\"note\":\"pushing the branch\"}}",
         EventId = eventId,
     };
 
