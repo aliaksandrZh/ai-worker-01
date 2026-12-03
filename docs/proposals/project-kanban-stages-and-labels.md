@@ -169,18 +169,20 @@ The Orchestrator would own semantic stage changes. Agent flows and current Task 
 
 ### 3.3 Task status
 
-Keep the six Task statuses:
+Keep the six Task statuses, with `paused` representing a suspended Task independently of why it is paused:
 
 | Status | Meaning |
 |---|---|
 | `queued` | Task is waiting for a Run |
 | `processing` | A Run is executing |
-| `waiting_for_human` | Task is waiting for a human response/decision |
+| `paused` | Task execution is suspended and cannot currently proceed |
 | `succeeded` | Task completed successfully |
 | `failed` | Task failed |
 | `cancelled` | Task was cancelled |
 
-`waiting_for_human` is an execution/control-plane status. It does not automatically move the Workflow to a separate stage or column. The tracker label should explain the reason when that reason is relevant to the user.
+The reason for a pause is separate from Task status and should be represented by `PauseReason`. For example, `waiting_for_human` means the Task is paused because a human response or action is required. It is not itself a Task status.
+
+Task status answers **what is happening to the Task?**; `PauseReason` answers **why is it paused?**. A pause reason does not automatically move the Workflow to a different Kanban stage or column. Tracker labels may expose the required response or handoff to users, but they remain separate from the internal `PauseReason`.
 
 ### 3.4 Run status
 
