@@ -156,7 +156,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Enforce execution limits and prevent conflicting Runs for the same work item.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
-- Validate agent-requested operations against a fixed tool contract.
+- Validate the Lifecycle Agent's runtime communication operations (completion, handoff, continuation) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
 - Publish control-plane-originated changes and notifications through Publisher where applicable. Agent-initiated Work Tracker operations in V1 are performed directly by the agent through `gh`, not proxied by the Orchestrator.
 
 ### Orchestrator responsibilities proposed for removal
@@ -167,7 +167,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Hard-coded branching from review/testing outcomes into the next development stage.
 - Board-column transitions that directly select a particular development stage.
 
-In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and operations. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, continuation requests, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
+In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and the minimum required GitHub permissions. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, continuation requests, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
 
 ### Trigger events, Run input, and context retrieval
 
@@ -483,7 +483,7 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
 8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Work Item initially. Additional events are durably retained as pending triggers and considered after the active Run settles. Cancellation/closure and explicitly superseding events require control handling.
-9. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repository permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
+9. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
 
