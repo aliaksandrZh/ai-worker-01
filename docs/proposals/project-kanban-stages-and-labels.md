@@ -137,14 +137,16 @@ A successful `report_completion` settles only the current Run. It does not autom
 
 ### Proposed guidance for splitting work across Runs
 
+Use a continuous-work model with explicit Run boundaries. The Lifecycle Agent decides when the current part of the work has reached a stable stopping point and whether the work should continue in another Run. Run boundaries are not tied to fixed Workflow stages, Skills, or Task Types.
+
 Do not use a fixed rule such as one Skill per Run. Prefer to keep work in the same Run when the next actions are a coherent continuation, use the same checkout and relevant context, do not require an external response, and fit within the configured execution budget.
 
-Prefer a new Run when:
+A new Run may be appropriate:
 
-- a human or external decision has to be awaited;
-- work moves to a separate delivery ticket (each delivery ticket starts in a fresh Run);
-- a clean checkout or independent context is important to avoid carrying unrelated state;
-- the current execution is approaching its configured context, time, or resource budget and the remaining work can be durably handed over.
+- when work is handed off and must wait for a human response or decision;
+- for a separate, independently executable delivery task;
+- when continuing in a clean execution context is preferable;
+- when the Lifecycle Agent explicitly requests a follow-up Run.
 
 The agent should not split work solely because one Skill ends and another begins. Sub-agents are the preferred first option for focused independent analysis within a Run; a new primary Run is appropriate when a separate execution boundary is actually needed.
 
@@ -476,7 +478,7 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 1. **Agent ownership:** use one general Lifecycle Agent profile with a shared Skill bundle for requirements discovery, specification, ticket decomposition, implementation, review, and verification. Do not create a separate primary profile or Orchestrator Task Type for every Skill.
 2. **Sub-agents:** recommend sub-agents for focused independent work, parallel analysis, and additional review perspectives. They are supporting executions delegated by the Lifecycle Agent, not mandatory Workflow stages.
 3. **Skill semantics:** a Skill is a text instruction set (typically `SKILL.md`), not an agent, process, or independently executing activity. The Lifecycle Agent reads and applies the relevant instructions.
-4. **Run/Skill relationship:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow may span one or multiple Runs.
+4. **Run/Skill relationship and splitting policy:** one Run may use multiple Skills. A Skill boundary does not automatically create a Run boundary. A Workflow may span one or multiple Runs. Use a continuous-work model with explicit Run boundaries: the Lifecycle Agent decides when the current part of the work is complete and whether another Run is needed. Boundaries are not tied to fixed Workflow stages, Skills, or Task Types. A new Run may be appropriate for a human handoff, a separate independently executable task, a clean execution context, or an explicit follow-up request from the Lifecycle Agent.
 5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
@@ -485,8 +487,7 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 
 ## 10. Design decisions still to finalize
 
-1. **Run splitting policy:** the guidance in §3 is the recommended starting point: keep coherent work in one Run; create a new Run for human handoffs, a fresh execution context, or a separate delivery ticket. Decide whether the agent may explicitly request a continuation Run and what budgets/limits apply.
-2. **Run continuation operation:** choose between external-event-only continuation and an explicit agent request (recommended: a validated `request_followup_run` operation carrying a reason, objective, and resource references). The agent must not select a profile, Task Type, or Skill for the next Run.
+1. **Run continuation operation:** decide whether the Lifecycle Agent may explicitly request a follow-up Run in addition to continuation triggered by external events. The recommended operation is a validated `request_followup_run` carrying a reason, objective, and resource references. The agent must not select a profile, Task Type, or Skill for the next Run; execution budgets and limits also remain to be defined.
 3. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
 4. **V2 Work Tracker abstraction:** consider introducing a provider-neutral Work Tracker tool/API layer if GitLab support or stronger centralized write controls justify it. This is not required for V1; V1 uses direct `gh` from the Lifecycle Agent.
 5. **Pending-event policy:** finalize which event types can be coalesced, which must be retained individually, and which invalidate/interrupt a running execution. The examples in §3 are the proposed default.
