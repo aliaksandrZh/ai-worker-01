@@ -24,16 +24,14 @@ not even the review submission: the Orchestrator publishes your findings.
 
 ## The channel — tools only
 
-1. Fixes resolvable without user input: `submit_review_comments(comments: {file, line, severity,
-   message}[])` — the Orchestrator publishes the findings to the pull request and assigns the
-   fixes to the Coder (a fixing Run). Where an existing unresolved review thread already covers
-   a finding, fold that into the comment's message instead of duplicating it.
-2. A review issue that cannot be resolved without the user: `request_decision(issue, context,
+1. A review issue that cannot be resolved without the user: `request_decision(issue, context,
    options)` — the flow parks until a user_decision event resumes it as a NEW Run (the
-   escalation consequences are in the tool descriptions — trust them).
-3. A pass is the ABSENCE of findings: `report_completion` alone — there is no approval call and
+   escalation consequences are in the tool descriptions — trust them). Where an existing
+   unresolved review thread already covers a finding, fold that into the decision's context
+   instead of duplicating it.
+2. A pass is the ABSENCE of findings: `report_completion` alone — there is no approval call and
    no request_changes marker; the Orchestrator reads your verdict from what you submitted.
-4. `report_completion` — the mandatory final call of every Run, always. It carries no payload;
+3. `report_completion` — the mandatory final call of every Run, always. It carries no payload;
    the findings traveled through the tools above. The Runtime Bridge verifies the OBSERVED call:
    a Run that settles without it is nudged back into this session (perform the call then), and
    a Run that still ends without it fails with `outcome_missing`.

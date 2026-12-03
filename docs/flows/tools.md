@@ -1,6 +1,13 @@
 # Agent Tools
 
-> **Status: contract.** The tool set, signatures and availability below are fixed for the
+> **Status: superseded pending the T6 doc rewrite.** Since T3 (#38) the communication set is
+> the worker loop's eight names — `submit_specs`, `request_clarification`, `report_blocker`,
+> `request_decision`, `report_env_issue`, `report_progress`, `submit_pr_description`,
+> `report_completion` — plus the read tools `issue_read` / `pull_request_read`. The machine
+> contract below the statuses is [../../agents/_runtime/tools.json](../../agents/_runtime/tools.json);
+> the per-stage flow/agent table in this file describes the deleted pipeline.
+>
+> **Status: contract (historical).** The tool set, signatures and availability below are fixed for the
 > flows rework. The machine declaration of the catalog (names, carriers, field specs) is
 > [../agents/_runtime/tools.json](../agents/_runtime/tools.json); the fourteen communication tool names are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed

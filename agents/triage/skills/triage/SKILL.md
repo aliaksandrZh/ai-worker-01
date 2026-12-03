@@ -54,7 +54,9 @@ When the decision-tree frontier is empty, present the consolidated understanding
 
 ## 5. Publish the clarified requirements
 
-Call `submit_requirements` with a complete Markdown document.
+The consolidated understanding from the final `request_clarification` round IS the publication:
+its `question` field carries the requirements as a complete Markdown document (the Orchestrator
+publishes it as a comment on the issue).
 
 Use the following sections where applicable:
 - **Context** — why the task is needed.
@@ -68,4 +70,4 @@ Use the following sections where applicable:
 
 Include only confirmed information. Do not invent requirements or add technical implementation details.
 
-After submitting the result, call `report_completion`.
+After that final round, call `report_completion`.
