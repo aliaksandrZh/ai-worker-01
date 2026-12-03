@@ -184,7 +184,7 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             p =>
             {
                 p.AddWithValue("workflow", workflowId);
-                p.AddWithValue("active", ActiveRunStatuses.Set);
+                p.AddWithValue("active", ActiveRunStatuses.Values);
             },
             MapRun, ct);
 

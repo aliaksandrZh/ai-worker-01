@@ -78,9 +78,9 @@ internal static class Derivation
         };
 
     /// <summary>The events one comment's observation stands for: the CommentChanged record
-    /// always; the parsed command directives — exactly start, stop and resume (docs/flows
-    /// events.md) — as command drafts the worker resolves permission for. Any other
-    /// directive word is context, not a command.</summary>
+    /// always; the parsed command directives — exactly start, stop and resume
+    /// (ADR-0007, GLOSSARY "Command") — as command drafts the worker resolves permission
+    /// for. Any other directive word is context, not a command.</summary>
     public static CommentEvents CommentEvents(
         string owner, string repo, long itemNumber, GithubComment comment, string botLogin)
     {

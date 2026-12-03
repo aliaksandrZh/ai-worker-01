@@ -64,7 +64,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = null,
             Command = "plan",
-                        Profile = "planner",
+            Profile = "planner",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = null,
@@ -99,7 +99,6 @@ public sealed class RunWatchdogTests : IAsyncLifetime
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("without a terminal callback", failed.Cause);
-        Assert.Equal(2, failed.WorkflowId);
         Assert.Equal(2, failed.WorkflowId);
         Assert.Equal(7, failed.RunId);
         Assert.Empty(await _store.LoadUnfinishedAsync());

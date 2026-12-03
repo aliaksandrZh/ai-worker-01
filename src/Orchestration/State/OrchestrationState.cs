@@ -48,5 +48,5 @@ public static class RunStatuses
 /// <summary>Run states that occupy the Workflow's single active slot.</summary>
 public static class ActiveRunStatuses
 {
-    public static readonly string[] Set = [RunStatuses.Scheduled, RunStatuses.Processing];
+    public static readonly string[] Values = [RunStatuses.Scheduled, RunStatuses.Processing];
 }

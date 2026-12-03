@@ -182,7 +182,6 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         Assert.Contains("secret_missing", failed.Cause);
         Assert.Contains("github-write-pat.txt", failed.Cause);
         Assert.Equal(2, failed.WorkflowId);
-        Assert.Equal(2, failed.WorkflowId);
         Assert.Equal(7, failed.RunId);
         Assert.Null(_docker.LastPlan);      // fail closed: nothing was provisioned
         Assert.Empty(await _store.LoadUnfinishedAsync()); // nothing in flight

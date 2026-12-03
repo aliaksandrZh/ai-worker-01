@@ -5,7 +5,7 @@ namespace PiAgent.Events;
 /// <summary>
 /// The Poller parsed a bot-mentioned command directive (grammar, author permission and
 /// resolved target travel in the payload). Exactly three commands wake the worker:
-/// start, stop, resume — the Orchestrator admits them (docs/flows events.md).
+/// start, stop, resume — the Orchestrator admits them (ADR-0007, GLOSSARY "Command").
 /// </summary>
 public sealed record UserCommand : RepositoryEvent
 {

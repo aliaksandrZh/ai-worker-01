@@ -83,7 +83,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = 1,
             Command = "plan",
-                        Profile = "planner",
+            Profile = "planner",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = null,

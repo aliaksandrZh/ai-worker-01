@@ -57,7 +57,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = 12,
             Command = "review",
-                        Profile = "reviewer",
+            Profile = "reviewer",
             AgentBranch = null,
             DefaultBranch = "main",
             ReviewHeadSha = "cafe01",

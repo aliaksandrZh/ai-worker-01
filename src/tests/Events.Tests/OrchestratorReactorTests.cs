@@ -354,6 +354,28 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             "clarification needed", 0, CancellationToken.None);
     }
 
+    /// <summary>The Run Worker's response to the stop request: the parked Run settles cancelled.</summary>
+    private async Task SettleParkedRunAsync(long runId)
+    {
+        await _orchestrator.HandleRunCancelledAsync(new RunCancelled { RunId = runId, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Resume_while_the_parked_run_has_not_settled_is_rejected()
+    {
+        var workflow = await RunCommandAsync(Command());
+        await EscalateAsync(workflow.Id, 1);
+        var runsBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
+
+        await _orchestrator.HandleUserCommandAsync(Command("/resume", text: "the answer"), 0, CancellationToken.None);
+
+        // two Runs on one Workflow at once would break the one-active-run invariant
+        Assert.Equal(runsBefore, (await AppendedAsync()).OfType<RunScheduled>().Count());
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishComment { Body: var b } && b.Contains("still scheduled"));
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
+    }
+
     [Fact]
     public async Task Resume_releases_the_parked_workflow_with_a_fresh_run()
     {
@@ -361,6 +383,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var runCountBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
 
         await EscalateAsync(workflow.Id, 1);
+        await SettleParkedRunAsync(1);
 
         await _orchestrator.HandleUserCommandAsync(Command("/resume", text: "the answer"), 0, CancellationToken.None);
 
@@ -466,6 +489,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await orchestrator.HandleEscalationAsync(
             new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
             "blocked", 0, CancellationToken.None);
+        await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
         var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
@@ -492,12 +516,14 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await orchestrator.HandleEscalationAsync(
             new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
             "blocked", 0, CancellationToken.None);
+        await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
         var second = (await AppendedAsync()).OfType<RunScheduled>().Last();
 
         await orchestrator.HandleEscalationAsync(
             new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = second.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
             "blocked", 0, CancellationToken.None);
+        await SettleParkedRunAsync(second.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
         var third = (await AppendedAsync()).OfType<RunScheduled>().Last();
@@ -512,11 +538,54 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
 
         await EscalateAsync(workflow.Id, first.RunId!.Value);
+        await SettleParkedRunAsync(first.RunId!.Value);
         await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
         var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
         Assert.NotEqual(first.Input.SessionId, resumed.Input.SessionId);
         Assert.Null(resumed.Input.ResumeRunId);
+    }
+
+    [Fact]
+    public async Task A_coder_resume_with_resume_session_configured_continues_the_persisted_session()
+    {
+        // the acceptance path: /resume starts a new Run that restores the same persisted
+        // session (deploy config: profile_resume_session.coder = true)
+        var orchestrator = new Orchestrator(_state, _log, _log,
+            Options.Create(new OrchestrationOptions
+            {
+                ProfileResumeSession = new Dictionary<string, bool> { ["coder"] = true },
+            }),
+            NullLogger<Orchestrator>.Instance);
+        await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
+        var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
+
+        await orchestrator.HandleEscalationAsync(
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
+            "blocked", 0, CancellationToken.None);
+        await SettleParkedRunAsync(first.RunId!.Value);
+        await orchestrator.HandleUserCommandAsync(Command("/resume", text: "the answer"), 0, CancellationToken.None);
+
+        var resumed = (await AppendedAsync()).OfType<RunScheduled>().Last();
+        Assert.NotEqual(first.RunId, resumed.RunId);
+        Assert.Equal(first.Input.SessionId, resumed.Input.SessionId); // same persisted session
+        Assert.Equal(first.RunId, resumed.Input.ResumeRunId);
+        Assert.Equal("the answer", resumed.Input.Command); // the reply text is in the input
+    }
+
+    [Fact]
+    public async Task A_second_start_on_a_closed_workflow_schedules_round_2()
+    {
+        var workflow = await RunCommandAsync(Command());
+        await _orchestrator.HandleItemClosedAsync(new ItemClosed { Owner = "o", Repo = "r", Number = 1 }, 0, CancellationToken.None);
+        await SettleParkedRunAsync(1); // the closed workflow's stop settles cancelled
+        Assert.Equal(WorkflowStatuses.Closed, (await WorkflowAsync(workflow.Id)).Status);
+        var runsBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
+
+        await _orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
+
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Equal(runsBefore + 1, (await AppendedAsync()).OfType<RunScheduled>().Count());
     }
 
     [Fact]
@@ -532,6 +601,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await _orchestrator.HandleEscalationAsync(
             new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = round2.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
             "blocked", 0, CancellationToken.None);
+        await SettleParkedRunAsync(round2.RunId!.Value);
         // new commits on the PR pin the revision the resumed run reviews
         await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 1, HeadSha = "cafe01" }, 0, CancellationToken.None);
 

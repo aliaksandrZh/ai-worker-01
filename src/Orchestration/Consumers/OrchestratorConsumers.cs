@@ -45,6 +45,9 @@ public sealed class OrchestratorRuns(Orchestrator core) : IEventConsumer
 /// <summary>Agent tool events + publication beats (the loop's mid-flight signals).</summary>
 public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 {
+    private const string ResumeHint = "\n\nReply with `@bot /resume <answer>`.";
+    private const string ResumeHintWhenRestored = "\n\nReply with `@bot /resume` once restored.";
+
     public Type[] Consumes { get; } =
     [
         typeof(SpecsSubmitted), typeof(PrDescriptionSubmitted),
@@ -67,15 +70,15 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
         ReviewCommentsSubmitted comments => core.HandleReviewCommentsSubmittedAsync(comments, causationId, ct),
         // every escalation comment instructs the reply: /resume is the only release
         ClarificationRequested c => core.HandleEscalationAsync(c,
-            $"clarification needed: {c.Question}\n\nReply with `@bot /resume <answer>`.", causationId, ct),
+            $"clarification needed: {c.Question}{ResumeHint}", causationId, ct),
         BlockerReported b => core.HandleEscalationAsync(b,
-            $"blocked: {b.Description}\n\n{string.Join('\n', b.Options.Select(o => $"- {o}"))}\n\nReply with `@bot /resume <answer>`.", causationId, ct),
+            $"blocked: {b.Description}\n\n{string.Join('\n', b.Options.Select(o => $"- {o}"))}{ResumeHint}", causationId, ct),
         ReviewDecisionRequested r => core.HandleEscalationAsync(r,
-            $"decision needed: {r.Issue}\n\n{string.Join('\n', r.Options.Select(o => $"- {o}"))}\n\nReply with `@bot /resume <answer>`.", causationId, ct),
+            $"decision needed: {r.Issue}\n\n{string.Join('\n', r.Options.Select(o => $"- {o}"))}{ResumeHint}", causationId, ct),
         EnvIssueReported e => core.HandleEscalationAsync(e,
-            $"environment issue: {e.Description} — needs: {e.WhatIsNeeded}\n\nReply with `@bot /resume` once restored.", causationId, ct),
+            $"environment issue: {e.Description} — needs: {e.WhatIsNeeded}{ResumeHintWhenRestored}", causationId, ct),
         CriteriaClarificationRequested c => core.HandleEscalationAsync(c,
-            $"acceptance criteria need clarification: {c.Question}\n\nReply with `@bot /resume <answer>`.", causationId, ct),
+            $"acceptance criteria need clarification: {c.Question}{ResumeHint}", causationId, ct),
         PrUpdated updated => core.HandlePrUpdatedAsync(updated, causationId, ct),
         PrPublished published => core.HandlePrPublishedAsync(published, causationId, ct),
         PublishFailed failed => core.HandlePublishFailedAsync(failed, causationId, ct),

@@ -68,6 +68,13 @@ public sealed class Orchestrator(
                     await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
                         "nothing to resume — the workflow is not waiting_for_human", uow, ct);
                 }
+                else if (await state.GetActiveRunAsync(workflow.Id, uow, ct) is { } parked)
+                {
+                    // the parked Run's stop is requested but not yet settled — resuming now
+                    // would put two Runs on the Workflow at once
+                    await RejectAsync(workflow.Id, cmd.Owner, cmd.Repo, cmd.ItemNumber,
+                        $"the previous run is still {parked.Status} — try /resume again in a moment", uow, ct);
+                }
                 else
                 {
                     logger.LogInformation("command admitted: /resume on {item} by {author}",
@@ -249,7 +256,7 @@ public sealed class Orchestrator(
 
     /// <summary>
     /// Escalations park the Workflow and stop the waiting Run: clarification, decision,
-    /// blocker or environment issue — the user replies with /resume (docs/flows tools.md).
+    /// blocker or environment issue — the user replies with /resume (GLOSSARY "Handoff").
     /// </summary>
     public async Task HandleEscalationAsync(IEvent evt, string body, long causationId, CancellationToken ct)
     {
@@ -335,7 +342,7 @@ public sealed class Orchestrator(
 
     /// <summary>
     /// New commits on the PR pin the revision a review-feedback Run reviews: the head sha
-    /// becomes the Workflow's review pin (docs/flows events.md pr_updated). The commits
+    /// becomes the Workflow's review pin (the review head pin, GLOSSARY "Workflow status").
     /// themselves never wake the worker — they are the worker's own doing.
     /// </summary>
     public async Task HandlePrUpdatedAsync(PrUpdated evt, long causationId, CancellationToken ct)
@@ -350,7 +357,7 @@ public sealed class Orchestrator(
 
     // ---- internals ---------------------------------------------------------------
 
-    /// <summary>The command surface: exactly start, stop, resume (docs/flows events.md).</summary>
+    /// <summary>The command surface: exactly start, stop, resume (ADR-0007, GLOSSARY "Command").</summary>
     private static string? CommandName(string command)
     {
         var name = command.Trim().ToLowerInvariant();

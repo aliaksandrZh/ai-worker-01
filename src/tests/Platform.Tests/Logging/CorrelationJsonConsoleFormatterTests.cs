@@ -62,7 +62,6 @@ public class CorrelationJsonConsoleFormatterTests
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("repositoryId").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("workflowId").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("eventId").ValueKind);
-            Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("eventId").ValueKind);
 
             Assert.Equal("test-service", root.GetProperty("service").GetString());
             // category "PiAgent.Test" shortens to its last segment — the emitting worker's name.
