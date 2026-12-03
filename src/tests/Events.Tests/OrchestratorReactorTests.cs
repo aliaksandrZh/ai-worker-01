@@ -424,6 +424,27 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_re_park_after_a_resume_applies_the_overlay_again()
+    {
+        // a dead PR publication parks (overlay on), the user resumes (overlay removed), the
+        // next round's PR publication dies too — the issue must show awaiting-user again
+        var workflow = await RunCommandAsync(Command());
+        await _orchestrator.HandlePublishFailedAsync(
+            new PublishFailed { Owner = "o", Repo = "r", ItemNumber = 1, IdempotencyKey = "pr:1:1", Cause = "gone" }, causationId: 11, CancellationToken.None);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
+        await SettleParkedRunAsync(1);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/resume", text: "try again"), 0, CancellationToken.None);
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+
+        await _orchestrator.HandlePublishFailedAsync(
+            new PublishFailed { Owner = "o", Repo = "r", ItemNumber = 1, IdempotencyKey = "pr:1:2", Cause = "gone" }, causationId: 12, CancellationToken.None);
+
+        var overlayAdds = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l is { Remove: false, Label: "awaiting-user" }).ToList();
+        Assert.Equal(2, overlayAdds.Count); // distinct park occurrences, each applied once
+    }
+
+    [Fact]
     public async Task Escalation_parks_the_workflow_and_stops_the_run()
     {
         var workflow = await RunCommandAsync(Command());

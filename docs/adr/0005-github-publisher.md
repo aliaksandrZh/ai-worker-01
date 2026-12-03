@@ -14,6 +14,12 @@ Labels are **read-only**: AI-scope labels stay as triggers (the Poller keeps rea
 them), the system never writes them — `ApplyAiStateLabelAsync` / `SetIssueLabelAsync`
 paths are deletions.
 
+> **Superseded in part** by [ADR-0007](0007-one-worker-agent-per-issue-no-project-tracking.md)
+> (ticket T2): the fixed Status label vocabulary (`grilling` / `writing-spec` /
+> `implementing` / `delivered`, plus the `awaiting-user` overlay) is the one sanctioned
+> label write, published from the worker's `report_progress` calls. AI-scope trigger
+> labels remain read-only.
+
 Why: publication knowledge (endpoints, GraphQL schema, rate limits, dedup) gets one
 locality; ADR-0001 finally holds without exception hunters; two adapters justify the
 seam (REST/GraphQL in prod, fake in tests).

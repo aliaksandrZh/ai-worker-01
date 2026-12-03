@@ -30,12 +30,12 @@ produce the flow-driving events, and they are consumed.
 
 ## Communication tool callbacks (route `tool`)
 
-The vocabulary: the eleven `carrier: "communication"` names of the tool catalog
+The vocabulary: the fourteen `carrier: "communication"` names of the tool catalog
 [../agents/_runtime/tools.json](../agents/_runtime/tools.json) (the machine contract of
-[flows/tools.md](flows/tools.md)) — `save_plan`, `request_clarification`, `report_blocker`,
-`submit_review_comments`, `request_decision`, `report_bug`, `report_env_issue`,
-`request_criteria_clarification`, `report_tests_passed`, `report_completion`,
-`submit_pr_description`. The agent's agent.json `tools` array gates availability; the route
+[flows/tools.md](flows/tools.md)) — `submit_requirements`, `submit_specs`, `save_plan`,
+`request_clarification`, `report_blocker`, `submit_review_comments`, `request_decision`,
+`report_bug`, `report_env_issue`, `request_criteria_clarification`, `report_tests_passed`,
+`report_progress`, `submit_pr_description`, `report_completion`. The agent's agent.json `tools` array gates availability; the route
 carries only the listed names whose catalog carrier is `communication` — a listed context tool
 (`issue_read`, `pull_request_read`) or an unknown name never routes.
 
