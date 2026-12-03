@@ -235,7 +235,7 @@ function answerPrompt() {
         options: ["retry later", "restart the app host"],
       });
     } else if (behavior !== "no_completion") {
-      // the coder's summary carrier (publication rule — the agent never writes to GitHub)
+      // the summary carrier (publication rule — the agent never writes to GitHub)
       toolCall(SUBMIT_PR_DESCRIPTION, {
         title: "stub: the simulated run result",
         body: "The stub agent completed the simulated run; the Orchestrator creates the PR.",

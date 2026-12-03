@@ -35,7 +35,7 @@ internal static class RunContainerSchema
     }
 
     private const string DefaultInput = """
-        {"owner":"o","repo":"r","itemNumber":1,"prNumber":null,"command":"/start","profile":"coder","agentBranch":null,"defaultBranch":"main","reviewHeadSha":null,"sessionId":null}
+        {"owner":"o","repo":"r","itemNumber":1,"prNumber":null,"command":"/start","profile":"azh-worker","agentBranch":null,"defaultBranch":"main","reviewHeadSha":null,"sessionId":null}
         """;
 
     private static async Task Exec(PostgresFixture fx, string sql, CancellationToken ct)

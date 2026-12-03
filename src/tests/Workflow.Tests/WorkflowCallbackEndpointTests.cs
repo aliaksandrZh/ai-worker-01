@@ -56,7 +56,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
                   "itemNumber": 1,
                   "prNumber": null,
                   "command": "/start",
-                  "profile": "coder",
+                  "profile": "azh-worker",
                   "agentBranch": null,
                   "defaultBranch": "main",
                   "reviewHeadSha": null,

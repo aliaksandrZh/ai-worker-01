@@ -245,7 +245,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             Input = new RunInput
             {
                 Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, Command = "/start",
-                Profile = "coder", AgentBranch = null,
+                Profile = "azh-worker", AgentBranch = null,
                 DefaultBranch = "main", ReviewHeadSha = null,
             },
         }, CancellationToken.None);

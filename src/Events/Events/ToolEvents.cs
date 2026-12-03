@@ -68,7 +68,7 @@ public sealed record ProgressReported : RepositoryEvent
 }
 
 /// <summary>
-/// submit_pr_description → the Coder's PR title/body carrier (publication rule: the
+/// submit_pr_description → the worker's PR title/body carrier (publication rule: the
 /// Orchestrator creates the PR after run_completed — a PR cannot exist before its head
 /// branch, so the number is known only for later updates).
 /// </summary>

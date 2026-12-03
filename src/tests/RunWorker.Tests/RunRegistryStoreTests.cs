@@ -46,7 +46,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
             ItemNumber = 1,
             PrNumber = null,
             Command = "implement",
-            Profile = "coder",
+            Profile = "azh-worker",
             AgentBranch = "issue-7",
             DefaultBranch = "main",
             ReviewHeadSha = null,
