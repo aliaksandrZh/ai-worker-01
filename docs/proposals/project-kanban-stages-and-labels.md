@@ -9,7 +9,6 @@
 - Make the agent, guided by Skills, responsible for deciding what development step is needed next.
 - Use the selected engineering Skills as the lifecycle foundation, adapting their local-agent assumptions to the deployed Pi runtime and this repository.
 - Use GitHub Issues and Projects V2 as the V1 tracker and human-facing board.
-- Keep GitHub Issues as the source of truth and Projects V2 as the human-facing board.
 - Preserve deterministic execution guarantees for the control plane: authorization, event/run idempotency, concurrency limits, retries, cancellation, run timeouts, and durable event delivery. In V1, the Lifecycle Agent performs GitHub Issue and PR operations directly through `gh` using repository-scoped credentials.
 - Avoid implementing the development lifecycle twice: once in Skills and again as a hard-coded Orchestrator state machine.
 
@@ -178,13 +177,13 @@ RunInput {
 }
 ```
 
-V1 should evolve this contract rather than introduce a second, provider-neutral context model.
+V1 should evolve this contract rather than introduce a second generalized context model.
 
 **Keep the existing fields where they still have meaning:**
 
 | Existing field | V1 meaning |
 |---|---|
-| `Owner`, `Repo`, `ItemNumber` | The GitHub Issue this Workflow belongs to. There is no separate Issue abstraction and no root/current Issue pair in Run input |
+| `Owner`, `Repo`, `ItemNumber` | The GitHub Issue this Workflow belongs to. There is no separate internal work entity and no root/current Issue pair in Run input |
 | `Profile` | The single configured Lifecycle Agent profile; it selects the runtime image, not a Skill or development stage |
 | `Command?` | The explicit user command, when the trigger is a command. It is input from the user, not an instruction to select a fixed agent stage |
 | `PrNumber?` | The related Pull Request, when the trigger or current work concerns one |
@@ -198,13 +197,14 @@ Add one compact `Trigger` object to identify why this Run was admitted:
 
 ```
 Trigger {
-  EventId,
-  Type,
-  ActorLogin?,
-  CommentId?,
-  CommentBody?,
-  RelatedIssueNumber?,
-  ReviewId?
+  EventId: string,
+  Type: string,
+  ActorLogin?: string,
+  CommentId?: number,
+  CommentBody?: string,
+  Decision?: string,
+  RelatedIssueNumber?: number,
+  ReviewId?: number
 }
 ```
 
@@ -212,7 +212,10 @@ Trigger {
 - `ActorLogin` identifies who initiated a user action. The Poller's resolved authorization decision remains a control-plane concern; unauthorized commands never reach the agent.
 - `CommentId` identifies the specific comment that caused the wake-up. Include `CommentBody` only when the exact event-time text must be preserved (for example, if it may be edited or deleted before the agent reads it).
 - `RelatedIssueNumber` identifies the Child Issue when a Child Issue closure notifies the parent Issue's Workflow. The parent Issue remains `ItemNumber`.
+- `Decision` carries the resolved user decision for a `user_decision` trigger.
 - `ReviewId` identifies the review event. For PR update/review events, `PrNumber` and `ReviewHeadSha` pin the relevant PR revision.
+
+`Type` uses the existing event vocabulary (`user_command`, `user_decision`, `item_closed`, `pr_updated`, `review_added`, or the configured Issue-creation event); it is not a new Skill/stage name.
 
 Do not add `rootWorkItem`, `currentWorkItem`, `relatedResources`, a full Issue/comment snapshot, or a preassembled Workflow context. The Workflow already identifies one GitHub Issue. The agent retrieves its current title, body, labels, comments, child Issues, blocking relationships, PR details, repository documentation, and source code through `gh` and the normal repository tools.
 
@@ -267,7 +270,7 @@ Use this when the request is not sufficiently understood.
 - Record domain language and durable design decisions in the repository documentation where appropriate.
 - Resume from the existing issue discussion and documents when the requester replies.
 
-The upstream Skill composes the grilling and domain-modeling Skills. Both dependencies must be available in the deployed Skill bundle. The agent needs repository read/write access for the documentation work; the current Triage profile is not sufficient for this.
+The adapted `grill-with-docs` Skill composes the bundled `grilling` and `domain-modeling` instructions. The single Lifecycle Agent profile must have repository read/write access for the documentation work.
 
 ### 4.2 Specification — to-spec
 
@@ -276,7 +279,7 @@ Run after requirements have been settled.
 - Explore the current codebase and respect its glossary and ADRs.
 - Synthesize the agreed conversation and repository understanding into a specification.
 - Identify the important test seams and confirm them with the user.
-- Publish the specification to the configured GitHub Issues.
+- Publish the agreed specification as a comment on the same GitHub Issue using `gh`.
 
 This Skill explicitly does not interview the user again. Missing requirements return to the clarification step rather than being silently guessed.
 
@@ -287,7 +290,7 @@ Use only when the change spans multiple fresh contexts or independently delivera
 - Split the specification into narrow, end-to-end vertical slices.
 - Give each ticket acceptance criteria and explicit blocking dependencies.
 - Present the proposed breakdown to the user and obtain approval before publishing tickets.
-- Publish the tickets in dependency order, using native tracker relationships where available.
+- Publish Child Issues in dependency order, linking them to the parent Issue and creating native GitHub `Blocked by` relationships.
 - Work on the frontier: tickets whose blockers are complete.
 
 Tickets produced by this Skill are agent-ready by construction. They must not be sent through Triage again.
@@ -301,7 +304,7 @@ Run once per ready ticket, or directly against the specification when no decompo
 - Commit the implementation.
 - Invoke the code-review Skill and commit any fixes it identifies.
 
-Therefore, code review is part of the implementation Skill's completion procedure; it is not a separate fixed Orchestrator transition. The upstream code-review Skill uses separate Standards and Spec review sub-agents. Its context/token cost should be measured in this runtime before assuming that exact execution strategy is the only acceptable deployment option.
+Therefore, code review is part of the implementation Skill's completion procedure; it is not a separate fixed Orchestrator transition. The adapted `code-review` Skill runs its Standards and Spec reviews concurrently as isolated Pi sub-agents, then reports the two axes separately.
 
 ### 4.5 Optional Skills
 
@@ -352,7 +355,7 @@ Each Run works in its own isolated checkout. Documentation is therefore not sync
 - **Run start:** create or update the working copy from the selected repository ref and record the exact starting commit SHA. A new Run starts from the latest eligible repository revision.
 - **During a Run:** the agent reads and edits documentation in its own checkout. Its documentation changes are committed and pushed to its assigned branch; the agent uses `gh` to create or update the associated PR and link the Issue as required.
 - **After merge:** the merged commit becomes the canonical version. Other active checkouts do not change automatically; subsequent Runs pick up the merged revision when they are created or refreshed.
-- **Long-running Runs:** before publishing, check whether the working branch is behind its target branch. Integrate the required upstream changes and resolve conflicts before publication; do not silently overwrite newer documentation.
+- **Long-running Runs:** before publishing, check whether the working branch is behind its target branch. Integrate the required changes from the target branch and resolve conflicts before publication; do not silently overwrite newer documentation.
 - **Concurrent edits:** if multiple agents change the same document, normal Git merge/conflict handling applies. A conflict must be resolved explicitly as part of branch integration.
 
 A Run must retain the commit SHA it started from so its decisions and changes can be traced to the exact code and documentation revision it saw. Reusing an existing checkout or agent session must not make its contents implicitly current.
@@ -413,7 +416,7 @@ GitHub is the only tracker in V1. GitHub Issues hold requests, specifications, d
 | `Blocked by` relationship | Records the native GitHub dependency between Child Issues |
 | Pull Request | Contains implementation and review history |
 
-There is no new `Issue` entity or provider-neutral tracker model. A GitHub Issue is the unit of work. Every Issue, including a parent Issue and each Child Issue, has its own internal Workflow. The Lifecycle Agent uses `gh` to read the Issue graph, check blockers, calculate which Child Issues are ready, and choose the next ticket. The Orchestrator only routes events to the Workflow for the affected Issue. When a Child Issue closes, its own Workflow handles closure and the parent Workflow is also notified; the parent agent inspects the current GitHub Issue graph and decides what to do next.
+No new domain entity is introduced: the GitHub Issue itself is the unit of work. Every Issue, including a parent Issue and each Child Issue, has its own internal Workflow. The Lifecycle Agent uses `gh` to read the Issue graph, check blockers, calculate which Child Issues are ready, and choose the next ticket. The Orchestrator only routes events to the Workflow for the affected Issue. When a Child Issue closes, its own Workflow handles closure and the parent Workflow is also notified; the parent agent inspects the current GitHub Issue graph and decides what to do next.
 
 ### Board
 
@@ -461,11 +464,11 @@ A board transition does not directly invoke a named Skill. An external event may
 
 Labels remain GitHub Issue metadata used by the repository's triage and board conventions. They are not a human-handoff protocol, do not resume a Run, and do not select a Skill. Human replies and decisions resume work through the existing handoff mechanism described in the Run Worker contract.
 
-The exact label vocabulary is repository configuration. The Lifecycle Agent uses the configured labels and must not invent a second label scheme from the upstream Skill instructions.
+The exact label vocabulary is repository configuration. The Lifecycle Agent uses the configured labels and must not invent a second label scheme from generic Skill defaults.
 
 ## 8. Required adaptations for a deployable agent
 
-The selected Skills are instruction files, not a hosted workflow service. V1 packages project-owned, adapted copies of the required instructions with the Lifecycle Agent. They must not depend on the upstream setup process, Skill tool, repository, or third-party runtime packages.
+The selected Skills are instruction files, not a hosted workflow service. V1 packages project-owned, adapted copies of the required instructions with the Lifecycle Agent. They must not depend on the external setup process, Skill tool, repository, or third-party runtime packages.
 
 ### Skill-by-skill adaptation
 
@@ -475,14 +478,14 @@ The selected Skills are instruction files, not a hosted workflow service. V1 pac
 | `grilling` | Keep the decision-tree process, recommended answers, one round at a time, and the rule that facts are researched by the agent rather than delegated to the user. Use Pi sub-agents for independent fact-finding where useful |
 | `domain-modeling` | Keep glossary/ADR discipline. Use this repository's actual documentation locations and conventions; no per-repository setup interview or generated setup files |
 | `to-spec` | Remove `/setup-*` prerequisites and tracker-provider branching. Read the Issue and repository first, preserve the spec template and seam discussion, and publish the agreed specification as a comment on the same GitHub Issue using `gh` |
-| `to-tickets` | GitHub-only. Create Child Issues, native Parent / Sub-issue links, and native `Blocked by` relationships through `gh`. Remove local-markdown, Linear, , and other provider paths. Keep vertical slices, user approval of ticket granularity/dependencies, and agent-owned frontier calculation |
+| `to-tickets` | GitHub-only. Create Child Issues, native Parent / Sub-issue links, and native `Blocked by` relationships through `gh`. Remove local-markdown and all non-GitHub provider paths. Keep vertical slices, user approval of ticket granularity/dependencies, and agent-owned frontier calculation |
 | `implement` | Keep implementation on the supplied Issue/Child Issue and current branch. Replace Skill-tool calls with direct loading of the bundled `tdd` and `code-review` instructions. Keep typechecking, focused tests, full test suite, commit, review, and fixes |
 | `tdd` | Keep red-green-refactor, public-interface tests, agreed seams, and the test/mocking guidance. Replace the `Skill` tool call to `codebase-design` with reading that bundled reference when interface/seam design needs it |
 | `code-review` | Keep the separate Standards and Spec review axes. Run both reviews concurrently as isolated Pi sub-agents, then aggregate their findings without merging or reranking the two axes |
-| `triage` | GitHub Issues only. Remove external-PR request-surface behavior, the mandatory upstream-specific disclaimer, setup commands, and Skill-tool calls. Use the repository's configured labels and local `.out-of-scope/` records only when that knowledge base exists |
+| `triage` | GitHub Issues only. Remove external-PR request-surface behavior, the mandatory source-specific disclaimer, setup commands, and Skill-tool calls. Use the repository's configured labels and local `.out-of-scope/` records only when that knowledge base exists |
 | `retro` | Keep as an explicitly requested, optional retrospective, not a lifecycle stage. Inspect the current persisted Pi session and repository guardrails. Remove machine-wide session-log assumptions and the external `writing-for-agents` Skill dependency; use the project's own concise writing conventions |
 | `codebase-design` | Keep as a reference Skill for module depth, interfaces, seams, adapters, leverage, and locality. Load it as text when needed; it is not a separately running agent |
-| `project setup Skill` | Do not include it. V1 configuration is prepared in the repository and agent image before execution; the Lifecycle Agent must not ask the user to configure its tracker, labels, or documentation layout |
+| `setup` Skill | Do not include it. V1 configuration is prepared in the repository and agent image before execution; the Lifecycle Agent must not ask the user to configure its tracker, labels, or documentation layout |
 
 ### Runtime capabilities required by these Skills
 
@@ -492,9 +495,9 @@ The selected Skills are instruction files, not a hosted workflow service. V1 pac
 | GitHub Issues | Include the `gh` CLI in the agent image and provide repository-scoped credentials with the permissions required for Issue, comment, label, sub-issue, dependency, and PR operations. Use a project-owned GitHub operating guide; verify the target repository before writes |
 | Sub-agents | Provide Pi sub-agent execution with isolated context and parallel invocation. This is required by `code-review` for the Standards and Spec reviews and is useful for independent fact-finding during `grilling`. Do not create a separate Orchestrator Agent for this |
 | Repository and test operations | Use the existing container filesystem, git, shell, language toolchains, and repository test commands. No extra testing service is required by these Skills |
-| Web research | The current tool catalog declares `web_search` with no implementation, while the upstream instructions rely on an optional web-search package. Do not install that third-party package. If external research is required in V1, provide a project-owned, read-only search tool; until it exists, the agent must not pretend it searched the web and must identify when a conclusion depends on unavailable external information |
+| Web research | The current tool catalog declares `web_search` with no implementation, while the source instructions rely on an optional external web-search package. Do not install that package. If external research is required in V1, provide a project-owned, read-only search tool; until it exists, the agent must not pretend it searched the web and must identify when a conclusion depends on unavailable external information |
 
-The GitHub operating guide, label vocabulary, glossary/ADR locations, and other repository conventions are fixed project-owned files/configuration. They are packaged with the Lifecycle Agent; there is no `/setup` command, runtime configuration interview, or upstream repository dependency.
+The GitHub operating guide, label vocabulary, glossary/ADR locations, and other repository conventions are fixed project-owned files/configuration. They are packaged with the Lifecycle Agent; there is no `/setup` command, runtime configuration interview, or external repository dependency.
 
 The Lifecycle Agent uses `gh` directly for GitHub Issue and PR reads/writes. These calls do not pass through Publisher. Publisher remains for control-plane-originated publications and notifications. The control plane continues to own incoming-trigger authorization, event admission, Run scheduling, concurrency, retries, and cancellation.
 
@@ -513,7 +516,7 @@ There is no separate Verification Skill, Verification Agent, or Verifying Workfl
 9. **Child Issue event routing:** qualifying events on a Child Issue are routed to that Child Issue's own Workflow. Closing a Child Issue additionally emits a closure event for the parent Issue's Workflow. The Orchestrator does not inspect parent/child relationships to evaluate blockers, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Issue or its Workflow.
 10. **Event handling:** EventLog remains the only durable event storage. Ordinary Issue changes that are not explicitly configured triggers require no agent action and are not queued or deferred. They do not interrupt an active Run. Explicit control commands and Issue closure are handled according to their defined semantics. Event redelivery and Run admission remain idempotent.
 11. **Primary Run initiation:** only configured external events can initiate a new primary Lifecycle Agent Run. The Lifecycle Agent cannot request a follow-up primary Run. The agent uses sub-agents for delegated work that needs an independent context or parallel execution; these do not create additional primary Runs for the Workflow.
-12. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Issue and PR operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These GitHub Issues operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from  Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral tracker layer is a possible V2 enhancement, not part of V1.
+12. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Issue and PR operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These GitHub operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. Use a project-owned GitHub operating guide adapted to the target repository. Repository safety checks are mandatory.
 
 ## 10. Remaining V1 capability work
 
@@ -524,14 +527,14 @@ The remaining implementation dependencies are not open lifecycle-design question
 1. Package the adapted Skills and supporting documents in the Lifecycle Agent image; remove all external Skill-tool and setup-skill dependencies.
 2. Provide Pi sub-agent execution with isolated contexts and parallel invocation for the two-axis code review.
 3. Include `gh` and repository-scoped credentials in the Lifecycle Agent runtime.
-4. Decide whether V1 needs external web research. The current runtime does not implement the declared `web_search` tool. If it is required, provide a project-owned read-only search capability; do not install the upstream third-party package. Core repository-based clarification, specification, ticketing, implementation, and review do not depend on web search.
+4. Decide whether V1 needs external web research. The current runtime does not implement the declared `web_search` tool. If it is required, provide a project-owned read-only search capability; do not install the external third-party package. Core repository-based clarification, specification, ticketing, implementation, and review do not depend on web search.
 
 ## 11. Scope
 
-- Proposal only; no runtime, persistence, agent image, configuration, or provider changes are included.
+- V1 proposal only; no runtime, persistence, agent image, or configuration changes are included.
 - The current Orchestrator and agent implementation are not claimed to already support this target lifecycle.
-- This proposal does not finalize a JSON schema for event triggers or the revised Workflow/Task/Run data model.
-- GitHub is the first provider; 
+- The Run input field semantics are specified in Section 3; concrete serialization and validation must preserve the existing Run Worker contract.
+- GitHub Issues and Projects V2 are the only tracker/board scope.
 
 ## References
 
