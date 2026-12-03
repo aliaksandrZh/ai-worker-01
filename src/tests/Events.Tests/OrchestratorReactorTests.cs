@@ -712,8 +712,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = round2.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
             "blocked", 0, CancellationToken.None);
         await SettleParkedRunAsync(round2.RunId!.Value);
-        // new commits on the PR pin the revision the resumed run reviews
-        await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 1, HeadSha = "cafe01" }, 0, CancellationToken.None);
+        // new commits on the linked PR (the workflow's head PR) pin the revision the resumed run reviews
+        await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 28, HeadSha = "cafe01" }, 0, CancellationToken.None);
 
         await _orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
@@ -729,9 +729,121 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var workflow = await RunCommandAsync(Command());
         await _orchestrator.HandleRunCompletedAsync(
             new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
+        await _orchestrator.HandlePrPublishedAsync(
+            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
 
-        await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 1, HeadSha = "cafe01" }, 0, CancellationToken.None);
+        await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 28, HeadSha = "cafe01" }, 0, CancellationToken.None);
 
         Assert.Equal("cafe01", (await WorkflowAsync(workflow.Id)).HeadSha);
+    }
+
+    // ---- review wake (T5) -----------------------------------------------------------
+
+    /// <summary>Drives a workflow to `delivered` with a real head PR: the state a review
+    /// on the PR finds when the worker is idle.</summary>
+    private async Task<WorkflowRow> DeliverAsync(WorkflowRow workflow)
+    {
+        await _orchestrator.HandleRunCompletedAsync(
+            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
+        await _orchestrator.HandlePrPublishedAsync(
+            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        return await WorkflowAsync(workflow.Id);
+    }
+
+    private static ReviewAdded Review(long prNumber = 28, long reviewId = 900, string body = "fix the naming") =>
+        new() { Owner = "o", Repo = "r", PrNumber = prNumber, ReviewId = reviewId, Author = "u", Verdict = "CHANGES_REQUESTED", Body = body };
+
+    [Fact]
+    public async Task A_review_on_the_linked_pr_wakes_an_idle_delivered_workflow()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+        var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
+
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None);
+
+        workflow = await WorkflowAsync(workflow.Id);
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status);
+        Assert.Equal(2, (await AppendedAsync()).OfType<RunScheduled>().Count());
+
+        // the wake is a resume-like run: the PR number and the review head pin (the
+        // completed run's revision), the agent branch and the persisted session continue
+        var woken = (await AppendedAsync()).OfType<RunScheduled>().Last();
+        Assert.Equal(28, woken.Input.PrNumber);
+        Assert.Equal("c0ffee", woken.Input.ReviewHeadSha);
+        Assert.Equal("ai/1", woken.Input.AgentBranch);
+        Assert.Contains("fix the naming", woken.Input.Command);
+        Assert.Equal(first.Input.SessionId, woken.Input.SessionId);
+        Assert.Equal(first.RunId, woken.Input.ResumeRunId);
+
+        // a wake from a delivered workflow carries no awaiting-user overlay release
+        Assert.DoesNotContain(await AppendedAsync(), e =>
+            e is PublishLabel { Remove: true, Label: "awaiting-user" });
+    }
+
+    [Fact]
+    public async Task A_redelivered_review_creates_no_second_run()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None);
+
+        // the same review delivered again (queue redelivery) — the workflow is working now
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None);
+
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Equal(2, (await AppendedAsync()).OfType<RunScheduled>().Count());
+    }
+
+    [Fact]
+    public async Task A_review_while_a_run_is_active_is_ignored()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None); // wakes; run 2 is scheduled
+        var runsAfterWake = (await AppendedAsync()).OfType<RunScheduled>().Count();
+
+        // a later review lands while that Run is active: ignored — feedback goes via /resume
+        await _orchestrator.HandleReviewAddedAsync(Review(reviewId: 901, body: "also this"), 0, CancellationToken.None);
+
+        Assert.Equal(runsAfterWake, (await AppendedAsync()).OfType<RunScheduled>().Count());
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+    }
+
+    [Fact]
+    public async Task A_review_on_an_unknown_pr_never_wakes_anything()
+    {
+        await RunCommandAsync(Command()); // no PR published — no linked workflow
+
+        await _orchestrator.HandleReviewAddedAsync(Review(prNumber: 77), 0, CancellationToken.None);
+
+        Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
+    }
+
+    [Fact]
+    public async Task A_review_wake_from_waiting_for_human_releases_the_awaiting_user_overlay()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+        await _orchestrator.HandleEscalationAsync(
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Question = "which scope?", Context = null },
+            "clarification needed", 0, CancellationToken.None);
+        await SettleParkedRunAsync(1);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
+
+        await _orchestrator.HandleReviewAddedAsync(Review(), 0, CancellationToken.None);
+
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Equal(2, (await AppendedAsync()).OfType<RunScheduled>().Count());
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishLabel { Remove: true, Label: "awaiting-user" });
+    }
+
+    [Fact]
+    public async Task Pr_updated_alone_never_schedules_a_run()
+    {
+        var workflow = await DeliverAsync(await RunCommandAsync(Command()));
+
+        await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 28, HeadSha = "cafe01" }, 0, CancellationToken.None);
+
+        Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
+        Assert.Equal(WorkflowStatuses.Delivered, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.Equal("cafe01", (await WorkflowAsync(workflow.Id)).HeadSha); // the pin still lands
     }
 }

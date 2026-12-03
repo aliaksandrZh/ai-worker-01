@@ -9,7 +9,7 @@ public sealed class OrchestratorInbound(Orchestrator core) : IEventConsumer
 {
     public Type[] Consumes { get; } =
     [
-        typeof(UserCommand), typeof(ItemClosed),
+        typeof(UserCommand), typeof(ItemClosed), typeof(ReviewAdded),
     ];
 
     public string Name => "OrchestratorInbound";
@@ -18,6 +18,7 @@ public sealed class OrchestratorInbound(Orchestrator core) : IEventConsumer
     {
         UserCommand command => core.HandleUserCommandAsync(command, causationId, ct),
         ItemClosed closed => core.HandleItemClosedAsync(closed, causationId, ct),
+        ReviewAdded review => core.HandleReviewAddedAsync(review, causationId, ct),
         _ => Task.CompletedTask,
     };
 }

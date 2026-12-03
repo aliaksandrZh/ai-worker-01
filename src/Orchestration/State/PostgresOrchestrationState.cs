@@ -103,6 +103,17 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             },
             MapWorkflow, ct);
 
+    public Task<WorkflowRow?> FindWorkflowByPrNumberAsync(string owner, string repo, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
+        QueryOptionalAsync(uow,
+            $"SELECT {WorkflowColumns} FROM orch_workflow WHERE owner = @owner AND repo = @repo AND head_pr_number = @pr",
+            p =>
+            {
+                p.AddWithValue("owner", owner);
+                p.AddWithValue("repo", repo);
+                p.AddWithValue("pr", prNumber);
+            },
+            MapWorkflow, ct);
+
     public Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
         QueryRequiredAsync(uow, $"""
             INSERT INTO orch_workflow (owner, repo, item_number, status)

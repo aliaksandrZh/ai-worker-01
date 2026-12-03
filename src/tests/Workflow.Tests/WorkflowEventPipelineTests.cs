@@ -228,9 +228,200 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
 
     private async Task<int> ProcessedUserCommandCountAsync()
     {
+        return await ProcessedEventCountAsync("UserCommand");
+    }
+
+    private async Task<int> ProcessedEventCountAsync(string type)
+    {
         await using var command = _fx.DataSource.CreateCommand(
-            "SELECT COUNT(*) FROM events WHERE type = 'UserCommand' AND processed_at IS NOT NULL");
+            $"SELECT COUNT(*) FROM events WHERE type = '{type}' AND processed_at IS NOT NULL");
         return (int)(long)(await command.ExecuteScalarAsync())!;
+    }
+
+    // ---- review wake (T5): the real consumer loop, both branches ----------------------
+
+    [Fact]
+    public async Task A_review_on_the_linked_pr_of_an_idle_delivered_workflow_wakes_the_worker()
+    {
+        const long itemNumber = 201;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
+        var scheduled = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 1,
+            "one RunScheduled event",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+
+        // the run delivers: git facts pin the revision, the Publisher announces the real PR
+        await log.AppendAsync(new RunCompleted
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
+            RunId = Assert.Single(scheduled).RunId, Branch = "ai/1", CommitSha = "c0ffee",
+        }, CancellationToken.None);
+        // the runs and agent consumers race on the issue stream: the PR announcement may
+        // only land after the run's git facts are recorded (a late completion delivers
+        // nothing), so the test waits for the pinned revision first
+        await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                var workflow = (await state.FindWorkflowAsync(
+                    new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None))!;
+                return workflow.HeadSha;
+            },
+            headSha => headSha == "c0ffee",
+            "the completed run's git facts to be recorded",
+            headSha => $"head sha: {headSha}",
+            WaitTimeout);
+        await log.AppendAsync(new PrPublished
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber, PrNumber = 28,
+        }, CancellationToken.None);
+        await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                var workflow = (await state.FindWorkflowAsync(
+                    new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None))!;
+                return workflow.Status;
+            },
+            status => status == WorkflowStatuses.Delivered,
+            "the Workflow to become delivered",
+            status => $"status: {status}",
+            WaitTimeout);
+
+        // a review on the linked PR arrives while the worker is idle → one new Run
+        await log.AppendAsync(new ReviewAdded
+        {
+            Owner = "workflow-tests", Repo = "fixture", PrNumber = 28,
+            ReviewId = 900, Author = "reviewer", Verdict = "CHANGES_REQUESTED",
+            Body = "fix the naming", EventId = "review:900",
+        }, CancellationToken.None);
+
+        var wakes = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 2,
+            "the review wake to schedule a second Run",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+
+        var woken = wakes[1];
+        Assert.Equal(28, woken.Input.PrNumber); // the linked PR
+        Assert.Equal("c0ffee", woken.Input.ReviewHeadSha); // the pinned revision
+        Assert.Equal("ai/1", woken.Input.AgentBranch); // the resumed branch
+        Assert.Equal(itemNumber, woken.Input.ItemNumber);
+        Assert.Contains("fix the naming", woken.Input.Command);
+
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var workflow = await state.FindWorkflowAsync(
+            new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
+        Assert.Equal(WorkflowStatuses.Working, workflow!.Status);
+    }
+
+    [Fact]
+    public async Task A_review_while_a_run_is_active_and_a_redelivered_review_schedule_nothing()
+    {
+        const long itemNumber = 202;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        await log.AppendAsync(Command(itemNumber, commentId: 1), CancellationToken.None);
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 1,
+            "one RunScheduled event",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+        await log.AppendAsync(new RunCompleted
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
+            RunId = 1, Branch = "ai/1", CommitSha = "c0ffee",
+        }, CancellationToken.None);
+        await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                var workflow = (await state.FindWorkflowAsync(
+                    new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None))!;
+                return workflow.HeadSha;
+            },
+            headSha => headSha == "c0ffee",
+            "the completed run's git facts to be recorded",
+            headSha => $"head sha: {headSha}",
+            WaitTimeout);
+        await log.AppendAsync(new PrPublished
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber, PrNumber = 28,
+        }, CancellationToken.None);
+        // the PR announcement rides the issue stream, the review the PR stream: the review
+        // may only land once the workflow's linked PR is recorded
+        await EventuallyAsync(
+            async () =>
+            {
+                await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+                var workflow = (await state.FindWorkflowAsync(
+                    new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None))!;
+                return workflow.Status;
+            },
+            status => status == WorkflowStatuses.Delivered,
+            "the Workflow to become delivered",
+            status => $"status: {status}",
+            WaitTimeout);
+
+        // the first review wakes the idle worker
+        await log.AppendAsync(new ReviewAdded
+        {
+            Owner = "workflow-tests", Repo = "fixture", PrNumber = 28,
+            ReviewId = 900, Author = "reviewer", Verdict = "CHANGES_REQUESTED",
+            Body = "fix the naming", EventId = "review:900",
+        }, CancellationToken.None);
+        await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<RunScheduled>().ToArray(),
+            events => events.Length == 2,
+            "the wake run",
+            events => $"RunScheduled count: {events.Length}",
+            WaitTimeout);
+        await EventuallyAsync(
+            () => ProcessedEventCountAsync("ReviewAdded"),
+            count => count >= 1,
+            "the wake review to be acknowledged",
+            count => $"processed ReviewAdded count: {count}",
+            WaitTimeout);
+
+        // the SAME review redelivered — the log's (type, eventId) dedup absorbs it
+        await log.AppendAsync(new ReviewAdded
+        {
+            Owner = "workflow-tests", Repo = "fixture", PrNumber = 28,
+            ReviewId = 900, Author = "reviewer", Verdict = "CHANGES_REQUESTED",
+            Body = "fix the naming", EventId = "review:900",
+        }, CancellationToken.None);
+        // a later review lands while that Run is active — ignored
+        await log.AppendAsync(new ReviewAdded
+        {
+            Owner = "workflow-tests", Repo = "fixture", PrNumber = 28,
+            ReviewId = 901, Author = "reviewer", Verdict = "CHANGES_REQUESTED",
+            Body = "also this", EventId = "review:901",
+        }, CancellationToken.None);
+        await EventuallyAsync(
+            () => ProcessedEventCountAsync("ReviewAdded"),
+            count => count >= 2,
+            "the ignored review to be acknowledged",
+            count => $"processed ReviewAdded count: {count}",
+            WaitTimeout);
+
+        var appended = await _fx.AppendedAsync();
+        Assert.Equal(2, appended.OfType<RunScheduled>().Count());
+
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        var workflow = await state.FindWorkflowAsync(
+            new ItemRef("workflow-tests", "fixture", itemNumber), uow, CancellationToken.None);
+        var runs = await state.ListRunsAsync(workflow!.Id, uow, CancellationToken.None);
+        Assert.Equal(2, runs.Count); // the delivered run + the one wake run, nothing more
+        Assert.NotNull(await state.GetActiveRunAsync(workflow.Id, uow, CancellationToken.None));
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status);
     }
 
     private static UserCommand Command(long itemNumber, long commentId) => new()
