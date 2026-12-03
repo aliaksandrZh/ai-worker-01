@@ -133,7 +133,7 @@ The agent must not call `report_completion` merely because it finished reading o
 
 A handoff that requires a human response (for example, `request_clarification`, `request_decision`, or `report_blocker`) is a different terminal outcome: the agent transfers control and the Run is stopped/settled as waiting for human input. It must not call `report_completion` after such a handoff. Runtime failure, cancellation, and timeout are also not successful `report_completion` outcomes; they are settled by the Run Worker.
 
-A successful `report_completion` settles only the current Run. It does not automatically tell the Orchestrator to start the next development stage or another Run. A subsequent Run requires a new admitted external event or an explicit, validated continuation request if that capability is adopted.
+A successful `report_completion` settles only the current Run. It does not automatically tell the Orchestrator to start the next development stage or another Run. A subsequent primary Lifecycle Agent Run is started only in response to a newly admitted external event; the agent has no operation to request a follow-up Run.
 
 ### Proposed guidance for splitting work across Runs
 
@@ -145,8 +145,7 @@ A new Run may be appropriate:
 
 - when work is handed off and must wait for a human response or decision;
 - for a separate, independently executable delivery task;
-- when continuing in a clean execution context is preferable;
-- when the Lifecycle Agent explicitly requests a follow-up Run.
+- when a separate externally-triggered execution is needed for a delivery ticket or another unit of work. For focused work that only needs an independent context, the Lifecycle Agent can use a sub-agent instead of requesting another primary Run.
 
 The agent should not split work solely because one Skill ends and another begins. Sub-agents are the preferred first option for focused independent analysis within a Run; a new primary Run is appropriate when a separate execution boundary is actually needed.
 
@@ -159,7 +158,7 @@ The agent should not split work solely because one Skill ends and another begins
 - For a configured event on a Child Issue, use the parent Work Item reference carried by GithubSync to associate the event with the parent Workflow and emit the event for that Workflow. This is only event correlation/routing: the Orchestrator does not inspect parent/sub-issue graphs or issue dependencies, determine whether a Child Issue is blocked or unblocked, calculate the frontier, or choose a Child Issue for implementation. Closing a Child Issue emits an event for the parent Workflow; it does not close that Workflow.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
-- Validate the Lifecycle Agent's runtime communication operations (completion, handoff, continuation) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
+- Validate the Lifecycle Agent's runtime communication operations (completion and handoff) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
 - Publish control-plane-originated changes and notifications through Publisher where applicable. Agent-initiated Work Tracker operations in V1 are performed directly by the agent through `gh`, not proxied by the Orchestrator.
 
 ### Orchestrator responsibilities proposed for removal
@@ -170,7 +169,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Hard-coded branching from review/testing outcomes into the next development stage.
 - Board-column transitions that directly select a particular development stage.
 
-In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and the minimum required GitHub permissions. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, continuation requests, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
+In V1, the Lifecycle Agent is allowed to perform GitHub Work Tracker reads and writes directly through the `gh` CLI, using credentials scoped to the configured repositories and the minimum required GitHub permissions. These calls do not pass through the Publisher. The agent still cannot access PostgreSQL or the EventLog directly: completion, handoff, and other runtime interactions use the project's typed communication boundary. The control plane continues to own execution state, event admission, authorization of incoming triggers, concurrency, retries, and cancellation.
 
 ### Trigger events, Run input, and context retrieval
 
@@ -491,19 +490,19 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
 8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Workflow, including when it contains multiple Work Items. Events for any Work Item in that Workflow are durably retained as pending triggers and considered after the active Run settles.
 9. **Child Issue event routing:** configured events on Child Issues are routed to their parent Workflow using the parent Work Item reference supplied by GithubSync. The Orchestrator only correlates and emits the event for the parent Workflow. It does not inspect blocking dependencies, determine readiness, calculate the `to-tickets` frontier, or select a Child Issue. Closing a Child Issue does not close the parent Workflow.
-10. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
+10. **Primary Run initiation:** only configured external events can initiate a new primary Lifecycle Agent Run. The Lifecycle Agent cannot request a follow-up primary Run. The agent uses sub-agents for delegated work that needs an independent context or parallel execution; these do not create additional primary Runs for the Workflow.
+11. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
 
-1. **Run continuation operation:** decide whether the Lifecycle Agent may explicitly request a follow-up Run in addition to continuation triggered by external events. The recommended operation is a validated `request_followup_run` carrying a reason, objective, and resource references. The agent must not select a profile, Task Type, or Skill for the next Run; execution budgets and limits also remain to be defined.
-3. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
-4. **V2 Work Tracker abstraction:** consider introducing a provider-neutral Work Tracker tool/API layer if GitLab support or stronger centralized write controls justify it. This is not required for V1; V1 uses direct `gh` from the Lifecycle Agent.
-5. **Pending-event policy:** finalize which event types can be coalesced, which must be retained individually, and which invalidate/interrupt a running execution. The examples in §3 are the proposed default.
-6. **Run input schema:** finalize provider-neutral identifiers for root/current Work Items, event references, immutable trigger facts, related PR/ticket references, checkout branch/ref and starting SHA. Avoid embedding full source objects or a preassembled Workflow context.
-7. **Work-item structure:** decide whether the specification lives on the root Issue or as a separate linked artifact; confirm provider-neutral representation of child delivery tickets and blocking dependencies.
-8. **Human handoffs and labels:** define how replies, approvals, and manual actions resume work and which next-action label applies. Retain the rule that exactly one current next-action label may be present.
-9. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require separate acceptance-testing or manual-approval steps.
-10. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially Skill composition and code-review sub-agent use.
+1. **Terminal operation contract:** align `report_completion` and handoff tools. `report_completion` is only for successful completion of the current Run; clarification/blocker/decision handoffs terminate the Run without a subsequent `report_completion`. Define whether an explicit yielded/continuation outcome is needed.
+2. **V2 Work Tracker abstraction:** consider introducing a provider-neutral Work Tracker tool/API layer if GitLab support or stronger centralized write controls justify it. This is not required for V1; V1 uses direct `gh` from the Lifecycle Agent.
+3. **Pending-event policy:** finalize which event types can be coalesced, which must be retained individually, and which invalidate/interrupt a running execution. The examples in §3 are the proposed default.
+4. **Run input schema:** finalize provider-neutral identifiers for root/current Work Items, event references, immutable trigger facts, related PR/ticket references, checkout branch/ref and starting SHA. Avoid embedding full source objects or a preassembled Workflow context.
+5. **Work-item structure:** decide whether the specification lives on the root Issue or as a separate linked artifact; confirm provider-neutral representation of child delivery tickets and blocking dependencies.
+6. **Human handoffs and labels:** define how replies, approvals, and manual actions resume work and which next-action label applies. Retain the rule that exactly one current next-action label may be present.
+7. **Verification policy:** use implement's TDD, test, and code-review procedure as the default; decide whether any projects require separate acceptance-testing or manual-approval steps.
+8. **Skill adaptation and cost:** decide which upstream Skills are included unchanged and which need a Pi-specific adaptation, especially Skill composition and code-review sub-agent use.
 
 ## 11. Scope
 
