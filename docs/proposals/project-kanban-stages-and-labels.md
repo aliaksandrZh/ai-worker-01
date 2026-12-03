@@ -353,7 +353,6 @@ Configuration should declare **which external events wake the agent**, for examp
 
 - A new work item is created in a configured repository or project.
 - An authorized user posts a supported command or replies to an outstanding question.
-- A configured label or Project Board field changes.
 - A Child Issue is closed; its own closure is handled and the parent Workflow is also notified.
 - A linked PR is updated or receives a review.
 
@@ -372,7 +371,7 @@ Illustrative distinction:
 
 The current auto_plan / auto_code / auto_fix / auto_review configuration is stage routing, not just event subscription. Under this proposal those direct stage mappings are removed or replaced with wake-up conditions.
 
-Trigger authorization must remain explicit. User commands already carry the Poller's resolved author permission. The current item snapshot exposes the full label set, but does not by itself identify who changed a label; label-based actions that require actor authorization need a reliable actor source.
+Trigger authorization must remain explicit. User commands already carry the Poller's resolved author permission. Ordinary label changes are not wake-up triggers. Labels remain work-state metadata, not commands.
 
 ## 7. Work Tracker and Project Board
 
