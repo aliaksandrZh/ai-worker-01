@@ -153,7 +153,7 @@ The agent should not split work solely because one Skill ends and another begins
 - Validate that an incoming event is eligible for the relevant work item.
 - Enforce author permissions and other authorization rules.
 - Deduplicate events and agent actions.
-- Enforce execution limits and prevent conflicting Runs for the same work item.
+- Enforce execution limits and prevent conflicting Runs within the same Workflow.
 - Schedule, stop, retry, and time out Runs.
 - Persist execution state and correlate events with Workflow, Task, and Run identifiers.
 - Validate the Lifecycle Agent's runtime communication operations (completion, handoff, continuation) against a fixed tool contract. GitHub Work Tracker commands issued through `gh` are not individually mediated by the Orchestrator in V1; their authority is bounded by the credential's repository permissions and the agent's operating instructions.
@@ -199,19 +199,17 @@ The exact JSON schema and the read mechanism for event details remain to be desi
 
 The EventLog provides at-least-once delivery. Its event-ID deduplication prevents the same detected source event from being appended more than once, but it does not by itself guarantee that replaying an admitted event cannot create a second Run. Run scheduling therefore needs its own idempotency boundary: persist the source event-to-scheduled-Run relationship atomically with the scheduling state, and enforce uniqueness so redelivery returns the existing result rather than creating another Run.
 
-Initially, allow no more than one active Lifecycle Agent Run per Work Item. Do not hold an EventLog delivery claim open for the entire duration of an agent Run. When an event arrives during an active Run, persist it as a pending trigger and acknowledge the EventLog delivery after that persistence commits. Once the active Run settles, the Orchestrator evaluates the pending triggers and, if agent work is still required, schedules one subsequent Run with the relevant event references.
+Initially, allow no more than one active Lifecycle Agent Run per Workflow, even when that Workflow contains multiple Work Items. Do not hold an EventLog delivery claim open for the entire duration of an agent Run. When a configured trigger event arrives for any Work Item in a Workflow that already has an active Run, persist it as a pending trigger for that Workflow and acknowledge the EventLog delivery after that persistence commits. Once the active Run settles, the Orchestrator evaluates the pending triggers and, if agent work is still required, schedules one subsequent Run for that Workflow with the relevant event references.
 
-Examples of event handling:
+Examples of configured trigger events received during an active Run:
 
-| Event received during an active Run | Recommended handling |
+| Event | Recommended handling |
 |---|---|
-| One or more new Issue comments | Persist each event; combine compatible comments into one pending trigger batch. Preserve event IDs/order; the next Run reads the current discussion and decides what changed. |
-| Issue title/body/labels or Project Board state changes | Preserve event IDs but coalesce repeated state snapshots to the latest state where intermediate states have no independent meaning. |
-| A new review is submitted while another event-related Run is active | Preserve the review reference and process it in a subsequent Run; do not start a parallel Run for the same Work Item. |
-| A new PR head commit arrives while a review Run is reviewing an older pinned SHA | Mark the old review execution as potentially superseded; stop/reconcile it and schedule review against the new pinned SHA after the old Run is settled. |
-| Work Item is cancelled or closed | Treat as a control event: stop the active Run and prevent pending triggers from scheduling further work for the cancelled/closed Workflow. |
+| An authorized user replies to an outstanding clarification question | Persist the event; process the reply in a subsequent Run after the active Run settles. |
+| A configured label or Project Board field changes | Persist the event; the subsequent Run reads the current Work Item and Board state. |
+| A linked PR is updated or receives a review | Persist the event and its PR reference; process it in a subsequent Run after the active Run settles. |
 
-This is a proposed queueing policy, not a claim that the current implementation already has a pending-trigger store or superseded-Run handling. The precise event classes, coalescing rules, and interruption policy must be finalized before implementation.
+Do not start parallel Runs for different Work Items belonging to the same Workflow. This is a proposed queueing policy, not a claim that the current implementation already has a pending-trigger store. The exact pending-trigger persistence and scheduling mechanics remain to be designed.
 
 ## 4. Proposed development lifecycle
 
@@ -482,7 +480,7 @@ A provider-neutral Work Tracker adapter may be considered for V2 if GitLab suppo
 5. **Trigger semantics:** external events wake the Lifecycle Agent; they do not map directly to a Skill, stage, Task Type, or primary profile.
 6. **Context ownership:** Run input carries IDs, resource references, trigger references, and necessary immutable event-time facts. The agent retrieves current working context through read tools; Orchestrator does not assemble a full context snapshot.
 7. **Event idempotency:** duplicate source events must not create duplicate Runs. EventLog ingestion deduplication is necessary but not sufficient; orchestration must make source-event admission and Run scheduling idempotent.
-8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Work Item initially. Additional events are durably retained as pending triggers and considered after the active Run settles. Cancellation/closure and explicitly superseding events require control handling.
+8. **Initial concurrency:** allow no more than one active Lifecycle Agent Run per Workflow, including when it contains multiple Work Items. Events for any Work Item in that Workflow are durably retained as pending triggers and considered after the active Run settles.
 9. **V1 GitHub access:** the Lifecycle Agent uses the `gh` CLI directly for GitHub Work Tracker operations, including the reads and writes needed by the selected Skills. The agent receives credentials scoped to the configured repositories and minimum required GitHub permissions. These Work Tracker operations bypass Publisher; the control plane does not proxy each agent-issued GitHub command. The GitHub issue-tracker instruction from Matt Pocock's Skills repository is the initial operating guide, adapted to the target repository. Repository safety checks are mandatory. A provider-neutral Work Tracker layer is a possible V2 enhancement, not part of V1.
 
 ## 10. Design decisions still to finalize
