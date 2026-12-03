@@ -217,7 +217,7 @@ Trigger {
 
 `Type` uses the existing event vocabulary (`user_command`, `user_decision`, `item_changed` (for a configured new-Issue trigger), `item_closed`, `pr_updated`, or `review_added`); it is not a new Skill/stage name.
 
-Do not add `rootWorkItem`, `currentWorkItem`, `relatedResources`, a full Issue/comment snapshot, or a preassembled Workflow context. The Workflow already identifies one GitHub Issue. The agent retrieves its current title, body, labels, comments, child Issues, blocking relationships, PR details, repository documentation, and source code through `gh` and the normal repository tools.
+Do not add `rootWorkItem`, `currentWorkItem`, `relatedResources`, a full Issue/comment snapshot, or a preassembled Workflow context. `WorkflowId` and `RunId` remain control-plane/Run Worker correlation metadata; the per-Run credential already binds callbacks to the active Run, so these IDs do not need to be part of the agent's working input. The Workflow already identifies one GitHub Issue. The agent retrieves its current title, body, labels, comments, child Issues, blocking relationships, PR details, repository documentation, and source code through `gh` and the normal repository tools.
 
 The Run Worker must preserve the existing human-resume behavior: after a handoff, the next Run starts in a new container and restores the **same persisted Pi session**. Session restoration is a Run Worker provisioning responsibility; it is not a new agent-facing context object and must not be reduced to an optional optimization. The Run input continues to carry the Issue, trigger, and checkout pointers needed to provision that container.
 
