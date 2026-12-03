@@ -42,8 +42,9 @@ _Avoid_: pause, parking
 ### Commands
 
 **Command**:
-An authorized `@bot` comment directive from a User. The only things that wake the
-worker. Exactly three: `/start`, `/stop`, `/resume`.
+An authorized `@bot` comment directive from a User. Commands — together with the
+**Review wake** — are the only things that wake the worker. Exactly three: `/start`,
+`/stop`, `/resume`.
 _Avoid_: slash command (grammar detail), hook, trigger word
 
 **/start**:
@@ -59,6 +60,12 @@ _Avoid_: cancel command, kill
 Releases a `waiting_for_human` Workflow; its trailing text is the User's reply and
 reaches the worker as part of the new Run.
 _Avoid_: continue, answer
+
+**Review wake**:
+A review left on the linked PR waking an idle Workflow (status not `working`, no
+active Run) as a resume-like Run pinned to the PR and its revision. While a Run is
+active, reviews are ignored — feedback arrives through `/resume`.
+_Avoid_: review trigger, feedback loop
 
 ### Worker
 

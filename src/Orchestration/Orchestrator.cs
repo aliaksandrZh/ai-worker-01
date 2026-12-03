@@ -52,7 +52,7 @@ public sealed class Orchestrator(
                 {
                     logger.LogInformation("command admitted: /start on {item} by {author}",
                         workflow.Item.Key, cmd.Author);
-                    await StartRunAsync(workflow, "start", cmd.Text, resume: false, uow, ct);
+                    await StartRunAsync(workflow, "start", cmd.Text, resume: false, clearOverlay: false, uow, ct);
                 }
                 break;
 
@@ -79,7 +79,7 @@ public sealed class Orchestrator(
                 {
                     logger.LogInformation("command admitted: /resume on {item} by {author}",
                         workflow.Item.Key, cmd.Author);
-                    await StartRunAsync(workflow, "resume", cmd.Text, resume: true, uow, ct);
+                    await StartRunAsync(workflow, "resume", cmd.Text, resume: true, clearOverlay: true, uow, ct);
                 }
                 break;
 
@@ -91,6 +91,43 @@ public sealed class Orchestrator(
 
         await uow.Events.CommitAsync(ct);
     }
+
+    /// <summary>
+    /// Review feedback wakes an idle worker (proposal §4 wake rules): a review on the
+    /// linked PR schedules a resume-like Run — the agent branch, the pinned revision and
+    /// the persisted session continue — only when the Workflow is idle (status not
+    /// `working`, no active Run). While a Run is active the review is ignored: feedback
+    /// goes through `@bot /resume`, as the escalation comments instruct. A redelivered
+    /// review cannot create a second Run: the log's (type, eventId) index drops a
+    /// re-detected identical review, and a redelivered wake finds the Workflow `working`.
+    /// </summary>
+    public async Task HandleReviewAddedAsync(ReviewAdded evt, long causationId, CancellationToken ct)
+    {
+        await using var uow = await state.Factory.BeginAsync(causationId, ct);
+        var workflow = await state.FindWorkflowByPrNumberAsync(evt.Owner, evt.Repo, evt.PrNumber, uow, ct);
+
+        if (workflow is null
+            || workflow.Status is WorkflowStatuses.Working
+            || await state.GetActiveRunAsync(workflow.Id, uow, ct) is not null)
+        {
+            logger.LogInformation("review {review} on {owner}/{repo}#{pr} does not wake the worker: no idle workflow",
+                evt.ReviewId, evt.Owner, evt.Repo, evt.PrNumber);
+        }
+        else
+        {
+            logger.LogInformation("review {review} on {owner}/{repo}#{pr} wakes workflow {workflow}",
+                evt.ReviewId, evt.Owner, evt.Repo, evt.PrNumber, workflow.Id);
+            await StartRunAsync(workflow, "review", ReviewFeedback(evt), resume: true,
+                clearOverlay: workflow.Status is WorkflowStatuses.WaitingForHuman, uow, ct);
+        }
+
+        await uow.Events.CommitAsync(ct);
+    }
+
+    /// <summary>The wake fact a review Run reads: the review's feedback text, with the
+    /// verdict standing in for a bodyless review.</summary>
+    private static string ReviewFeedback(ReviewAdded evt) =>
+        $"review feedback on PR {evt.PrNumber}: {(string.IsNullOrWhiteSpace(evt.Body) ? evt.Verdict : evt.Body)}";
 
     // ---- run lifecycle ---------------------------------------------------------
 
@@ -379,12 +416,12 @@ public sealed class Orchestrator(
     /// <summary>
     /// New commits on the PR pin the revision a review-feedback Run reviews: the head sha
     /// becomes the Workflow's review pin (the review head pin, GLOSSARY "Workflow status").
-    /// themselves never wake the worker — they are the worker's own doing.
+    /// Pushes themselves never wake the worker — they are the worker's own doing.
     /// </summary>
     public async Task HandlePrUpdatedAsync(PrUpdated evt, long causationId, CancellationToken ct)
     {
         await using var uow = await state.Factory.BeginAsync(causationId, ct);
-        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.PrNumber), uow, ct);
+        var workflow = await state.FindWorkflowByPrNumberAsync(evt.Owner, evt.Repo, evt.PrNumber, uow, ct);
         if (workflow is not null)
             await state.SetWorkflowPointersAsync(workflow.Id, agentBranch: null, headSha: evt.HeadSha, uow, ct);
 
@@ -402,11 +439,13 @@ public sealed class Orchestrator(
     }
 
     /// <summary>
-    /// Schedules one Run on the Workflow. Commands are the only admission points (the
-    /// one-active-run rule is enforced at /start admission); retries and resumes schedule
-    /// because the previous Run settled or is parked.
+    /// Schedules one Run on the Workflow. Commands and the review wake are the admission
+    /// points (the one-active-run rule is enforced at admission); retries and resumes
+    /// schedule because the previous Run settled or is parked. `clearOverlay` releases the
+    /// awaiting-user overlay label — on a /resume reply, or a review wake arriving while
+    /// the Workflow is waiting_for_human.
     /// </summary>
-    private async Task StartRunAsync(WorkflowRow workflow, string command, string? text, bool resume, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task StartRunAsync(WorkflowRow workflow, string command, string? text, bool resume, bool clearOverlay, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Working, uow, ct);
 
@@ -453,7 +492,7 @@ public sealed class Orchestrator(
             Secrets = SecretsFor(input.Profile),
         }, uow.Events, ct);
 
-        if (resume)
+        if (clearOverlay)
         {
             // the release from waiting_for_human removes the awaiting-user overlay: the
             // status label the handoff overlaid shows again (T2)

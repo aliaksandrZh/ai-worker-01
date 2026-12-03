@@ -33,6 +33,13 @@ public interface IOrchestrationState
     /// <summary>Existing Workflow for the item, without creating one.</summary>
     Task<WorkflowRow?> FindWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
+    /// <summary>
+    /// The Workflow whose head PR is the given pull request — the linked-PR resolution
+    /// for PR-stream events (review_added wakes, pr_updated pins): a PR carries the
+    /// PR's number, while the Workflow row is keyed by its Issue.
+    /// </summary>
+    Task<WorkflowRow?> FindWorkflowByPrNumberAsync(string owner, string repo, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct);
+
     Task<WorkflowRow> GetOrCreateWorkflowAsync(ItemRef item, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     Task<WorkflowRow> GetWorkflowAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
