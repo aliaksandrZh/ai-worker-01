@@ -11,8 +11,8 @@ namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
 /// The route tool adapter (docs/run-worker.md "Communication tool callbacks"): the static
-/// tool→event map against the agents/_runtime/tools.json communication dictionary (the T3
-/// delivery set), typed events on the root
+/// tool→event map against the agents/_runtime/tools.json communication dictionary (the T4
+/// seven-signal set), typed events on the root
 /// item's stream (never Global), and the deterministic-garbage seatbelt.
 /// </summary>
 [Collection("PostgresLog")]
@@ -86,44 +86,18 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         + toolName + "\",\"args\":" + argsJson + "}";
 
     [Fact]
-    public async Task Submit_specs_callback_becomes_SpecsSubmitted_on_the_item_stream()
-    {
-        await RegisterRun();
-        await DeliverToolAsync("submit_specs", """{"specs":"## Implementation spec"}""");
-
-        var submitted = Assert.Single((await _fx.AppendedAsync()).OfType<SpecsSubmitted>());
-        Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey); // the root item's stream, not Global
-        Assert.Equal(2, submitted.WorkflowId);
-        Assert.Equal(7, submitted.RunId);
-        Assert.Equal("## Implementation spec", submitted.Specs);
-    }
-
-    [Fact]
-    public async Task Report_progress_maps_to_the_registered_ProgressReported_with_the_optional_note()
+    public async Task Report_progress_maps_to_the_registered_ProgressReported()
     {
         Assert.Contains(nameof(ProgressReported), EventRegistry.Types.Keys); // in the dictionary
 
         await RegisterRun();
-        await DeliverToolAsync("report_progress",
-            """{"status":"implementing","note":"pushing the branch"}""");
+        await DeliverToolAsync("report_progress", """{"status":"implementing"}""");
 
         var reported = Assert.Single((await _fx.AppendedAsync()).OfType<ProgressReported>());
-        Assert.Equal("implementing", reported.Status);
-        Assert.Equal("pushing the branch", reported.Note);
+        Assert.Equal("implementing", reported.Status); // status only — the note field died (T4)
         Assert.Equal(new ItemRef("o", "r", 1).Key, reported.StreamKey);
         Assert.Equal(2, reported.WorkflowId);
         Assert.Equal(7, reported.RunId);
-    }
-
-    [Fact]
-    public async Task Report_progress_without_a_note_carries_a_null_note()
-    {
-        await RegisterRun();
-        await DeliverToolAsync("report_progress", """{"status":"grilling"}""");
-
-        var reported = Assert.Single((await _fx.AppendedAsync()).OfType<ProgressReported>());
-        Assert.Equal("grilling", reported.Status);
-        Assert.Null(reported.Note);
     }
 
     [Fact]
@@ -147,38 +121,33 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     {
         await RegisterRun();
         await DeliverToolAsync("report_env_issue",
-            """{"description":"docker down","whatIsNeeded":"restart","commentUrl":"https://github.com/o/r/issues/1#issuecomment-9"}""");
+            """{"commentUrl":"https://github.com/o/r/issues/1#issuecomment-9"}""");
 
         var reported = Assert.Single((await _fx.AppendedAsync()).OfType<EnvIssueReported>());
-        Assert.Equal("https://github.com/o/r/issues/1#issuecomment-9", reported.CommentUrl);
-        Assert.Equal("docker down", reported.Description); // the payload fields survive the expansion
+        Assert.Equal("https://github.com/o/r/issues/1#issuecomment-9", reported.CommentUrl); // the only payload field (T4)
     }
 
     [Fact]
-    public async Task An_escalation_without_a_comment_url_maps_to_a_null_one()
+    public async Task A_parameterless_escalation_maps_to_a_null_comment_url()
     {
         await RegisterRun();
-        await DeliverToolAsync("request_decision",
-            """{"issue":"i","context":"c","options":["fixes"]}""");
+        await DeliverToolAsync("request_decision", "{}");
 
         var requested = Assert.Single((await _fx.AppendedAsync()).OfType<ReviewDecisionRequested>());
         Assert.Null(requested.CommentUrl);
-        Assert.Equal("c", requested.Context);
     }
 
     [Theory]
-    [InlineData("submit_specs",
-        """{"specs":"## Implementation spec"}""", nameof(SpecsSubmitted))]
     [InlineData("request_clarification",
-        """{"question":"which env?","context":"staging is ambiguous"}""", nameof(ClarificationRequested))]
+        """{}""", nameof(ClarificationRequested))]
     [InlineData("mcp__communication__report_blocker",
-        """{"description":"d","cause":"c","options":["opt"]}""", nameof(BlockerReported))]
+        """{"commentUrl":"https://github.com/o/r/issues/1#issuecomment-3"}""", nameof(BlockerReported))]
     [InlineData("request_decision",
-        """{"issue":"i","context":"c","options":["fixes"]}""", nameof(ReviewDecisionRequested))]
+        """{}""", nameof(ReviewDecisionRequested))]
     [InlineData("report_env_issue",
-        """{"description":"d","whatIsNeeded":"n"}""", nameof(EnvIssueReported))]
+        """{}""", nameof(EnvIssueReported))]
     [InlineData("report_progress",
-        """{"status":"writing-spec","note":"drafting"}""", nameof(ProgressReported))]
+        """{"status":"writing-spec"}""", nameof(ProgressReported))]
     public async Task Communication_tool_callbacks_translate_to_their_typed_events(
         string toolName, string argsJson, string expectedEventType)
     {
@@ -196,26 +165,29 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Map_covers_the_communication_carrier_of_the_trimmed_tool_catalog()
+    public void Map_covers_exactly_the_seven_communication_tools_of_the_catalog()
     {
-        // the contract: agents/_runtime/tools.json carrier "communication" — the T3 delivery
-        // set (the PR-description carrier removed); all but report_completion ride the map,
-        // report_completion is the Bridge's settle mandate (terminal route)
+        // the contract: agents/_runtime/tools.json — the T4 manifest is exactly seven
+        // communication tools and nothing else (no github-mcp carrier, no read tools);
+        // all but report_completion ride the map, report_completion is the Bridge's settle
+        // mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
         var documented = doc.RootElement.GetProperty("tools").EnumerateObject()
-            .Where(t => t.Value.GetProperty("carrier").GetString() == "communication")
-            .Select(t => t.Name)
+            .Select(t => (Name: t.Name, Carrier: t.Value.GetProperty("carrier").GetString()))
             .ToHashSet();
 
+        Assert.Equal(7, documented.Count);
+        Assert.All(documented, t => Assert.Equal("communication", t.Carrier));
         Assert.Equal(new[]
             {
-                "submit_specs", "request_clarification", "report_blocker", "request_decision",
+                "request_clarification", "report_blocker", "request_decision",
                 "report_env_issue", "report_progress", "report_completion",
                 "report_pr_creation",
-            }.ToHashSet(), documented);
-        Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
+            }.ToHashSet(), documented.Select(t => t.Name).ToHashSet());
+        Assert.Equal(documented.Select(t => t.Name).ToHashSet(),
+            ToolEventMapKeys().Append("report_completion").ToHashSet());
     }
 
     private static IEnumerable<string> ToolEventMapKeys()
@@ -223,7 +195,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         // via the seatbelt: an unknown name is garbage, every mapped name is not
         foreach (var name in new[]
                  {
-                     "submit_specs", "request_clarification", "report_blocker",
+                     "request_clarification", "report_blocker",
                      "request_decision", "report_env_issue", "report_progress",
                      "report_pr_creation",
                  })
@@ -251,10 +223,10 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     public async Task Payload_not_matching_the_contract_shape_fails_the_run()
     {
         await RegisterRun();
-        await DeliverToolAsync("report_blocker", "{\"description\":\"d\"}"); // cause/options missing
+        await DeliverToolAsync("report_progress", "{}"); // the required status is missing
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
-        Assert.Contains("report_blocker", failed.Cause);
+        Assert.Contains("report_progress", failed.Cause);
         Assert.Empty(await _store.LoadUnfinishedAsync());
     }
 

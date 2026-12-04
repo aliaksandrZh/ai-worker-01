@@ -44,15 +44,14 @@ public sealed class OrchestratorRuns(Orchestrator core) : IEventConsumer
 }
 
 /// <summary>Agent tool events + PR pins (the loop's mid-flight signals). The PR-publication
-/// beats died with the Publisher's PR machinery (T3): delivery is run completion's act.</summary>
+/// beats died with the Publisher's PR machinery (T3) and the spec/escalation comment
+/// publication died with the agent-authored content (T4): the signals park, label, and
+/// settle only.</summary>
 public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 {
-    private const string ResumeHint = "\n\nReply with `@bot /resume <answer>`.";
-    private const string ResumeHintWhenRestored = "\n\nReply with `@bot /resume` once restored.";
-
     public Type[] Consumes { get; } =
     [
-        typeof(SpecsSubmitted), typeof(PrCreationReported),
+        typeof(PrCreationReported),
         typeof(ClarificationRequested), typeof(BlockerReported),
         typeof(ReviewDecisionRequested), typeof(EnvIssueReported),
         typeof(ProgressReported),
@@ -63,18 +62,14 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 
     public Task HandleAsync(IEvent evt, int attempt, long causationId, CancellationToken ct) => evt switch
     {
-        SpecsSubmitted specs => core.HandleSpecsSubmittedAsync(specs, causationId, ct),
         PrCreationReported prReported => core.HandlePrCreationReportedAsync(prReported, causationId, ct),
         ProgressReported progress => core.HandleProgressReportedAsync(progress, causationId, ct),
-        // every escalation comment instructs the reply: /resume is the only release
-        ClarificationRequested c => core.HandleEscalationAsync(c,
-            $"clarification needed: {c.Question}{ResumeHint}", causationId, ct),
-        BlockerReported b => core.HandleEscalationAsync(b,
-            $"blocked: {b.Description}\n\n{string.Join('\n', b.Options.Select(o => $"- {o}"))}{ResumeHint}", causationId, ct),
-        ReviewDecisionRequested r => core.HandleEscalationAsync(r,
-            $"decision needed: {r.Issue}\n\n{string.Join('\n', r.Options.Select(o => $"- {o}"))}{ResumeHint}", causationId, ct),
-        EnvIssueReported e => core.HandleEscalationAsync(e,
-            $"environment issue: {e.Description} — needs: {e.WhatIsNeeded}{ResumeHintWhenRestored}", causationId, ct),
+        // the escalation markers publish nothing (T4): the agent's own gh comment is the
+        // user-visible content; /resume is the only release
+        ClarificationRequested c => core.HandleEscalationAsync(c, causationId, ct),
+        BlockerReported b => core.HandleEscalationAsync(b, causationId, ct),
+        ReviewDecisionRequested r => core.HandleEscalationAsync(r, causationId, ct),
+        EnvIssueReported e => core.HandleEscalationAsync(e, causationId, ct),
         PrUpdated updated => core.HandlePrUpdatedAsync(updated, causationId, ct),
         _ => Task.CompletedTask,
     };

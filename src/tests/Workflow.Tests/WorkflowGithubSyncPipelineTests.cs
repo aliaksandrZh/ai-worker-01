@@ -229,9 +229,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             ItemNumber = itemNumber,
             RunId = run.RunId,
             WorkflowId = run.WorkflowId,
-            Description = "A human decision is required",
-            Cause = "The agent cannot continue autonomously",
-            Options = ["Continue", "Change scope"],
         }, CancellationToken.None);
 
         await EventuallyAsync(

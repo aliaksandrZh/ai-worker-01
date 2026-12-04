@@ -60,38 +60,38 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         await _fx.SeedCorrelationAsync(2, 9);
 
         // the read side (IEventReader, Block 3.3b): the aggregation source for one worker run
-        await _store.AppendAsync(new SpecsSubmitted
+        await _store.AppendAsync(new ProgressReported
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
             RunId = 7,
-            Specs = "first",
+            Status = "grilling",
         }, CancellationToken.None);
-        await _store.AppendAsync(new SpecsSubmitted
+        await _store.AppendAsync(new ProgressReported
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
             RunId = 8,
-            Specs = "other run",
+            Status = "writing-spec",
         }, CancellationToken.None);
-        await _store.AppendAsync(new SpecsSubmitted
+        await _store.AppendAsync(new ProgressReported
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
             RunId = 7,
-            Specs = "second",
+            Status = "implementing",
         }, CancellationToken.None);
-        await _store.AppendAsync(new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 8, Status = "implementing", Note = null }, CancellationToken.None);
+        await _store.AppendAsync(new PrCreationReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 8, PrUrl = "https://github.com/o/r/pull/3" }, CancellationToken.None);
 
-        var read = await _store.ReadByRunIdAsync<SpecsSubmitted>(7, CancellationToken.None);
+        var read = await _store.ReadByRunIdAsync<ProgressReported>(7, CancellationToken.None);
 
         Assert.Equal(2, read.Count); // only run 7's events, other runs and types excluded
-        Assert.Equal("first", read[0].Specs);
+        Assert.Equal("grilling", read[0].Status);
         Assert.Equal(7, read[0].RunId);
-        Assert.Equal("second", read[1].Specs); // appended order preserved
+        Assert.Equal("implementing", read[1].Status); // appended order preserved
         Assert.Equal(7, read[1].RunId);
     }
 

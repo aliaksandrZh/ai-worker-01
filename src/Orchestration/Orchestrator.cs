@@ -264,33 +264,12 @@ public sealed class Orchestrator(
 
     // ---- agent tool events -----------------------------------------------------
 
-    public async Task HandleSpecsSubmittedAsync(SpecsSubmitted evt, long causationId, CancellationToken ct)
-    {
-        await using var uow = await state.Factory.BeginAsync(causationId, ct);
-        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
-        if (workflow is not null && evt.RunId is { } runId
-            && await state.GetRunAsync(runId, uow, ct) is { } run
-            && run.WorkflowId == workflow.Id)
-        {
-            await log.AppendAsync(new PublishComment
-            {
-                Owner = evt.Owner,
-                Repo = evt.Repo,
-                EntityNumber = evt.ItemNumber,
-                WorkflowId = workflow.Id,
-                RunId = runId,
-                IdempotencyKey = $"specs:{workflow.Id}:{runId}",
-                Body = evt.Specs,
-            }, uow.Events, ct);
-        }
-        await uow.Events.CommitAsync(ct);
-    }
-
     /// <summary>
     /// report_progress (GLOSSARY "Progress report"): the Status label is set from the fixed
     /// vocabulary — the switch removes the other vocabulary labels, so the issue shows one
-    /// current status — and the note, when present, is published as a short comment. The
-    /// agent never invents labels: an unknown status is logged and dropped, never published.
+    /// current status. The label is the whole visible contract: notes are ordinary comments
+    /// the agent posts itself (T4). The agent never invents labels: an unknown status is
+    /// logged and dropped, never published.
     /// </summary>
     public async Task HandleProgressReportedAsync(ProgressReported evt, long causationId, CancellationToken ct)
     {
@@ -314,18 +293,6 @@ public sealed class Orchestrator(
 
                 await LabelAsync(evt.Owner, evt.Repo, evt.ItemNumber, workflow.Id, evt.RunId,
                     $"label:{workflow.Id}:{evt.RunId}:add:{evt.Status}", evt.Status, remove: false, uow, ct);
-
-                if (evt.Note is { } note)
-                    await log.AppendAsync(new PublishComment
-                    {
-                        Owner = evt.Owner,
-                        Repo = evt.Repo,
-                        EntityNumber = evt.ItemNumber,
-                        WorkflowId = workflow.Id,
-                        RunId = evt.RunId,
-                        IdempotencyKey = $"progress:{workflow.Id}:{evt.RunId}:{Sha256(note)}",
-                        Body = note,
-                    }, uow.Events, ct);
             }
         }
 
@@ -335,8 +302,10 @@ public sealed class Orchestrator(
     /// <summary>
     /// Escalations park the Workflow and stop the waiting Run: clarification, decision,
     /// blocker or environment issue — the user replies with /resume (GLOSSARY "Handoff").
+    /// They publish NOTHING (T4): the agent's own gh comment is the user-visible content,
+    /// the marker is a pure park signal (its commentUrl is recorded on the event only).
     /// </summary>
-    public async Task HandleEscalationAsync(IEvent evt, string body, long causationId, CancellationToken ct)
+    public async Task HandleEscalationAsync(IEvent evt, long causationId, CancellationToken ct)
     {
         await using var uow = await state.Factory.BeginAsync(causationId, ct);
         var (item, runId) = evt switch
@@ -355,8 +324,6 @@ public sealed class Orchestrator(
 
             if (runId is > 0)
                 await RequestStopAsync(runId.Value, workflow, uow, ct);
-
-            await NotifyAsync(workflow, body, uow, ct, evt as RootEvent);
         }
 
         await uow.Events.CommitAsync(ct);

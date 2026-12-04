@@ -1,25 +1,15 @@
 namespace PiAgent.Events;
 
 /// <summary>events.md "Agent tool events" — every communication tool call produces exactly one event
-/// (the trimmed worker-loop set, T3).</summary>
-
-/// <summary>submit_specs → the implementation spec is published as an issue comment.</summary>
-public sealed record SpecsSubmitted : RepositoryEvent
-{
-    public required long ItemNumber { get; init; }
-    public required string Specs { get; init; }
-
-    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
-}
+/// (the seven-signal set, T4 — the agent's own gh comment is the user-visible content; the
+/// signals carry no payload prose).</summary>
 
 /// <summary>request_clarification → waiting_for_human; the @bot /resume reply starts the next Run.
-/// CommentUrl (T1 expand phase, optional) points at the comment the agent posted itself
-/// before calling — recorded, no consumer yet.</summary>
+/// CommentUrl (optional) points at the comment the agent posted itself before calling —
+/// recorded, no consumer yet.</summary>
 public sealed record ClarificationRequested : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
-    public required string Question { get; init; }
-    public required string? Context { get; init; }
     public string? CommentUrl { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
@@ -29,9 +19,6 @@ public sealed record ClarificationRequested : RepositoryEvent
 public sealed record BlockerReported : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
-    public required string Description { get; init; }
-    public required string Cause { get; init; }
-    public required IReadOnlyList<string> Options { get; init; }
     public string? CommentUrl { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
@@ -41,9 +28,6 @@ public sealed record BlockerReported : RepositoryEvent
 public sealed record ReviewDecisionRequested : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
-    public required string Issue { get; init; }
-    public required string Context { get; init; }
-    public required IReadOnlyList<string> Options { get; init; }
     public string? CommentUrl { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
@@ -53,22 +37,20 @@ public sealed record ReviewDecisionRequested : RepositoryEvent
 public sealed record EnvIssueReported : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
-    public required string Description { get; init; }
-    public required string WhatIsNeeded { get; init; }
     public string? CommentUrl { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
 /// <summary>
-/// report_progress → the Orchestrator sets the Status label from the fixed vocabulary and
-/// publishes the note (when present) as a short comment (GLOSSARY "Progress report").
+/// report_progress → the Orchestrator sets the Status label from the fixed vocabulary
+/// (GLOSSARY "Progress report"); the label is the whole visible contract — notes are
+/// ordinary comments the agent posts itself (T4).
 /// </summary>
 public sealed record ProgressReported : RepositoryEvent
 {
     public required long ItemNumber { get; init; }
     public required string Status { get; init; }
-    public required string? Note { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
@@ -95,44 +77,11 @@ public sealed record PrCreationReported : RepositoryEvent
 // Run context and appends the typed event to the root item's stream. Required members
 // make a form that does not match the contract shape deterministic garbage at the seatbelt.
 
-/// <summary>submit_specs args (docs/flows tools.md signature).</summary>
-public sealed record SpecsPayload
+/// <summary>The escalation markers' args: the URL of the comment the agent posted itself
+/// before calling (optional — the comment is the user-visible content; the marker only
+/// parks).</summary>
+public sealed record EscalationPayload
 {
-    public required string Specs { get; init; }
-}
-
-/// <summary>request_clarification args (the question form; commentUrl = the comment the
-/// agent posted itself before calling, optional).</summary>
-public sealed record ClarificationPayload
-{
-    public required string Question { get; init; }
-    public string? Context { get; init; }
-    public string? CommentUrl { get; init; }
-}
-
-/// <summary>report_blocker args (what happened + causes + options).</summary>
-public sealed record BlockerPayload
-{
-    public required string Description { get; init; }
-    public required string Cause { get; init; }
-    public required IReadOnlyList<string> Options { get; init; }
-    public string? CommentUrl { get; init; }
-}
-
-/// <summary>request_decision args (issue + context + options).</summary>
-public sealed record DecisionPayload
-{
-    public required string Issue { get; init; }
-    public required string Context { get; init; }
-    public required IReadOnlyList<string> Options { get; init; }
-    public string? CommentUrl { get; init; }
-}
-
-/// <summary>report_env_issue args.</summary>
-public sealed record EnvIssuePayload
-{
-    public required string Description { get; init; }
-    public required string WhatIsNeeded { get; init; }
     public string? CommentUrl { get; init; }
 }
 
@@ -142,9 +91,8 @@ public sealed record PrCreationPayload
     public required string PrUrl { get; init; }
 }
 
-/// <summary>report_progress args (status from the fixed label vocabulary, optional note).</summary>
+/// <summary>report_progress args (status from the fixed label vocabulary).</summary>
 public sealed record ProgressPayload
 {
     public required string Status { get; init; }
-    public string? Note { get; init; }
 }
