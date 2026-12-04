@@ -20,7 +20,7 @@
   "max_log_size": "50MiB",
   "max_artifact_size": "256KiB",
   "profile_secrets": {
-    "azh-worker": ["github-write-pat.txt"],
+    "azh-worker": ["github-write-pat.txt", "auth.json"],
     "stub": []
   },
   "profile_resume_session": {

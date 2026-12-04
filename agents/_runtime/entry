@@ -33,6 +33,14 @@ if [ -n "${GIT_CLONE_TOKEN_FILE:-}" ] && [ -f "${GIT_CLONE_TOKEN_FILE}" ]; then
   token="$(tr -d '\r' < "${GIT_CLONE_TOKEN_FILE}" | head -n1)"
 fi
 
+# The LLM-provider credential travels as a profile secret: the host-managed auth.json is bound
+# read-only at /run/secrets/auth.json, while pi reads its credentials at
+# PI_CODING_AGENT_DIR/auth.json — link the mounted file into the profile (never a copy: the
+# secret stays in the mount, and no profile ships a baked auth.json this would hide).
+if [ -f /run/secrets/auth.json ] && [ ! -e /opt/pi-agent/profile/auth.json ]; then
+  ln -s /run/secrets/auth.json /opt/pi-agent/profile/auth.json
+fi
+
 # clone_mode none: no clone prelude at all — the agent runs in an empty workspace without
 # credentials (the stub: it proves the pipeline, it does not read the repository).
 if [ "${clone_mode}" = "none" ]; then
