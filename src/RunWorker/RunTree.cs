@@ -15,9 +15,18 @@ public static class RunTree
 {
     public const string WorkspaceDirName = "workspace";
 
+    /// <summary>
+    /// The tree directory key (ADR-0009): the Run GUID when the input carries one, the
+    /// numeric run id for legacy (pre-guid) rows. A numeric id is only unique per event-log
+    /// era while the tree outlives eras — the GUID restores global uniqueness (issue #71:
+    /// a fresh-era run remapped provisioning onto a previous era's run tree).
+    /// </summary>
+    public static string DirName(long runId, RunInput input) =>
+        input.RunGuid is { } guid ? $"run-{guid}" : $"run-{runId}";
+
     public static string Ensure(string root, long runId, long containerUserId, RunInput input)
     {
-        var runDir = Path.Combine(root, $"run-{runId}");
+        var runDir = Path.Combine(root, DirName(runId, input));
         var workspace = Path.Combine(runDir, WorkspaceDirName);
         Directory.CreateDirectory(workspace);
         var logs = Directory.CreateDirectory(Path.Combine(runDir, "logs"));

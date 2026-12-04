@@ -46,7 +46,11 @@ public sealed class RunWorkerConsumer(
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
         var runOptions = options.Value;
-        var runDir = RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
+        // the provisioning key (ADR-0009): the Run GUID when the input carries one, the
+        // numeric run id for legacy rows — the tree dir, the binds and the container name
+        // must all derive from this one value
+        var runKey = scheduled.Input.RunGuid ?? runId.ToString();
+        RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
 
         // profile secrets (docs/run-worker.md invariant 5 — provisioning is internal):
         // the host-managed files bind read-only at /run/secrets/<name>; a name that does not
@@ -78,7 +82,7 @@ public sealed class RunWorkerConsumer(
         }
 
         var token = Guid.NewGuid().ToString("N");
-        var containerName = $"pi-session-{runId}";
+        var containerName = $"pi-session-{runKey}";
         var entry = new RunEntry(runId, scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId"), scheduled.Input,
             containerName, token, DateTime.UtcNow);
 
@@ -86,7 +90,9 @@ public sealed class RunWorkerConsumer(
         // one input contract — the Bridge renders the prompt from the same input.json
         var env = new List<string>
         {
-            $"PI_RUN_ID={runId}",
+            // the Run GUID (ADR-0009): the Bridge scopes its terminal, tool and heartbeat
+            // eventIds by it — legacy rows keep the numeric id as the Bridge-facing key
+            $"PI_RUN_ID={runKey}",
             // the globally unique pi session id (docs/run-session-id.md): the Bridge opens pi
             // with it and scopes terminal eventIds by it. Rows created before the field existed
             // carry null — the run id keeps them bootable on the legacy, run-id-scoped identity.
@@ -116,10 +122,13 @@ public sealed class RunWorkerConsumer(
             : runOptions.WorkspaceRoot;
 
         // session-continuation (profile's resume_session: continue): the run input names the
-        // previous run — its tree's session directory is mounted so pi reopens the inherited
-        // session by id. The container user is global (RunWorkerOptions), so the previous
-        // tree's chown already made the directory writable for this container.
-        var sessionRunId = scheduled.Input.ResumeRunId ?? scheduled.RunId;
+        // session-home run — its tree's session directory is mounted so pi reopens the
+        // inherited session by id. The home tree's provisioning name travels in the input
+        // (ResumeRunGuid, ADR-0009); a pre-guid home falls back to its numeric name. The
+        // container user is global (RunWorkerOptions), so the home tree's chown already made
+        // the directory writable for this container.
+        var sessionHomeKey = scheduled.Input.ResumeRunGuid ?? scheduled.Input.ResumeRunId?.ToString();
+        var sessionDirName = sessionHomeKey is { } home ? $"run-{home}" : $"run-{runKey}";
 
         var plan = new ContainerPlan(
             Name: containerName,
@@ -127,15 +136,15 @@ public sealed class RunWorkerConsumer(
             Env: [.. env],
             Binds:
             [
-                $"{workspaceHostRoot}/run-{scheduled.RunId}/{RunTree.WorkspaceDirName}:/workspace",
-                $"{workspaceHostRoot}/run-{sessionRunId}/session:/session",
-                $"{workspaceHostRoot}/run-{scheduled.RunId}/logs:/logs",
-                $"{workspaceHostRoot}/run-{scheduled.RunId}/spool:/spool",
+                $"{workspaceHostRoot}/run-{runKey}/{RunTree.WorkspaceDirName}:/workspace",
+                $"{workspaceHostRoot}/{sessionDirName}/session:/session",
+                $"{workspaceHostRoot}/run-{runKey}/logs:/logs",
+                $"{workspaceHostRoot}/run-{runKey}/spool:/spool",
                 // the run input (pointers v2): one file, the Bridge renders the prompt from it
-                $"{workspaceHostRoot}/run-{scheduled.RunId}/input.json:/run/input.json:ro",
+                $"{workspaceHostRoot}/run-{runKey}/input.json:/run/input.json:ro",
                 .. secretBinds,
             ],
-            Labels: new Dictionary<string, string> { ["pi.run.id"] = runId.ToString() },
+            Labels: new Dictionary<string, string> { ["pi.run.id"] = runKey },
             Cpus: null,
             MemoryBytes: null,
             Network: runOptions.AgentNetwork);
