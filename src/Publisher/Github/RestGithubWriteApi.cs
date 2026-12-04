@@ -7,8 +7,9 @@ using PiAgent.Platform.GitHub;
 namespace PiAgent.Publisher.Github;
 
 /// <summary>
-/// The production GitHub write adapter: REST for comments/PRs/reviews, GraphQL for
-/// Projects v2 board moves. Failure classification follows docs/publisher.md —
+/// The production GitHub write adapter: REST for comments, PRs and status labels
+/// (docs/publisher.md — the only label writes are the Status vocabulary + the
+/// awaiting-user overlay). Failure classification follows docs/publisher.md —
 /// 5xx/transport/rate-limit are transient; gone/permission/validation are permanent.
 /// </summary>
 public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGithubWriteApi

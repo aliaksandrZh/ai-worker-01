@@ -1,5 +1,10 @@
 # Per-run session IDs
 
+> **Status: completed change record.** The rule below is current; the touch-point snippets
+> in "Before you start" predate the worker model (ADR-0007 — the Task entity and
+> `PlanCommentId` are gone, session continuation via `ResumeRunId` was added since).
+> The live behavior is [orchestrator.md](orchestrator.md) §7.
+
 Give every Run a globally unique pi session id: the Orchestrator generates it when the run row is
 created, the run row persists it, the worker exports it as container env, and the Bridge opens pi
 with `--session-id <id>`. A run created after a DB reset (new id counter, reused run tree on the
