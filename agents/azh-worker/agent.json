@@ -7,6 +7,7 @@
     "report_blocker",
     "report_env_issue",
     "report_progress",
+    "report_pr_creation",
     "submit_specs",
     "submit_pr_description",
     "report_completion",

@@ -12,39 +12,51 @@
     "request_clarification": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Request missing information from the User via the Orchestrator. The flow PARKS until a @bot /resume command resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Request missing information from the User: post the question yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible question, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the question text as before. The flow PARKS until a @bot /resume command resumes it as a NEW Run.",
       "fields": [
         { "name": "question", "type": "string", "required": true },
-        { "name": "context", "type": "string", "required": false }
+        { "name": "context", "type": "string", "required": false },
+        { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "report_blocker": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Report a blocker you cannot resolve independently: cause, context and possible solutions. The flow PARKS until an @bot /resume command resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Report a blocker you cannot resolve independently: cause, context and possible solutions. Post the blocker comment yourself via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
       "fields": [
         { "name": "description", "type": "string", "required": true },
         { "name": "cause", "type": "string", "required": true },
-        { "name": "options", "type": "string[]", "required": true }
+        { "name": "options", "type": "string[]", "required": true },
+        { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "request_decision": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Escalate a decision that cannot be made without user input: issue, context and possible solutions. The flow PARKS until an @bot /resume command resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Escalate a decision that cannot be made without user input: issue, context and possible solutions. Post the decision request yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible request, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
       "fields": [
         { "name": "issue", "type": "string", "required": true },
         { "name": "context", "type": "string", "required": true },
-        { "name": "options", "type": "string[]", "required": true }
+        { "name": "options", "type": "string[]", "required": true },
+        { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "report_env_issue": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Report an environment or access problem blocking test execution: what happened and what is needed. The flow PARKS until an @bot /resume command (after the User restores the environment) resumes it as a NEW Run. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Report an environment or access problem blocking test execution: what happened and what is needed. Post the report yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command (after the User restores the environment) resumes it as a NEW Run.",
       "fields": [
         { "name": "description", "type": "string", "required": true },
-        { "name": "whatIsNeeded", "type": "string", "required": true }
+        { "name": "whatIsNeeded", "type": "string", "required": true },
+        { "name": "commentUrl", "type": "string", "required": false }
+      ]
+    },
+    "report_pr_creation": {
+      "carrier": "communication",
+      "kind": "ack",
+      "description": "Report the Pull Request you created yourself: push the branch, create the PR with your own description via `gh` (including `Closes #<issue>`), then report its URL. The Orchestrator validates the URL against the workflow's repository and records the PR number as the workflow's head PR. This call writes nothing to GitHub — the PR already exists; the URL is the signal.",
+      "fields": [
+        { "name": "prUrl", "type": "string", "required": true }
       ]
     },
     "report_progress": {
