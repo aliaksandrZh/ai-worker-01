@@ -56,6 +56,15 @@ RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       --manifest-arg /opt/pi-agent/profile/agent.json \
       -o /opt/pi-agent/profile/mcp.json
 
+# Agent packages declared in settings.json are BAKED here, so no per-Run pi start reconciles a
+# missing install (a ~16 MB tarball over a cold npm cache in every Run, in every served
+# repository; offline-safe starts). `pi install` with the spec already declared in settings.json
+# is idempotent — it only materializes the npm tree under the profile; the committed settings
+# stay byte-identical. Bump the pin here and in settings.json together: a divergence just falls
+# back to the per-Run network install (pi warns, skips the package, keeps running).
+RUN PI_CODING_AGENT_DIR=/opt/pi-agent/profile PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 \
+    pi install npm:modern-web-guidance@1.0.3
+
 # The token-file path pointer is non-secret configuration only — the token VALUE stays in the
 # host-managed read-only secret file. The worker holds the repo-scoped WRITE PAT, and it serves
 # every GitHub write the worker performs: the branch push goes through the credential helper,
