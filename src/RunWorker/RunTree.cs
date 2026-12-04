@@ -16,13 +16,18 @@ public static class RunTree
     public const string WorkspaceDirName = "workspace";
 
     /// <summary>
-    /// The tree directory key (ADR-0009): the Run GUID when the input carries one, the
-    /// numeric run id for legacy (pre-guid) rows. A numeric id is only unique per event-log
-    /// era while the tree outlives eras — the GUID restores global uniqueness (issue #71:
-    /// a fresh-era run remapped provisioning onto a previous era's run tree).
+    /// The provisioning key (ADR-0009): the Run GUID when the input carries one, the numeric
+    /// run id for legacy (pre-guid) rows. A numeric id is only unique per event-log era
+    /// while the tree outlives eras — the GUID restores global uniqueness (issue #71: a
+    /// fresh-era run remapped provisioning onto a previous era's run tree). The single
+    /// derivation every provisioning identity keys on: tree dir, container, label, PI_RUN_ID.
     /// </summary>
+    public static string ProvisioningKey(long runId, RunInput input) =>
+        input.RunGuid ?? runId.ToString();
+
+    /// <summary>The run tree's directory name for the provisioning key above.</summary>
     public static string DirName(long runId, RunInput input) =>
-        input.RunGuid is { } guid ? $"run-{guid}" : $"run-{runId}";
+        $"run-{ProvisioningKey(runId, input)}";
 
     public static string Ensure(string root, long runId, long containerUserId, RunInput input)
     {

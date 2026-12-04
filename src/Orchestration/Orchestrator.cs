@@ -471,11 +471,18 @@ public sealed class Orchestrator(
             // the mount anchor is the SESSION HOME — the run whose tree holds the session
             // file (the first run of the continuation chain); later hops inherit the pointer,
             // the mount stays fixed (ADR-0009: the anchor's provisioning name travels too)
+            var homeRunId = prev.Input.ResumeRunId ?? prevRunId;
             input = input with
             {
                 SessionId = inherited,
-                ResumeRunId = prev.Input.ResumeRunId ?? prevRunId,
-                ResumeRunGuid = prev.Input.ResumeRunGuid ?? (prev.Input.RunGuid ?? prevRunId.ToString()),
+                ResumeRunId = homeRunId,
+                // the home's provisioning name: a later hop inherits it unchanged; a home
+                // without one falls back to the home run's own name — for a pre-guid
+                // continuation that is the ANCHOR's numeric name, never the predecessor's
+                ResumeRunGuid = prev.Input.ResumeRunGuid
+                    ?? (prev.Input.ResumeRunId is { }
+                        ? homeRunId.ToString()
+                        : (prev.Input.RunGuid ?? homeRunId.ToString())),
             };
         }
         else

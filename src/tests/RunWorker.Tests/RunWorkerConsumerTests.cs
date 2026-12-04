@@ -136,6 +136,20 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_legacy_row_keeps_the_numeric_identity_everywhere()
+    {
+        // pre-guid rows deserialize RunGuid null — the numeric run id stays the provisioning
+        // key (ADR-0009 fallback): tree, container, label and PI_RUN_ID agree on it
+        await StartRunAsync(StubInput());
+
+        var plan = _docker.LastPlan!;
+        Assert.Equal("pi-session-7", plan.Name);
+        Assert.Equal("7", plan.Labels["pi.run.id"]);
+        Assert.Contains("PI_RUN_ID=7", plan.Env);
+        Assert.Contains($"{_workspace}/run-7/workspace:/workspace", plan.Binds);
+    }
+
+    [Fact]
     public async Task A_session_continuation_run_mounts_the_previous_run_trees_session_dir()
     {
         // provisioning must create the previous run tree's session dir before binding it

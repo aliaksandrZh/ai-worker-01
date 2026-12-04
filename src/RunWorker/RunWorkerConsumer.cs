@@ -46,10 +46,11 @@ public sealed class RunWorkerConsumer(
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
         var runOptions = options.Value;
-        // the provisioning key (ADR-0009): the Run GUID when the input carries one, the
-        // numeric run id for legacy rows — the tree dir, the binds and the container name
-        // must all derive from this one value
-        var runKey = scheduled.Input.RunGuid ?? runId.ToString();
+        // the provisioning key (ADR-0009): one derivation in RunTree — the Run GUID when the
+        // input carries one, the numeric run id for legacy rows. The tree dir, the binds,
+        // the container name, the label and PI_RUN_ID all derive from this one value.
+        var runKey = RunTree.ProvisioningKey(runId, scheduled.Input);
+        var runDirName = RunTree.DirName(runId, scheduled.Input);
         RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
 
         // profile secrets (docs/run-worker.md invariant 5 — provisioning is internal):
@@ -136,12 +137,12 @@ public sealed class RunWorkerConsumer(
             Env: [.. env],
             Binds:
             [
-                $"{workspaceHostRoot}/run-{runKey}/{RunTree.WorkspaceDirName}:/workspace",
+                $"{workspaceHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}:/workspace",
                 $"{workspaceHostRoot}/{sessionDirName}/session:/session",
-                $"{workspaceHostRoot}/run-{runKey}/logs:/logs",
-                $"{workspaceHostRoot}/run-{runKey}/spool:/spool",
+                $"{workspaceHostRoot}/{runDirName}/logs:/logs",
+                $"{workspaceHostRoot}/{runDirName}/spool:/spool",
                 // the run input (pointers v2): one file, the Bridge renders the prompt from it
-                $"{workspaceHostRoot}/run-{runKey}/input.json:/run/input.json:ro",
+                $"{workspaceHostRoot}/{runDirName}/input.json:/run/input.json:ro",
                 .. secretBinds,
             ],
             Labels: new Dictionary<string, string> { ["pi.run.id"] = runKey },
