@@ -4,5 +4,8 @@
   "defaultModel": "glm-5.3-flash:cloud",
   "defaultProjectTrust": "never",
   "quietStartup": true,
-  "lastChangelogVersion": "1.6.0"
+  "lastChangelogVersion": "1.6.0",
+  "packages": [
+    "npm:modern-web-guidance@1.0.3"
+  ]
 }
