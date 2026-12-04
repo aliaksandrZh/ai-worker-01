@@ -30,6 +30,27 @@ public sealed class RunTreeTests : IDisposable
     }
 
     [Fact]
+    public void The_tree_is_named_by_the_run_guid()
+    {
+        // ADR-0009: the provisioning key is the Run GUID — a numeric id is only unique per
+        // event-log era, while the tree outlives eras (issue #71's stale-workspace incident)
+        var runDir = RunTree.Ensure(_root, runId: 7, containerUserId: 1000,
+            MinimalInput() with { RunGuid = "5f8a2c1d9e4b4a6f8c3d2e1b0a9f8e7d" });
+
+        Assert.Equal(Path.Combine(_root, "run-5f8a2c1d9e4b4a6f8c3d2e1b0a9f8e7d"), runDir);
+        Assert.True(Directory.Exists(Path.Combine(runDir, "workspace")));
+    }
+
+    [Fact]
+    public void A_legacy_row_without_a_run_guid_falls_back_to_the_numeric_name()
+    {
+        // pre-guid rows deserialize RunGuid null — they keep the legacy run-<numericId> tree
+        var runDir = RunTree.Ensure(_root, runId: 7, containerUserId: 1000, MinimalInput());
+
+        Assert.Equal(Path.Combine(_root, "run-7"), runDir);
+    }
+
+    [Fact]
     public void Reprovisioning_wipes_stale_spool_entries_and_the_terminal_marker()
     {
         var runDir = RunTree.Ensure(_root, runId: 7, containerUserId: 1000, MinimalInput());
