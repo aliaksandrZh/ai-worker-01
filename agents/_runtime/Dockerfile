@@ -7,15 +7,10 @@
 # Non-root posture: the base stays root — each profile layer bakes its profile files, chowns
 # /opt/pi-agent/profile and drops to USER node.
 ARG PI_VERSION=1.6.0
-ARG GH_MCP_VERSION=v2.2.0
-
-# The official GitHub MCP server binary comes from the pinned upstream image (static Go binary
-# at /server/github-mcp-server); the per-agent tool allow-list travels in the generated
-# mcp.json (GITHUB_TOOLS — the server refuses unknown names at startup, fail-closed).
-FROM ghcr.io/github/github-mcp-server:${GH_MCP_VERSION} AS gh-mcp
 
 # Builder: the MCP server and its manifest generator. Both are bundled so profile builds
-# never need node_modules in the final image.
+# never need node_modules in the final image. No GitHub MCP server ships: `gh` is the
+# agent's one GitHub interface (the communication tools ride this bundle's MCP transport).
 FROM node:24-bookworm-slim AS runtime-build
 COPY package.json package-lock.json /build/runtime/
 COPY tools.json /build/runtime/tools.json
@@ -34,7 +29,6 @@ RUN apt-get update \
     && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
     && npm cache clean --force
 
-COPY --from=gh-mcp /server/github-mcp-server /usr/local/bin/github-mcp-server
 COPY --from=runtime-build /build/runtime/dist/mcp /opt/agent-runtime/mcp
 COPY tools.json /opt/agent-runtime/tools.json
 COPY src/bridge/ /opt/agent-runtime/src/bridge/
@@ -46,7 +40,7 @@ WORKDIR /workspace
 # Profile configuration lands at /opt/pi-agent/profile (each profile layer bakes it there);
 # uid 1000 (`node`) is the user the Run Worker chowns the per-Run mounts to.
 RUN mkdir -p /opt/pi-agent/profile \
-    && chmod +x /usr/local/bin/agent-entry /usr/local/bin/github-mcp-server
+    && chmod +x /usr/local/bin/agent-entry
 
 # The baked bridge env contract (the image is the sole source of the runtime configuration;
 # the publication/outcome-mandate flags of the old world are deleted, not muted): the agent

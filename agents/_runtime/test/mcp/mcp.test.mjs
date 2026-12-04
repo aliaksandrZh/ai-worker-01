@@ -54,16 +54,15 @@ const call = (name, args) => ({ jsonrpc: "2.0", id: 3, method: "tools/call", par
 test("registers only the manifest's communication tools; unlisted and unknown names are not registered", () => {
   const dir = tempDir("comm-");
   try {
-    // a worker-loop profile: context tools + 3 of the 8; request_decision is NOT
-    // listed, "stale_tool" is not in the vocabulary at all.
+    // a worker-loop profile: 3 of the 7 signals; request_decision is NOT listed,
+    // "stale_tool" is not in the vocabulary at all.
     const manifest = writeManifest(dir, [
-      "issue_read", "add_issue_comment",          // context (GitHub MCP server's)
-      "report_completion", "submit_specs", "report_blocker",
+      "report_completion", "report_progress", "report_blocker",
       "stale_tool",                               // not in the vocabulary — ignored
     ]);
     const replies = rpc(SRC_SERVER, manifest, [listRequest]);
     const names = replies[0].result.tools.map((t) => t.name);
-    assert.deepEqual(names, ["report_completion", "submit_specs", "report_blocker"]);
+    assert.deepEqual(names, ["report_completion", "report_progress", "report_blocker"]);
     // every registered tool carries description + JSON Schema inputSchema, no internals
     for (const t of replies[0].result.tools) {
       assert.equal(typeof t.description, "string");
@@ -96,17 +95,17 @@ test("initialize answers with the communication-channel server info; notificatio
 
 // ---- payload validation: valid -> success + hint; invalid -> JSON-RPC error naming the field ----
 
-test("valid payload succeeds with the acknowledgment hint (submit_specs)", () => {
+test("valid payload succeeds with the acknowledgment hint (report_progress)", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["submit_specs"]);
+    const manifest = writeManifest(dir, ["report_progress"]);
     const [reply] = rpc(SRC_SERVER, manifest, [
-      call("submit_specs", { specs: "## Implementation spec" }),
+      call("report_progress", { status: "implementing" }),
     ]);
     assert.equal(reply.error, undefined);
     assert.equal(reply.result.content[0].type, "text");
-    assert.match(reply.result.content[0].text, /Recorded: submit_specs/);
-    assert.match(reply.result.content[0].text, /published nothing to GitHub/);
+    assert.match(reply.result.content[0].text, /Recorded: report_progress/);
+    assert.match(reply.result.content[0].text, /signal only/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -115,22 +114,22 @@ test("valid payload succeeds with the acknowledgment hint (submit_specs)", () =>
 test("invalid payload is a JSON-RPC error naming the offending field", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["report_blocker", "report_completion"]);
+    const manifest = writeManifest(dir, ["report_blocker", "report_progress", "report_completion"]);
     const replies = rpc(SRC_SERVER, manifest, [
-      call("report_blocker", { description: "d", cause: "c" }), // options missing
-      call("report_blocker", { description: "d", cause: "c", options: "one" }), // wrong type
+      call("report_blocker", { description: "d" }), // the payload fields died — an unknown key now
+      call("report_progress", { status: "implementing", note: "n" }), // the note died — unknown key
       call("report_completion", { summary: "sneaky payload" }), // parameterless: no arguments accepted
     ]);
     const expectations = [
-      /invalid 'options'/,   // required field missing
-      /invalid 'options'/,   // wrong type (string instead of string[])
-      /'summary'/,           // parameterless: no arguments accepted
+      /Unrecognized key\(s\) in object: 'description'/, // the payload fields died — unknown key
+      /Unrecognized key\(s\) in object: 'note'/,        // the note died — unknown key
+      /'summary'/,             // parameterless: no arguments accepted
     ];
     assert.equal(replies.length, expectations.length);
     expectations.forEach((fragment, i) => {
       assert.equal(replies[i].error?.code, -32602, JSON.stringify(replies[i]));
       assert.match(replies[i].error.message, fragment, `case ${i}`);
-      assert.match(replies[i].error.message, /^report_blocker|^report_completion/);
+      assert.match(replies[i].error.message, /^report_blocker|^report_progress|^report_completion/);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -143,13 +142,8 @@ test("escalation tools hint: parked until a user event resumes a NEW Run; still 
   const dir = tempDir("comm-");
   try {
     const manifest = writeManifest(dir, [...ESCALATION_TOOLS, "report_completion"]);
-    const argsByTool = {
-      request_clarification: { question: "q" },
-      report_blocker: { description: "d", cause: "c", options: ["o"] },
-      request_decision: { issue: "i", context: "c", options: ["o"] },
-      report_env_issue: { description: "d", whatIsNeeded: "n" },
-    };
-    const requests = [...ESCALATION_TOOLS].map((name) => call(name, argsByTool[name]));
+    // the escalation markers are parameterless (plus the optional commentUrl): no payload fields
+    const requests = [...ESCALATION_TOOLS].map((name) => call(name, {}));
     const replies = rpc(SRC_SERVER, manifest, requests);
     for (const reply of replies) {
       assert.equal(reply.error, undefined, JSON.stringify(reply));
@@ -157,6 +151,11 @@ test("escalation tools hint: parked until a user event resumes a NEW Run; still 
       assert.match(text, /NEW Run/, `hint says the flow resumes as a NEW Run: ${text}`);
       assert.match(text, /report_completion/, `hint reminds to end the Run with report_completion: ${text}`);
     }
+    // the optional commentUrl is the one accepted field
+    const [withUrl] = rpc(SRC_SERVER, manifest, [
+      call("request_clarification", { commentUrl: "https://github.com/o/r/issues/1#issuecomment-9" }),
+    ]);
+    assert.equal(withUrl.error, undefined, JSON.stringify(withUrl));
     // and report_completion itself says the run can settle
     const [completion] = rpc(SRC_SERVER, manifest, [call("report_completion", {})]);
     assert.match(completion.result.content[0].text, /run can settle/);
@@ -180,13 +179,12 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 8 bridge-route names of the T3 delivery catalog", () => {
+test("the vocabulary is exactly the 7 signal names of the T4 catalog", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
       "report_completion", "report_progress", "request_clarification", "report_blocker",
-      "request_decision", "report_env_issue", "submit_specs",
-      "report_pr_creation",
+      "request_decision", "report_env_issue", "report_pr_creation",
     ].sort(),
   );
   assert.equal(ESCALATION_TOOLS.size, 4);
@@ -194,36 +192,26 @@ test("the vocabulary is exactly the 8 bridge-route names of the T3 delivery cata
 
 // ---- mcp.json generator ----
 
-test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs the bundle with the manifest", () => {
+test("generator: the communication entry runs the bundle with the manifest; no github server (T4)", () => {
   const json = generateMcpJson({
     name: "azh-worker",
-    tools: ["issue_read", "pull_request_read", "report_completion", "add_issue_comment", "report_blocker"],
+    tools: ["report_completion", "report_progress", "report_pr_creation"],
   }, { bundle: "/opt/x/dist/mcp/server.mjs", manifestArg: "/opt/x/agent.json" });
-  assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,pull_request_read,add_issue_comment");
   assert.deepEqual(json.mcpServers.communication.args, ["/opt/x/dist/mcp/server.mjs", "/opt/x/agent.json"]);
   assert.equal(json.mcpServers.communication.command, "node");
-});
-
-test("generator: token-file path pointer is per-agent (the profile build bakes the path, ticket 08)", () => {
-  const json = generateMcpJson({ name: "custom", tools: ["issue_read", "submit_specs"] });
-  assert.equal(json.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-write-pat.txt"); // azh-worker default
-  const ro = generateMcpJson(
-    { name: "custom", tools: ["issue_read", "submit_specs"] },
-    { tokenFile: "/run/secrets/github-read-pat.txt" });
-  assert.equal(ro.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN, "!cat /run/secrets/github-read-pat.txt");
-  assert.equal(ro.mcpServers.github.env.GITHUB_TOOLS, "issue_read");
+  assert.equal(json.mcpServers.github, undefined); // the GitHub MCP carrier is gone
 });
 
 test("generator CLI writes the file with -o", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["issue_read", "add_issue_comment", "report_completion"]);
+    const manifest = writeManifest(dir, ["report_progress", "report_completion"]);
     const out = join(dir, "mcp.json");
     const res = spawnSync(process.execPath, [join(ROOT, "src", "mcp", "generate-mcpjson.mjs"), manifest, "-o", out], { encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
     const json = JSON.parse(readFileSync(out, "utf8"));
-    assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,add_issue_comment");
     assert.ok(json.mcpServers.communication);
+    assert.equal(json.mcpServers.github, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -246,11 +234,11 @@ test("npm run build produces dist/mcp/server.mjs with no external (non-node) imp
 test("the bundle serves the full conversation end to end (no node_modules needed at runtime)", () => {
   const dir = tempDir("comm-");
   try {
-    const manifest = writeManifest(dir, ["report_progress", "issue_read"]);
+    const manifest = writeManifest(dir, ["report_progress"]);
     const replies = rpc(DIST_SERVER, manifest, [
       { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
       listRequest,
-      call("report_progress", { status: "implementing", note: "42 green" }),
+      call("report_progress", { status: "implementing" }),
       call("report_progress", {}),
     ]);
     assert.equal(replies.length, 4);

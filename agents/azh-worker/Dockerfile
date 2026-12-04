@@ -3,9 +3,9 @@
 # interprets itself) + the prompts + the skills (agents/azh-worker/skills/ — the loop-stage
 # skills and the bundled reference skills; Pi discovers them at PI_CODING_AGENT_DIR/skills and
 # loads them model-invocably). mcp.json is GENERATED at build from agent.json (the ticket-04
-# generator baked in the base). The GitHub MCP allow-list is READ-ONLY: agents never write to
-# GitHub (ADR-0001) — every publication is the Orchestrator's act; the branch is the single
-# carve-out, delivered with git push.
+# generator baked in the base): the seven communication signals ride the communication MCP
+# transport; there is no GitHub MCP server — `gh` is the worker's one GitHub interface
+# (ADR-0008; the gh CLI below shares the write PAT with git push).
 # The .NET SDK the worker builds/tests with is a FLEET policy, not a per-repository fit: the
 # worker runs against every repository in deploy/config/repositories.json, so the image carries
 # the latest SDK of the major the fleet is expected to use. A target repo's own global.json
@@ -54,15 +54,14 @@ RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
       --bundle /opt/agent-runtime/mcp/server.mjs \
       --manifest-arg /opt/pi-agent/profile/agent.json \
-      --github-token-file /run/secrets/github-write-pat.txt \
       -o /opt/pi-agent/profile/mcp.json
 
 # The token-file path pointer is non-secret configuration only — the token VALUE stays in the
 # host-managed read-only secret file. The worker holds the repo-scoped WRITE PAT, and it serves
 # every GitHub write the worker performs: the branch push goes through the credential helper,
-# the gh CLI goes through the gh-pat-file wrapper (both read this file per call — never a
-# remote URL, never persisted config, never a long-lived env var), and the GitHub MCP server
-# reads the same file for its read-only context tools.
+# the gh CLI (the worker's one GitHub interface — comments, reads, the PR) goes through the
+# gh-pat-file wrapper (both read this file per call — never a remote URL, never persisted
+# config, never a long-lived env var).
 # CC_COMPLETION_GUARD is deliberately NOT set: the worker's clarify/spec Runs settle without
 # a pushed branch — the coder-era delivery guard would reject their report_completion.
 ENV GIT_CLONE_TOKEN_FILE=/run/secrets/github-write-pat.txt

@@ -3,10 +3,10 @@
  * Communication-channel MCP server (the agent's ONE channel to the Orchestrator/User).
  *
  * Exposes ONLY the communication tools the agent's agent.json manifest lists (intersection
- * with the fixed 8-name vocabulary of agents/_runtime/tools.json — context tools are served by
- * other MCP servers, unknown manifest names are ignored). The server is "mute": a call is a
- * signal — it talks to nothing and publishes nothing to GitHub (publication is the
- * Orchestrator's act). Every argument payload is validated with zod against the tools.md
+ * with the seven-signal vocabulary of agents/_runtime/tools.json — unknown manifest names are
+ * ignored). The server is "mute": a call is a signal — it talks to nothing and writes nothing
+ * to GitHub (the agent's own gh writes are the user-visible content). Every argument payload
+ * is validated with zod against the tools.md
  * signature; an invalid payload is answered with a JSON-RPC error naming the offending field,
  * which surfaces to the agent as an isError tool result — early feedback before the
  * Orchestrator ever sees the call. A valid call returns a success result carrying a hint:

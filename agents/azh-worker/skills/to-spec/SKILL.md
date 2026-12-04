@@ -1,26 +1,26 @@
 ---
 name: to-spec
-description: Explore the repo and turn the settled requirements into an implementation spec submitted with submit_specs for publication as the issue comment. Load when the requirements are settled (the grilling interview closed or the issue needs no interview) and the spec is not written yet.
+description: Explore the repo and turn the settled requirements into an implementation spec posted via `gh` as the issue comment. Load when the requirements are settled (the grilling interview closed or the issue needs no interview) and the spec is not written yet.
 ---
 
 # To-spec
 
-Turn the settled requirements into an implementation spec and submit it with `submit_specs`.
-No second interview: the requirements interview (`grill-with-docs`, when one happened) is
-closed — its confirmed answers are the requirements source. Only a blocker you cannot
-resolve yourself — a contradiction the interview left standing, a genuinely ambiguous,
-costly technical decision — goes back through `request_clarification`.
+Turn the settled requirements into an implementation spec and post it as an issue comment
+via `gh`. No second interview: the requirements interview (`grill-with-docs`, when one
+happened) is closed — its confirmed answers are the requirements source. Only a blocker you
+cannot resolve yourself — a contradiction the interview left standing, a genuinely
+ambiguous, costly technical decision — goes back through `request_clarification`.
 
-**You never publish anything yourself.** There is no issue write, no label, no comment: the
-Orchestrator publishes what you submit.
+**Status labels are not yours.** There is no Status-label write: the control plane owns the
+label vocabulary — every other GitHub write (comments, the PR) is yours via `gh`.
 
 ## Process
 
-1. **Read the requirements context.** Use `issue_read` for the issue and its comments. The
-   issue body and its comments are the requirements source; the grilling rounds (if any)
-   are comments too — carry every confirmed answer forward and do not re-interview its
-   resolved points. Identify what the requirements leave open technically, and read
-   everything else as given.
+1. **Read the requirements context.** Use `gh` (`gh issue view`, `gh api`) for the issue
+   and its comments. The issue body and its comments are the requirements source; the
+   grilling rounds (if any) are comments too — carry every confirmed answer forward and do
+   not re-interview its resolved points. Identify what the requirements leave open
+   technically, and read everything else as given.
 
    The spec is the TECHNICAL document between the requirements and the code: the
    requirements own WHAT and FOR WHOM (problem, product behavior, user stories); the spec
@@ -40,15 +40,16 @@ Orchestrator publishes what you submit.
    `request_clarification` with your recommendation; otherwise decide, and record the
    choice in the spec's Implementation Decisions.
 
-4. **Write the spec** using the template below, then submit it with ONE `submit_specs(specs)`
-   call — a complete Markdown document, no preamble outside the document.
+4. **Write the spec** using the template below, then post it as ONE issue comment via `gh`
+   — a complete Markdown document, no preamble outside the document.
 
 5. **The spec-approval gate.** Read `require_spec_approval` from your profile manifest
    (`/opt/pi-agent/profile/agent.json`):
    - **true** — request the user's decision before implementing:
-     `request_decision(issue, context, options)` with the spec's key decisions (the seam
-     and interface choices a reviewer should confirm), then `report_completion`. The Run
-     settles; the user's `/resume` reply starts the implementation Run.
+     `request_decision(commentUrl)` with the spec comment's URL — the spec comment itself
+     carries the key decisions (the seam and interface choices a reviewer should confirm),
+     then `report_completion`. The Run settles; the user's `/resume` reply starts the
+     implementation Run.
    - **false** — continue directly into implementation in the same Run with the
      `implement` skill.
 

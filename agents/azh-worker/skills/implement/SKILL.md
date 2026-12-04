@@ -1,13 +1,13 @@
 ---
 name: implement
-description: Implement the agreed spec test-first (TDD where practical), verify with typecheck and the repo's test suite, write the glossary/ADR updates the interview accumulated, commit and push the agent branch, and submit the PR description. Load when the spec is agreed (published, and the approval decision arrived when the gate is on) and the code is not delivered yet.
+description: Implement the agreed spec test-first (TDD where practical), verify with typecheck and the repo's test suite, write the glossary/ADR updates the interview accumulated, commit and push the agent branch, and create the Pull Request via `gh`. Load when the spec is agreed (posted, and the approval decision arrived when the gate is on) and the code is not delivered yet.
 ---
 
 # Implement
 
-Deliver the spec: implementation, verification, the branch and the PR description. The
-spec (published as the issue comment) is the contract; read it and the issue with
-`issue_read` — carry forward every decision and assumption the spec recorded.
+Deliver the spec: implementation, verification, the branch and the Pull Request. The
+spec (the issue comment you posted via `gh`) is the contract; read it and the issue with
+`gh` — carry forward every decision and assumption the spec recorded.
 
 ## 1. Domain-doc delta first
 
@@ -62,6 +62,6 @@ push. A finding you cannot resolve yourself is a `report_blocker` with the findi
 4. `report_pr_creation(prUrl)` — the URL of the PR you just created or updated.
 5. `report_completion` — the mandatory final call of every Run.
 
-A blocker you cannot resolve independently (`report_blocker`) or an environment problem
-(`report_env_issue`) parks the work for the user — end the Run with `report_completion`
-after the call.
+A blocker you cannot resolve independently (post the comment via `gh`, then
+`report_blocker(commentUrl)`) or an environment problem (`report_env_issue(commentUrl)`)
+parks the work for the user — end the Run with `report_completion` after the call.

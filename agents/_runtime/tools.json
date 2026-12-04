@@ -1,53 +1,35 @@
 {
-  "_doc": "The ONE tool catalog (docs/flows/tools.md is the human contract, this file the machine one). Each entry declares WHAT a tool is — its carrier (communication / github-mcp) and, for communication tools, the payload field spec. WHO may call it is agent.json's job: the agents/<profile>/agent.json 'tools' array lists availability and may only contain names declared here. The communication carrier is the worker loop's trimmed set (T3): the escalation/progress/summary tools plus the settle marker. Consumers: src/mcp/spec.mjs (registers the communication part), src/mcp/mcpjson.mjs (the github-mcp part becomes GITHUB_TOOLS), src/bridge/bridge.mjs (route-tool = manifest ∩ communication).",
+  "_doc": "The ONE tool catalog (docs/flows/tools.md is the human contract, this file the machine one). Every entry is a communication tool — the seven signals of the worker loop (T4): the escalation/progress markers plus the delivery and settle signals; there are no other carriers. WHO may call it is agent.json's job: the agents/<profile>/agent.json 'tools' array lists availability and may only contain names declared here. The communication carrier is the worker loop's trimmed set: each observed call becomes one typed event (T4 — the agent authors its own GitHub content via gh; the signals only park, label, and settle). Consumers: src/mcp/spec.mjs (registers the vocabulary), src/bridge/bridge.mjs (route-tool = manifest ∩ vocabulary).",
   "tools": {
-    "submit_specs": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Submit the implementation spec: problem, solution, user stories, implementation decisions (modules, interfaces, architecture), testing decisions, out of scope — one Markdown document. The Orchestrator publishes it as a comment on the issue; this does not start another flow. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "specs", "type": "string", "required": true }
-      ]
-    },
     "request_clarification": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Request missing information from the User: post the question yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible question, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the question text as before. The flow PARKS until a @bot /resume command resumes it as a NEW Run.",
+      "description": "Request missing information from the User: post the question yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible question, and the Orchestrator only parks the flow. The flow PARKS until a @bot /resume command resumes it as a NEW Run.",
       "fields": [
-        { "name": "question", "type": "string", "required": true },
-        { "name": "context", "type": "string", "required": false },
         { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "report_blocker": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Report a blocker you cannot resolve independently: cause, context and possible solutions. Post the blocker comment yourself via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
+      "description": "Report a blocker you cannot resolve independently: cause, context and possible solutions. Post the blocker comment yourself via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
       "fields": [
-        { "name": "description", "type": "string", "required": true },
-        { "name": "cause", "type": "string", "required": true },
-        { "name": "options", "type": "string[]", "required": true },
         { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "request_decision": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Escalate a decision that cannot be made without user input: issue, context and possible solutions. Post the decision request yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible request, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
+      "description": "Escalate a decision that cannot be made without user input: issue, context and possible solutions. Post the decision request yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible request, and the Orchestrator only parks the flow. The flow PARKS until an @bot /resume command resumes it as a NEW Run.",
       "fields": [
-        { "name": "issue", "type": "string", "required": true },
-        { "name": "context", "type": "string", "required": true },
-        { "name": "options", "type": "string[]", "required": true },
         { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
     "report_env_issue": {
       "carrier": "communication",
       "kind": "escalation",
-      "description": "Report an environment or access problem blocking test execution: what happened and what is needed. Post the report yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. Without a commentUrl the Orchestrator relays the payload as before. The flow PARKS until an @bot /resume command (after the User restores the environment) resumes it as a NEW Run.",
+      "description": "Report an environment or access problem blocking test execution: what happened and what is needed. Post the report yourself as an issue comment via `gh`, then call this with the posted comment's URL as commentUrl — your comment is the user-visible report, and the Orchestrator only parks the flow. The flow PARKS until an @bot /resume command (after the User restores the environment) resumes it as a NEW Run.",
       "fields": [
-        { "name": "description", "type": "string", "required": true },
-        { "name": "whatIsNeeded", "type": "string", "required": true },
         { "name": "commentUrl", "type": "string", "required": false }
       ]
     },
@@ -62,23 +44,16 @@
     "report_progress": {
       "carrier": "communication",
       "kind": "ack",
-      "description": "Report where the work stands before a state transition: the Orchestrator sets the Status label on the issue from the fixed vocabulary (grilling / writing-spec / implementing / delivered) and publishes the note (when present) as a short comment. The status must be one of the vocabulary values — you never invent labels. This call publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Report where the work stands before a state transition: the Orchestrator sets the Status label on the issue from the fixed vocabulary (grilling / writing-spec / implementing / delivered). The status must be one of the vocabulary values — you never invent labels. Content the user should read is an ordinary comment you post yourself via `gh` before the call.",
       "fields": [
-        { "name": "status", "type": "string", "required": true },
-        { "name": "note", "type": "string", "required": false }
+        { "name": "status", "type": "string", "required": true }
       ]
     },
     "report_completion": {
       "carrier": "communication",
       "kind": "completion",
-      "description": "Explicit, parameterless signal that your work is done — the MANDATORY final call of every Run; a Run that ends without it has failed. Payloads travel through the specific tools; this call only marks the end. It publishes nothing to GitHub — publication is the Orchestrator's act.",
+      "description": "Explicit, parameterless signal that your work is done — the MANDATORY final call of every Run; a Run that ends without it has failed. This call only marks the end; every fact you owe the user travels through the specific tools or your own `gh` writes.",
       "fields": []
-    },
-    "issue_read": {
-      "carrier": "github-mcp"
-    },
-    "pull_request_read": {
-      "carrier": "github-mcp"
     }
   }
 }
