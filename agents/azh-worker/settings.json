@@ -6,6 +6,7 @@
   "quietStartup": true,
   "lastChangelogVersion": "1.6.0",
   "packages": [
-    "npm:modern-web-guidance@1.0.3"
+    "npm:modern-web-guidance@1.0.3",
+    "npm:pi-subagents@0.90.0"
   ]
 }
