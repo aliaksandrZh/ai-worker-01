@@ -61,7 +61,7 @@ with `dev/env/shared.env`, then start AppHost with the same environment.
 
 ## Configuration plane
 
-YAML in `deploy/config/` is the desired configuration; PostgreSQL holds the runtime state
+JSON in `deploy/config/` is the desired configuration; PostgreSQL holds the runtime state
 (the EventLog + orchestration state + cursors + dead-letter + Publisher markers — nothing
 else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
 

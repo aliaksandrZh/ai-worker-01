@@ -138,7 +138,7 @@ branch and reopens its own session, which is the desired idempotent recovery.
    task stack-rebuild && task stack && task build-agents
    ```
 
-2. Admit a run (e.g. a `plan` command comment), then check the id traveled the whole chain:
+2. Admit a run (e.g. an `@bot /start` comment), then check the id traveled the whole chain:
 
    ```bash
    # run row + RunScheduled event carry it
@@ -156,7 +156,7 @@ branch and reopens its own session, which is the desired idempotent recovery.
 
 ## Restoring a session (session-continuation resumes)
 
-Profiles flagged `true` in system.json's `profile_resume_session` resume a parked Task by
+Profiles flagged `true` in system.json's `profile_resume_session` resume a parked Workflow by
 CONTINUING the previous Run's pi session: the Orchestrator's resume clones the previous run's
 `SessionId` into the new run's input plus a `ResumeRunId` pointer, and the worker mounts that
 run tree's `session/` directory — pi reopens

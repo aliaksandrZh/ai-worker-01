@@ -84,7 +84,7 @@ public sealed class PublisherConsumer(
         catch (GithubPermanentException ex)
         {
             logger.LogError("permanent publication failure for {key}: {error}", idempotencyKey, ex.Message);
-            // a dead PR announces its own death: the Orchestrator parks the implement Task
+            // a dead PR announces its own death: the Orchestrator parks the Workflow
             // waiting on it instead of leaving it processing forever (docs/eventlog.md —
             // the dead-letter store alone carries no identity to react on)
             if (evt is PublishPr pr)

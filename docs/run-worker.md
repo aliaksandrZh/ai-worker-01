@@ -58,7 +58,7 @@ body: { eventId: "<runId>-tool-<callId>", occurredAt, toolName, args }
 ## Run input (pointers v2)
 
 The run input is a file in the run tree, written before the container starts — pointers
-only ([ADR-0006](adr/0006-github-sync.md): agents read GitHub themselves):
+only ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md): agents read GitHub themselves):
 
 ```
 RunInput {
@@ -100,7 +100,7 @@ POST /events        (Bridge → app host)
   the EventLog's at-least-once contract makes the worker side free of deduplication
   except idempotency.
 - `/input` (the run input: pointers to the item, PR and command) is provisioning, not
-  egress — an implementation detail behind the seam ([ADR-0006](adr/0006-github-sync.md):
+  egress — an implementation detail behind the seam ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md):
   agents read GitHub themselves).
 
 ## Invariants

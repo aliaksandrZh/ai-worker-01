@@ -62,8 +62,9 @@ notify the User; the `/resume` reply releases it.
 ## Publication events (Orchestrator → Publisher)
 
 The Orchestrator's output channel to the Publisher consumer
-([../publisher.md](../publisher.md)): one event per artifact, deterministic
-task-free idempotency key, riding the root item's stream.
+([../publisher.md](../publisher.md)): one event per artifact, a deterministic idempotency
+key derived from Workflow and Run ids (no task ids anywhere — the Task entity is
+deleted), riding the root item's stream.
 
 | Event | Covers |
 |---|---|

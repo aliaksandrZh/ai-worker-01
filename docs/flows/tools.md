@@ -81,7 +81,7 @@
 - **Purpose:** Submit the implementation spec: problem, solution, user stories,
   implementation decisions (modules, interfaces, architecture), testing decisions, out
   of scope — one Markdown document. The Orchestrator publishes it **as a comment in the
-  issue**. This ends no loop stage — with `require_spec_approval` on, the worker next
+  issue**. This settles nothing by itself — with `require_spec_approval` on, the worker next
   requests the User's decision before implementing; the loop itself continues.
 - **Signature:** `submit_specs(specs) → void`
 

@@ -35,7 +35,7 @@ flowchart TD
     W -->|"request_decision / report_blocker /<br/>report_env_issue"| P1
 ```
 
-Every loop stage is a **Run** on the one **Workflow** (GLOSSARY): the worker reads the
+Every pass of the loop is a **Run** on the one **Workflow** (GLOSSARY): the worker reads the
 Issue, picks the skill its current work calls for, and answers *what should happen
 next?* itself. The control plane answers *is this allowed, and how is it executed
 reliably?* — admission, one active Run, retries, timeouts, cancellation, publication.
@@ -63,7 +63,7 @@ Only admitted commands and the review wake reach the worker (details in
 | Issue closed | Workflow → `closed`; in-flight Run stopped; nothing woken |
 | `pr_updated` (new commits on the PR) | Never wakes the worker — pushes are the worker's own doing; the commit only pins the revision a review-feedback Run reviews |
 | `review_added` on the linked PR | Wakes the worker **only when the Workflow is idle** (`delivered` or `waiting_for_human`, no active Run) as a resume-like Run pinned to the PR and its revision; while a Run is active, reviews are ignored — feedback goes through `@bot /resume` |
-| Failed Run | Auto-retry (new Run, fresh session) up to the retry budget, then the Workflow parks `waiting_for_human` and the User is notified |
+| Failed Run | Auto-retry (new Run, fresh session) up to the retry budget, then the Workflow parks `waiting_for_human` and the User is notified (one exception parks silently: a missing agent image — the notification would be pure noise) |
 
 ## Workflow statuses
 

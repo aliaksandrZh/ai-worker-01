@@ -23,7 +23,7 @@ public sealed record RunInput : RepositoryEvent
     public string? SessionId { get; init; }
 
     /// <summary>
-    /// The previous Run of the same Task whose pi session this Run continues
+    /// The previous Run of the same Workflow whose pi session this Run continues
     /// (profile's `resume_session: continue`): the worker mounts that run tree's
     /// session directory and pi reopens the session by the inherited SessionId.
     /// Null on a fresh-session run — every Run keeps its own workspace, logs and spool.
@@ -65,7 +65,8 @@ public sealed record RunStopRequested : RepositoryEvent
 }
 
 /// <summary>
-/// Run settled WITH report_completion — next flow stage or waiting_for_human. Branch and
+/// Run settled WITH report_completion — the Orchestrator publishes the PR (delivered) or
+/// parks the Workflow. Branch and
 /// CommitSha are the completed callback's git facts (docs/run-worker.md terminal payload);
 /// the Orchestrator records them as Workflow pointers (the agent branch a fix round
 /// continues, the head commit a review round pins).
@@ -91,7 +92,7 @@ public sealed record RunFailed : RepositoryEvent
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }
 
-/// <summary>Run worker stopped the Run for run_stop_requested — Task → cancelled.</summary>
+/// <summary>Run worker stopped the Run for run_stop_requested — the Run is terminal.</summary>
 public sealed record RunCancelled : RepositoryEvent
 {
     public required long ItemNumber { get; init; }

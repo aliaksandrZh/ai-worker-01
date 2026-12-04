@@ -1,6 +1,6 @@
 # GitHub Sync — interface contract
 
-> The adapter at the GitHub side of the EventLog ([ADR-0006](adr/0006-github-sync.md)).
+> The adapter at the GitHub side of the EventLog ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md)).
 > **Interfaces only — no implementation.** It is the only module that knows GitHub's
 > shape: REST polling, the command grammar, and the sync-event vocabulary. It has zero
 > loop knowledge and never writes to GitHub.

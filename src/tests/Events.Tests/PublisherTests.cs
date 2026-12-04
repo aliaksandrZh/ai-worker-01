@@ -222,7 +222,7 @@ public sealed class PublisherTests : IAsyncLifetime
         await Assert.ThrowsAsync<PermanentDeliveryException>(
             () => _publisher.HandleAsync(pr, 1, 0, CancellationToken.None));
 
-        // the death announcement carries the identity the Orchestrator parks the Task on
+        // the death announcement carries the identity the Orchestrator parks the Workflow on
         Assert.Contains(await _fx.AppendedAsync(),
             e => e is PublishFailed
             {
