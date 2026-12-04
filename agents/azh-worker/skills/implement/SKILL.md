@@ -53,15 +53,19 @@ push. A finding you cannot resolve yourself is a `report_blocker` with the findi
 1. Commit everything — small, focused commits with concise messages; the domain-doc delta
    from step 1 is part of them.
 2. Push: `git push -u origin HEAD` (push failures per your system instructions).
-3. `gh pr create --base <default-branch> --head <agent-branch> --title ... --body ...`
+3. Post the Pull Request yourself via `gh`:
+   `gh pr create --base <default-branch> --head <agent-branch> --title ... --body ...`
    — the full description of the Pull Request: what was implemented, test/build outcome,
    deviations from the spec, `Closes #<issue-number>`. A fix round (the run input names
    the PR): update the existing PR with `gh pr edit`, never open a second one. On
    "already exists" for a first round, find the existing PR for your branch and update it
-   instead.
-4. `report_pr_creation(prUrl)` — the URL of the PR you just created or updated.
+   instead. The PR description is your content — post it with the create/edit call, then
+   signal.
+4. `report_pr_creation(prUrl)` — the URL of the PR you just created or updated, fired
+   immediately after the successful post.
 5. `report_completion` — the mandatory final call of every Run.
 
 A blocker you cannot resolve independently (post the comment via `gh`, then
-`report_blocker(commentUrl)`) or an environment problem (`report_env_issue(commentUrl)`)
-parks the work for the user — end the Run with `report_completion` after the call.
+`report_blocker(commentUrl)`) or an environment problem (post the comment via `gh`, then
+`report_env_issue(commentUrl)`) parks the work for the user — end the Run with
+`report_completion` after the call.
