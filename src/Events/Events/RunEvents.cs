@@ -23,12 +23,31 @@ public sealed record RunInput : RepositoryEvent
     public string? SessionId { get; init; }
 
     /// <summary>
+    /// The Orchestrator's globally unique Run GUID (ADR-0009): keys all filesystem/container
+    /// provisioning — the run tree directory, the container name, the pi.run.id label and
+    /// PI_RUN_ID — so a DB reset's numeric-id remap can never land on a previous era's run
+    /// tree (issue #71). Regenerated on every fresh run row, auto-retry included. Null on
+    /// rows created before the field existed — provisioning falls back to the numeric run
+    /// id (docs/run-session-id.md precedent).
+    /// </summary>
+    public string? RunGuid { get; init; }
+
+    /// <summary>
     /// The previous Run of the same Workflow whose pi session this Run continues
     /// (profile's `resume_session: continue`): the worker mounts that run tree's
     /// session directory and pi reopens the session by the inherited SessionId.
     /// Null on a fresh-session run — every Run keeps its own workspace, logs and spool.
     /// </summary>
     public long? ResumeRunId { get; init; }
+
+    /// <summary>
+    /// The session-home run's provisioning name — its RunGuid, or its numeric run id for a
+    /// pre-guid row (ADR-0009): the tree directory the session mount resolves against. The
+    /// worker has no run-row access, so the pointer travels in the input alongside
+    /// ResumeRunId (which it never substitutes for — that stays the numeric event key).
+    /// Null unless ResumeRunId is set.
+    /// </summary>
+    public string? ResumeRunGuid { get; init; }
 
     public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
 }

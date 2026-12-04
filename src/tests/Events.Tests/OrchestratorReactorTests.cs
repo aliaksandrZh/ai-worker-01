@@ -300,6 +300,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var retry = (await AppendedAsync()).OfType<RunScheduled>().Last();
         Assert.NotEqual(first.Input.SessionId, retry.Input.SessionId);
         Assert.Null(retry.Input.ResumeRunId);
+        // the Run GUID rotates with the run row too (ADR-0009): the retry's tree, container
+        // and spool identity must never be the failed run's
+        Assert.NotEqual(first.Input.RunGuid, retry.Input.RunGuid);
+        Assert.Null(retry.Input.ResumeRunGuid);
     }
 
     [Fact]
@@ -640,6 +644,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var third = (await AppendedAsync()).OfType<RunScheduled>().Last();
         Assert.Equal(first.Input.SessionId, third.Input.SessionId);
         Assert.Equal(first.RunId, third.Input.ResumeRunId); // the anchor, not run 2
+        // ADR-0009: every run row gets a fresh GUID, but the session-home's provisioning
+        // name is inherited unchanged — the mount stays fixed on the anchor's tree
+        Assert.Equal(first.Input.RunGuid, third.Input.ResumeRunGuid);
+        Assert.NotEqual(first.Input.RunGuid, third.Input.RunGuid);
     }
 
     [Fact]

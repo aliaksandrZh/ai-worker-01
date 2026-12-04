@@ -799,6 +799,31 @@ test("bridge end-to-end tool route: each completed communication call becomes on
   e2eCleanup(dirs);
 });
 
+test("bridge end-to-end tool route: a GUID-shaped PI_RUN_ID scopes every eventId (ADR-0009)", async () => {
+  // the Run GUID is what the worker exports as PI_RUN_ID (ADR-0009); the bridge embeds it
+  // verbatim in the tool eventIds and the terminal id — era-safe dedup keys, no numeric id
+  const runId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+  const dirs = e2eDirs();
+  const fake = fakeRuntimeApi();
+  const port = await listen(fake.server);
+
+  const exitCode = await bridgeExit(spawnE2eBridge({ runId, dirs, port, behavior: "succeed" }));
+  fake.server.close();
+
+  assert.equal(exitCode, 0);
+  assert.deepEqual(fake.failedBodies, []);
+  assert.deepEqual(fake.toolBodies.map((b) => b.eventId), [
+    `${runId}-tool-call-3`,
+    `${runId}-tool-call-4`,
+  ]);
+  const terminal = fake.completedBodies[0];
+  // the double scope (docs/run-session-id.md): evt-<sessionId>-<runId>-terminal — both
+  // identifiers are the GUID here (the e2e derives the session id from PI_RUN_ID)
+  assert.equal(terminal.eventId, `evt-sess-${runId}-${runId}-terminal`);
+  assert.equal(terminal.sessionId, `sess-${runId}`);
+  e2eCleanup(dirs);
+});
+
 test("bridge end-to-end tool route: an isError-ended call produces NO `tool` callback — its corrected retry does", async () => {
   const runId = "bad-payload-tool-route-run";
   const dirs = e2eDirs();

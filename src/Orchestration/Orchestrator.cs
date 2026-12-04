@@ -223,7 +223,9 @@ public sealed class Orchestrator(
             // auto-retry: a new Run on the same Workflow (docs/orchestrator.md §4). The retry
             // regenerates the session id — it must not inherit (and on a reused tree, resume)
             // the failed run's pi session — and resets the continuation pointer.
-            var retryInput = run.Input with { SessionId = Guid.NewGuid().ToString("N"), ResumeRunId = null };
+            // the retry regenerates the Run GUID too — its tree, container and spool identity
+            // must rotate with the new run row (ADR-0009)
+            var retryInput = run.Input with { SessionId = Guid.NewGuid().ToString("N"), RunGuid = Guid.NewGuid().ToString("N"), ResumeRunId = null, ResumeRunGuid = null };
             var newRunId = await state.CreateRunAsync(workflow.Id, retryInput, uow, ct);
             await log.AppendAsync(new RunScheduled
             {
@@ -466,14 +468,33 @@ public sealed class Orchestrator(
             && await state.GetRunAsync(prevRunId, uow, ct) is { } prev
             && prev.Input.SessionId is { } inherited)
         {
-            // the anchor is the SESSION HOME — the run whose tree holds the session file (the
-            // first run of the continuation chain); later hops inherit it, the mount stays fixed
-            input = input with { SessionId = inherited, ResumeRunId = prev.Input.ResumeRunId ?? prevRunId };
+            // the mount anchor is the SESSION HOME — the run whose tree holds the session
+            // file (the first run of the continuation chain); later hops inherit the pointer,
+            // the mount stays fixed (ADR-0009: the anchor's provisioning name travels too)
+            var homeRunId = prev.Input.ResumeRunId ?? prevRunId;
+            input = input with
+            {
+                SessionId = inherited,
+                ResumeRunId = homeRunId,
+                // the home's provisioning name: a later hop inherits it unchanged; a home
+                // without one falls back to the home run's own name — for a pre-guid
+                // continuation that is the ANCHOR's numeric name, never the predecessor's
+                ResumeRunGuid = prev.Input.ResumeRunGuid
+                    ?? (prev.Input.ResumeRunId is { }
+                        ? homeRunId.ToString()
+                        : (prev.Input.RunGuid ?? homeRunId.ToString())),
+            };
         }
         else
         {
             input = input with { SessionId = Guid.NewGuid().ToString("N") };
         }
+
+        // the globally unique Run GUID (ADR-0009): keys all filesystem/container provisioning
+        // so a DB reset's numeric-id remap can never land on a previous era's run tree. Fresh
+        // on EVERY run row — a session-continuation resume inherits the SessionId, but its
+        // tree, container and spool identity rotate with the Run.
+        input = input with { RunGuid = Guid.NewGuid().ToString("N") };
 
         var runId = await state.CreateRunAsync(workflow.Id, input, uow, ct);
         await log.AppendAsync(new RunScheduled

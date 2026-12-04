@@ -87,6 +87,29 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_guid_run_provisions_the_whole_tree_container_and_env_by_the_guid()
+    {
+        // ADR-0009: every on-disk and container identity keys on the Run GUID — the numeric
+        // run id stays an event-ordering key and names nothing on disk
+        var guid = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+        await StartRunAsync(StubInput() with { RunGuid = guid });
+
+        var plan = _docker.LastPlan!;
+        Assert.True(Directory.Exists(Path.Combine(_workspace, $"run-{guid}", "workspace")));
+        Assert.True(File.Exists(Path.Combine(_workspace, $"run-{guid}", "input.json")));
+        Assert.Equal($"pi-session-{guid}", plan.Name);
+        Assert.Equal(guid, plan.Labels["pi.run.id"]);
+        Assert.Contains($"{_workspace}/run-{guid}/workspace:/workspace", plan.Binds);
+        Assert.Contains($"{_workspace}/run-{guid}/session:/session", plan.Binds);
+        Assert.Contains($"{_workspace}/run-{guid}/logs:/logs", plan.Binds);
+        Assert.Contains($"{_workspace}/run-{guid}/spool:/spool", plan.Binds);
+        Assert.Contains($"{_workspace}/run-{guid}/input.json:/run/input.json:ro", plan.Binds);
+        Assert.Contains($"PI_RUN_ID={guid}", plan.Env);
+        // no run bind is keyed by the numeric id anymore
+        Assert.DoesNotContain(plan.Binds, b => b.Contains("/run-7/"));
+    }
+
+    [Fact]
     public async Task Scheduled_run_writes_input_json_v2_and_exports_the_pointer_env()
     {
         await StartRunAsync(StubInput());
@@ -113,6 +136,20 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_legacy_row_keeps_the_numeric_identity_everywhere()
+    {
+        // pre-guid rows deserialize RunGuid null — the numeric run id stays the provisioning
+        // key (ADR-0009 fallback): tree, container, label and PI_RUN_ID agree on it
+        await StartRunAsync(StubInput());
+
+        var plan = _docker.LastPlan!;
+        Assert.Equal("pi-session-7", plan.Name);
+        Assert.Equal("7", plan.Labels["pi.run.id"]);
+        Assert.Contains("PI_RUN_ID=7", plan.Env);
+        Assert.Contains($"{_workspace}/run-7/workspace:/workspace", plan.Binds);
+    }
+
+    [Fact]
     public async Task A_session_continuation_run_mounts_the_previous_run_trees_session_dir()
     {
         // provisioning must create the previous run tree's session dir before binding it
@@ -130,6 +167,32 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         Assert.DoesNotContain(_docker.LastPlan.Binds, b => b.StartsWith($"{_workspace}/run-7/session:"));
         Assert.Contains($"{_workspace}/run-7/workspace:/workspace", _docker.LastPlan.Binds); // workspace stays its own tree
         Assert.Contains("PI_SESSION_ID=old-session", _docker.LastPlan.Env);
+    }
+
+    [Fact]
+    public async Task A_session_continuation_run_mounts_the_session_home_by_its_guid_tree()
+    {
+        // ADR-0009: the home tree's provisioning name travels in the input (ResumeRunGuid);
+        // later hops inherit the SAME home, so the mount stays fixed across the chain
+        var homeGuid = "1a2b3c4d5e6f708192a3b4c5d6e7f809";
+        var ownGuid = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+        var homeDir = RunTree.Ensure(_workspace, runId: 5, containerUserId: 0,
+            StubInput() with { RunGuid = homeGuid, SessionId = "old-session" });
+        Assert.True(Directory.Exists(Path.Combine(homeDir, "session")));
+
+        await StartRunAsync(StubInput() with
+        {
+            SessionId = "old-session",
+            RunGuid = ownGuid,
+            ResumeRunId = 5,
+            ResumeRunGuid = homeGuid,
+        });
+
+        Assert.Contains($"{_workspace}/run-{homeGuid}/session:/session", _docker.LastPlan!.Binds);
+        // the run's OWN tree is GUID-named and keeps every other mount
+        Assert.Contains($"{_workspace}/run-{ownGuid}/workspace:/workspace", _docker.LastPlan.Binds);
+        Assert.DoesNotContain(_docker.LastPlan.Binds, b => b.Contains("/run-7/"));
+        Assert.Equal($"pi-session-{ownGuid}", _docker.LastPlan.Name);
     }
 
     [Fact]

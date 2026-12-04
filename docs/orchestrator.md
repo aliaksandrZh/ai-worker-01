@@ -161,10 +161,16 @@ writes only the two kinds below through the Publisher ([publisher.md](publisher.
 The worker's `/resume` reply continues the previous Run's pi session (GLOSSARY
 "Handoff"): the globally unique session id is generated per Run, persisted on the run
 row and the `run_scheduled` event, and a resumed Run inherits the *session home's* id
-— the anchor run whose tree holds the session file — via `ResumeRunId` (ref:
-`StartRunAsync`; [run-session-id.md](run-session-id.md)). Retries deliberately do the
+— the anchor run whose tree holds the session file — via `ResumeRunId` plus the anchor's
+provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`;
+[run-session-id.md](run-session-id.md)). Retries deliberately do the
 opposite: a fresh session, so a failed Run's context is never resumed. Continuation is
 a profile setting (`profile_resume_session`), on by default for `azh-worker`.
+
+The Run's own identity follows the same rule ([ADR-0009](adr/0009-run-guid-provisioning.md)):
+every fresh run row — retry and resume alike — carries a globally unique `RunGuid`, and
+all provisioning (run tree, container, spool eventIds) keys on it; the numeric run id
+stays the Event Log's ordering key only.
 
 ## 8. Boundaries
 

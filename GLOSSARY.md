@@ -18,6 +18,13 @@ whole delivery loop until it reaches a handoff to the User or its execution budg
 Retries and resumes are new Runs.
 _Avoid_: task, session, execution
 
+**Run GUID**:
+The Orchestrator-generated globally unique identity of a **Run** (ADR-0009). It keys all
+filesystem and container provisioning — run tree, container name, spool eventIds — so a
+database reset (a new numeric-id era) can never remap provisioning onto a previous era's
+leftovers. The numeric run id remains the Event Log's ordering key only.
+_Avoid_: run id (for provisioning), era id
+
 **Run lifecycle**:
 The state machine every Run passes through — scheduled, processing, succeeded, failed,
 cancelled — where each transition is an event the Orchestrator reacts to.
