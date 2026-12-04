@@ -232,7 +232,7 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
         var connection = ((PgUnitOfWork)uow).Connection;
         await using var cmd = new NpgsqlCommand(
             """
-            SELECT default_branch FROM orch_repository
+            SELECT nullif(trim(default_branch), '') FROM orch_repository
             WHERE lower(owner) = lower(@owner) AND lower(name) = lower(@name)
             """,
             connection, ((PgUnitOfWork)uow).Transaction);

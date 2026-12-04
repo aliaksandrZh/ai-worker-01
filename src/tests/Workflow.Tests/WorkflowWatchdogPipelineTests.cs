@@ -53,18 +53,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        await File.WriteAllTextAsync(Path.Combine(configRoot, "repositories.json"), """
-            {
-              "repositories": [
-                {
-                  "owner": "workflow-tests",
-                  "name": "watchdog-fixture",
-                  "enabled": true,
-                  "default_branch": "main"
-                }
-              ]
-            }
-            """);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "system.json"), "{}");
 
         var settings = new Dictionary<string, string?>

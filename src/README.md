@@ -28,7 +28,7 @@ node test suite on every pull request.
 | `RunWorker/` | container provisioning + supervision: claims `run_scheduled`, writes the run tree (input.json pointers, secret binds), per-run tokens, the `POST /events` egress endpoint, the watchdog |
 | `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) + the registered-repositories Blazor UI (`/ui/repositories`, ADR-0010) |
 | `Hosts/Migrator/` | one-shot executable that applies EF Core migrations before AppHost starts |
-| `tests/` | `Architecture.Tests` (module boundaries), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests` |
+| `tests/` | `Architecture.Tests` (module boundaries), `AppHost.Tests` (the repositories UI + directory + working-set source), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests`, `Workflow.Tests` |
 | `Dockerfile` | one multi-stage build for AppHost and Migrator (`--build-arg SERVICE=AppHost` or `Migrator`) |
 
 Outside `src/` (repo root):

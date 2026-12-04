@@ -47,6 +47,18 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     }
 
     [Fact]
+    public async Task A_network_failure_on_verification_is_rejected_and_persists_nothing()
+    {
+        _github.Throws = true;
+
+        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
+
+        Assert.False(result.Persisted);
+        Assert.NotNull(result.Error);
+        Assert.Empty(await NewDirectory().ListAsync());
+    }
+
+    [Fact]
     public async Task Without_the_read_seam_every_write_is_rejected_fail_closed()
     {
         var result = await NewDirectory(github: null).AddAsync(new("o", "r", null, Enabled: true));
@@ -108,28 +120,5 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
         await directory.DeleteAsync("o", "r");
 
         Assert.Empty(await directory.ListAsync());
-    }
-
-    private sealed class FakeReadApi : IGithubReadApi
-    {
-        public bool Verified { get; set; } = true;
-
-        public Task<IReadOnlyList<GithubItem>> ListItemsAsync(string owner, string repo, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<GithubItem>>([]);
-
-        public Task<IReadOnlyList<GithubComment>> ListCommentsAsync(string owner, string repo, long itemNumber, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<GithubComment>>([]);
-
-        public Task<string?> GetPullHeadShaAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
-            Task.FromResult<string?>(null);
-
-        public Task<IReadOnlyList<GithubReview>> ListReviewsAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<GithubReview>>([]);
-
-        public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
-            Task.FromResult<string?>(null);
-
-        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
-            Task.FromResult(Verified);
     }
 }

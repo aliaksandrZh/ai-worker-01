@@ -191,10 +191,12 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
 
 }
 
-/// <summary>The fake GitHub read API the UI is wired against (no HTTP, no credentials).</summary>
 internal sealed class FakeReadApi : IGithubReadApi
 {
     public bool Verified { get; set; } = true;
+
+    /// <summary>Simulates a network failure — GetRepositoryAsync throws.</summary>
+    public bool Throws { get; set; }
 
     public Task<IReadOnlyList<GithubItem>> ListItemsAsync(string owner, string repo, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<GithubItem>>([]);
@@ -211,6 +213,10 @@ internal sealed class FakeReadApi : IGithubReadApi
     public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
         Task.FromResult<string?>(null);
 
-    public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
-        Task.FromResult(Verified);
+    public async Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct)
+    {
+        if (Throws)
+            throw new HttpRequestException("simulated network failure");
+        return await Task.FromResult(Verified);
+    }
 }

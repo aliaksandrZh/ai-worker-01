@@ -16,8 +16,7 @@ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persisten
 
 The initial schema is `Migrations/20261129000000_InitialCreate.cs`; the registered-
 repository table arrived as `Migrations/20261204000000_AddRegisteredRepositories.cs`.
-
-The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The `Migrator` executable applies pending migrations with `Database.MigrateAsync()` as a separate one-shot container before AppHost starts. AppHost only registers the context factory; it does not own database migration lifecycle.
+The `Migrator` executable applies pending migrations with `Database.MigrateAsync()` as a separate one-shot container before AppHost starts. AppHost only registers the context factory; it does not own database migration lifecycle.
 
 ## Adding a migration
 

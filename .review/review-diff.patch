@@ -1,0 +1,1929 @@
+diff --git a/GLOSSARY.md b/GLOSSARY.md
+index ceb86d3..26b50e6 100644
+--- a/GLOSSARY.md
++++ b/GLOSSARY.md
+@@ -114,6 +114,16 @@ A profile setting interpreted by the worker itself: after posting the Spec, requ
+ a User decision before implementing. The Orchestrator does not enforce it.
+ _Avoid_: plan approval gate
+ 
++### Registered repositories
++
++**Registered repository**:
++One entry in the `orch_repository` table (owner, name, optional `default_branch` —
++fallback `main` — and the enabled flag), managed through the AppHost's `/ui` Blazor
++pages. Registered repositories are runtime-managed state, not configuration-plane
++JSON (ADR-0010): the sync resolves its working set from them at the top of every poll
++cycle and the Orchestrator resolves the PR-base branch from them when scheduling a Run.
++_Avoid_: supported repository, repo config, repositories.json
++
+ ### Signals
+ 
+ **Event**:
+diff --git a/deploy/.env.example b/deploy/.env.example
+index bf98a8a..aac69ec 100644
+--- a/deploy/.env.example
++++ b/deploy/.env.example
+@@ -7,8 +7,7 @@ POSTGRES_USER=pi_agent
+ POSTGRES_PASSWORD=change-me
+ POSTGRES_HOST_PORT=5432
+ 
+-# --- storage paths ---
+-# STORAGE_ROOT is the compose bind source; STORAGE_HOST_ROOT must be its ABSOLUTE host path —
++# --- storage paths ---# STORAGE_ROOT is the compose bind source; STORAGE_HOST_ROOT must be its ABSOLUTE host path —
+ # the Run Worker composes it into the agent containers' mounts, resolved by the host daemon.
+ STORAGE_ROOT=../runtime/runs
+ STORAGE_HOST_ROOT=/var/lib/pi-agent/runs
+@@ -19,6 +18,10 @@ STORAGE_HOST_ROOT=/var/lib/pi-agent/runs
+ SECRETS_DIR=../secrets
+ SECRETS_HOST_DIR=/etc/pi-agent/secrets
+ 
++# Registered-repositories UI (ADR-0010): http://localhost:8081/ui/repositories — 127.0.0.1
++# only, no auth in v1 (single-user localhost deployment).
++UI_HOST_PORT=8081
++
+ # --- stack-level acceptance drivers (the stub agent's levers; real profiles ignore them) ---
+ # RUN_WORKER_STUB_BEHAVIOR: succeed | no_completion | escalate | bad_payload | fail | hang
+ #   | never_start | permission_denied | mcp_failed | worker_loop (the scripted azh-worker loop)
+diff --git a/deploy/compose.yaml b/deploy/compose.yaml
+index 2fff0aa..670e081 100644
+--- a/deploy/compose.yaml
++++ b/deploy/compose.yaml
+@@ -42,6 +42,9 @@ services:
+       args: { SERVICE: AppHost }
+     init: true   # PID1 = docker-init: unhandled exceptions must terminate (signal semantics)
+     restart: unless-stopped
++    ports:
++      # development-only exposure: the /ui repositories pages (ADR-0010, no auth in v1)
++      - "127.0.0.1:${UI_HOST_PORT:-8081}:8080"
+     environment:
+       ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:-pi_agent};Username=${POSTGRES_USER:-pi_agent};Password=${POSTGRES_PASSWORD}
+       PI_AGENT_CONFIG_DIR: /etc/pi-agent/config
+@@ -77,9 +80,9 @@ services:
+       # Per-Run trees (workspace + session + input).
+       - ${STORAGE_ROOT:-../runtime/runs}:/var/lib/pi-agent/runs
+       # Configuration plane — per-file mounts (a read-only parent bind can't host nested
+-      # mountpoints; compose mkdirat → EROFS). The sync reads repositories.json + system.json.
++      # mountpoints; compose mkdirat → EROFS). The config root holds system.json; registered
++      # repositories live in the database instead (ADR-0010).
+       - ../deploy/config/system.json:/etc/pi-agent/config/system.json:ro
+-      - ../deploy/config/repositories.json:/etc/pi-agent/config/repositories.json:ro
+       # Host-managed secrets (read-only).
+       - ${SECRETS_DIR:-../secrets}:/etc/pi-agent/secrets:ro
+     depends_on:
+diff --git a/deploy/config/repositories.json b/deploy/config/repositories.json
+deleted file mode 100644
+index 240f9de..0000000
+--- a/deploy/config/repositories.json
++++ /dev/null
+@@ -1,12 +0,0 @@
+-// Registered repositories.
+-// allowlist absent = enabled and seeded with the repository owner;
+-// allowlist: [] explicitly empties it, disabling list filtering (write-permission baseline remains).
+-// default_branch (optional) = the PR base branch a RunInput points at; fallback "main".
+-{
+-  "repositories": [
+-    {
+-      "owner": "aliaksandrZh",
+-      "name": "04"
+-    }
+-  ]
+-}
+diff --git a/docs/adr/0010-registered-repositories-database-and-ui.md b/docs/adr/0010-registered-repositories-database-and-ui.md
+new file mode 100644
+index 0000000..dc94569
+--- /dev/null
++++ b/docs/adr/0010-registered-repositories-database-and-ui.md
+@@ -0,0 +1,30 @@
++# Registered repositories: database + management UI, out of the config plane
++
++Registered repositories (the sync's polling working set and the PR-base branch map)
++moved from `deploy/config/repositories.json` into the `orch_repository` table, managed
++through a Blazor UI the AppHost serves under `/ui/repositories`. The deciding line:
++"desired configuration is JSON" (docs/orchestrator.md) — but the set of repositories we
++work on is *runtime-managed state*, not desired configuration. An operator adds, edits,
++disables and removes a repository while the stack runs, with GitHub verification on the
++write (`GET /repos/{owner}/{name}` with the sync read PAT, fail-closed); the sync picks
++the change up at the top of its next poll cycle and the Orchestrator resolves the branch
++when scheduling — no restart. Anything still config-plane (`system.json`, the profile
++maps, `agents/*/agent.json`) stays JSON, read-only at startup.
++
++Considered options:
++
++- **Keeping repositories.json** (with a hot-reload file watcher) — rejected: it keeps a
++  second surface for the same state, needs a watcher per consumer, and the operator
++  would still hand-edit JSON for what is a CRUD form with validation and GitHub
++  verification.
++- **Seeding the table from repositories.json on first start** — rejected by owner
++  decision: the table starts empty and entries are added through the UI; no seed, no
++  import, no compat shim. The config-plane file and its readers are deleted outright.
++
++Consequences: disabling or removing a registered repository touches no existing
++Workflow — active Runs continue under their own lifecycle; only future sync cycles and
++Run scheduling consult the table. The UI publishes on `127.0.0.1:8081 → app-host 8080`
++with no authentication in v1 (single-user, localhost deployment; auth is its own issue
++later). A wrong but format-valid repository is rejected at write time only if GitHub
++cannot see it; no periodic re-verification — the sync logs a repository that becomes
++unreachable, as before.
+diff --git a/docs/github-sync.md b/docs/github-sync.md
+index 7675483..d858007 100644
+--- a/docs/github-sync.md
++++ b/docs/github-sync.md
+@@ -60,4 +60,4 @@ Stream key: the root item when derivable, otherwise a repo-level stream.
+ |---|---|
+ | `Workers:Poller:Enabled` | run the sync on this instance (standard consumer gating) |
+ | `PollInterval` | per stream-type polling cadence |
+-| repositories | config plane (`repositories.json`: registered repositories + default branch per repo) |
++| repositories | the `orch_repository` table (registered repositories, managed through the AppHost's `/ui` — ADR-0010): resolved from the database at the top of every cycle, so UI changes apply without restart |
+diff --git a/docs/orchestrator.md b/docs/orchestrator.md
+index af4e6db..001341b 100644
+--- a/docs/orchestrator.md
++++ b/docs/orchestrator.md
+@@ -183,4 +183,4 @@ about module seams, not processes.
+ | **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
+ | **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested`, emits terminal events; it owns container execution, sessions, and the run watchdog ([run-worker.md](run-worker.md)) |
+ | **Publisher** | out | consumes `publish_comment` / `publish_label` — Status labels and system notifications; no publication beats come back (ADR-0008) ([publisher.md](publisher.md)) |
+-| **Config plane** | in | JSON (`system.json`, `repositories.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, default branches, profile secrets/session maps; desired configuration lives in files, never in the DB |
++| **Config plane** | in | JSON (`system.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, profile secrets/session maps; desired configuration lives in files, never in the DB. Registered repositories (the PR-base branch map) are runtime state instead: resolved from the `orch_repository` table at scheduling (ADR-0010) |
+diff --git a/docs/persistence.md b/docs/persistence.md
+index 76dc4cd..0f3f946 100644
+--- a/docs/persistence.md
++++ b/docs/persistence.md
+@@ -2,15 +2,21 @@
+ 
+ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persistence.csproj`.
+ 
+-`AppDbContext` defines the six application tables and their relationships:
++`AppDbContext` defines the seven application tables and their relationships:
+ 
+ - `orch_workflow`, `orch_run` — the Workflow (one per Issue, carries the lifecycle
+   status and the agent-branch/review-pin pointers) owns its Runs directly; the Task
+   entity of the pipeline model is deleted (ADR-0007)
++- `orch_repository` — registered repositories (owner, name, optional default branch,
++  enabled flag), managed through the AppHost's `/ui` Blazor pages; runtime-managed
++  state, not config plane (ADR-0010)
+ - `events`, `dead_letter`
+ - `run_container`
+ - `publish_marker`
+ 
++The initial schema is `Migrations/20261129000000_InitialCreate.cs`; the registered-
++repository table arrived as `Migrations/20261204000000_AddRegisteredRepositories.cs`.
++
+ The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The `Migrator` executable applies pending migrations with `Database.MigrateAsync()` as a separate one-shot container before AppHost starts. AppHost only registers the context factory; it does not own database migration lifecycle.
+ 
+ ## Adding a migration
+diff --git a/src/GithubSync/Github/RestGithubReadApi.cs b/src/GithubSync/Github/RestGithubReadApi.cs
+index 97a65c7..cb9c145 100644
+--- a/src/GithubSync/Github/RestGithubReadApi.cs
++++ b/src/GithubSync/Github/RestGithubReadApi.cs
+@@ -87,6 +87,12 @@ public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
+         return json.RootElement.GetProperty("permission").GetString();
+     }
+ 
++    public async Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct)
++    {
++        using var response = await httpClient.GetAsync($"repos/{owner}/{repo}", ct);
++        return response.IsSuccessStatusCode;
++    }
++
+     private async Task<IReadOnlyList<JsonElement>> GetArrayAsync(string url, CancellationToken ct)
+     {
+         using var response = await httpClient.GetAsync(url, ct);
+diff --git a/src/GithubSync/GithubReadApi.cs b/src/GithubSync/GithubReadApi.cs
+index ba248a8..5c41a75 100644
+--- a/src/GithubSync/GithubReadApi.cs
++++ b/src/GithubSync/GithubReadApi.cs
+@@ -25,6 +25,11 @@ public interface IGithubReadApi
+ 
+     /// <summary>The author's collaborator permission ("read"/"write"/"admin", …).</summary>
+     Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct);
++
++    /// <summary>Whether the repository exists and is visible to the sync's read PAT — the
++    /// registered-repository write verification (ADR-0010). Non-success (404, 403, rate
++    /// limit, network) → not verified; the convention of the sibling lookups.</summary>
++    Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct);
+ }
+ 
+ public sealed record GithubItem(
+diff --git a/src/GithubSync/GithubSyncWorker.cs b/src/GithubSync/GithubSyncWorker.cs
+index 6017a32..7f293e2 100644
+--- a/src/GithubSync/GithubSyncWorker.cs
++++ b/src/GithubSync/GithubSyncWorker.cs
+@@ -5,7 +5,7 @@ using PiAgent.Events;
+ namespace PiAgent.GithubSync;
+ 
+ /// <summary>
+-/// The sync adapter (docs/github-sync.md): polls the configured repositories and appends sync
++/// The sync adapter (docs/github-sync.md): polls the registered repositories and appends sync
+ /// events. Detection carries no state of its own — no cursors, no time windows, no overlap
+ /// floors, no anchoring rules. Each cycle re-reads the whole working set — page 1 of the repo's
+ /// items, newest update first — and appends content-fingerprinted events: an unchanged item
+@@ -15,6 +15,10 @@ namespace PiAgent.GithubSync;
+ /// working set — gets only its ItemClosed terminal beat while it lingers on page 1. One instance
+ /// only: there is no cursor-claim machinery to distribute repositories across instances.
+ ///
++/// The working set itself is runtime state (ADR-0010): resolved fresh from
++/// IRegisteredRepositorySource at the top of every cycle, so repositories added, edited or
++/// disabled through the /ui take effect without a restart.
++///
+ /// The event building itself is Derivation (pure); this worker is the walking half — API reads,
+ /// the one permission lookup, and the appends. Appends are fire-and-commit, no unit of work
+ /// around the cycle: a cycle is not atomic and doesn't need to be — a half-done cycle is
+@@ -25,18 +29,18 @@ namespace PiAgent.GithubSync;
+ /// </summary>
+ public sealed class GithubSyncWorker(
+     SyncConfig config,
++    IRegisteredRepositorySource repositories,
+     IGithubReadApi github,
+     IEventLog log,
+     ILogger<GithubSyncWorker> logger) : BackgroundService
+ {
+     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+     {
+-        logger.LogInformation("github sync started for [{repos}] as bot {bot}",
+-            string.Join(", ", config.Repositories.Select(r => $"{r.Owner}/{r.Name}")), config.BotLogin);
++        logger.LogInformation("github sync started as bot {bot} (working set resolved per cycle)", config.BotLogin);
+ 
+         while (!stoppingToken.IsCancellationRequested)
+         {
+-            foreach (var repo in config.Repositories)
++            foreach (var repo in await repositories.GetEnabledAsync(stoppingToken))
+             {
+                 try
+                 {
+diff --git a/src/GithubSync/IRegisteredRepositorySource.cs b/src/GithubSync/IRegisteredRepositorySource.cs
+new file mode 100644
+index 0000000..b269635
+--- /dev/null
++++ b/src/GithubSync/IRegisteredRepositorySource.cs
+@@ -0,0 +1,14 @@
++namespace PiAgent.GithubSync;
++
++/// <summary>
++/// The sync's working-set seam (ADR-0010): the enabled registered repositories, resolved
++/// fresh at the top of every poll cycle — a repository added, edited or disabled through
++/// the /ui affects the next cycle with no restart. The Postgres implementation lives in
++/// the AppHost composition (over the shared EF context factory); this module owns only
++/// the shallow interface and the worker's use of it.
++/// </summary>
++public interface IRegisteredRepositorySource
++{
++    /// <summary>The enabled registered repositories, deterministically sorted (owner, name).</summary>
++    Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct);
++}
+diff --git a/src/GithubSync/SyncConfig.cs b/src/GithubSync/SyncConfig.cs
+index c0f98fc..1ea860f 100644
+--- a/src/GithubSync/SyncConfig.cs
++++ b/src/GithubSync/SyncConfig.cs
+@@ -2,30 +2,24 @@ using PiAgent.Platform.Config;
+ 
+ namespace PiAgent.GithubSync;
+ 
+-/// <summary>Sync configuration (config plane): repositories + the bot identity.</summary>
++/// <summary>
++/// Sync configuration (config plane): the bot identity only. The working set is NOT
++/// config plane — it resolves from the database's registered repositories each poll
++/// cycle (IRegisteredRepositorySource, ADR-0010). The former repositories.json read
++/// is deleted with the file itself.
++/// </summary>
+ public sealed class SyncConfig
+ {
+-    public IReadOnlyList<RepoConfig> Repositories { get; init; } = [];
+     public string BotLogin { get; init; } = "";
+     public int PollIntervalSeconds { get; init; } = 60;
+ 
++    /// <summary>One registered repository (owner + name) — the working-set entry shape.</summary>
+     public sealed record RepoConfig(string Owner, string Name);
+ 
+     public static SyncConfig Read(string configDir)
+     {
+         var system = ConfigJson.Read<SystemRoot>(Path.Combine(configDir, "system.json"));
+-        var repositories = ConfigJson.Read<RepositoriesRoot>(Path.Combine(configDir, "repositories.json"));
+-
+-        var repos = new List<RepoConfig>();
+-        foreach (var entry in repositories?.Repositories ?? [])
+-        {
+-            if (string.IsNullOrWhiteSpace(entry.Owner) || string.IsNullOrWhiteSpace(entry.Name))
+-                continue;
+-            if (entry.Enabled ?? true)
+-                repos.Add(new RepoConfig(entry.Owner, entry.Name));
+-        }
+-
+-        return new SyncConfig { Repositories = [.. repos], BotLogin = system?.Github?.BotLogin ?? "" };
++        return new SyncConfig { BotLogin = system?.Github?.BotLogin ?? "" };
+     }
+ 
+     private sealed class SystemRoot
+@@ -37,16 +31,4 @@ public sealed class SyncConfig
+     {
+         public string BotLogin { get; init; } = "";
+     }
+-
+-    private sealed class RepositoriesRoot
+-    {
+-        public List<RepoEntry> Repositories { get; init; } = [];
+-    }
+-
+-    private sealed class RepoEntry
+-    {
+-        public string Owner { get; init; } = "";
+-        public string Name { get; init; } = "";
+-        public bool? Enabled { get; init; }
+-    }
+ }
+diff --git a/src/Hosts/AppHost/Components/App.razor b/src/Hosts/AppHost/Components/App.razor
+new file mode 100644
+index 0000000..9da85ab
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/App.razor
+@@ -0,0 +1,15 @@
++<!DOCTYPE html>
++<html lang="en">
++
++<head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <title>Pi Agent</title>
++    <HeadOutlet />
++</head>
++
++<body>
++    <Routes />
++</body>
++
++</html>
+diff --git a/src/Hosts/AppHost/Components/Layout/MainLayout.razor b/src/Hosts/AppHost/Components/Layout/MainLayout.razor
+new file mode 100644
+index 0000000..3e4fbdd
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/Layout/MainLayout.razor
+@@ -0,0 +1,6 @@
++@inherits LayoutComponentBase
++
++<main>
++    <h1>Pi Agent — registered repositories</h1>
++    @Body
++</main>
+diff --git a/src/Hosts/AppHost/Components/Pages/Repositories/Add.razor b/src/Hosts/AppHost/Components/Pages/Repositories/Add.razor
+new file mode 100644
+index 0000000..0333995
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/Pages/Repositories/Add.razor
+@@ -0,0 +1,54 @@
++@page "/ui/repositories/add"
++@using PiAgent.AppHost.Repositories
++@inject RegisteredRepositoryDirectory Directory
++@inject NavigationManager Navigation
++
++<h2>Add a registered repository</h2>
++
++<EditForm method="post" FormName="AddRepository" model="Model!" OnValidSubmit="AddAsync">
++    <p>
++        <label>Owner <InputText @bind-Value="Model!.Owner" /></label>
++    </p>
++    <p>
++        <label>Name <InputText @bind-Value="Model!.Name" /></label>
++    </p>
++    <p>
++        <label>Default branch (empty = main) <InputText @bind-Value="Model!.DefaultBranch" /></label>
++    </p>
++    <p>
++        <label>Enabled <InputCheckbox @bind-Value="Model!.Enabled" /></label>
++    </p>
++    <button type="submit">Add</button>
++</EditForm>
++
++@if (error is not null)
++{
++    <p role="alert" class="error">@error</p>
++}
++
++@code {
++    [SupplyParameterFromForm] private AddRepositoryForm? Model { get; set; }
++
++    private string? error;
++
++    private sealed class AddRepositoryForm
++    {
++        public string Owner { get; set; } = "";
++        public string Name { get; set; } = "";
++        public string? DefaultBranch { get; set; }
++        public bool Enabled { get; set; } = true;
++    }
++
++    protected override void OnInitialized() => Model ??= new AddRepositoryForm();
++
++    private async Task AddAsync()
++    {
++        var form = Model!;
++        var result = await Directory.AddAsync(
++            new RegisteredRepositoryDirectory.Entry(form.Owner, form.Name, form.DefaultBranch, form.Enabled));
++        if (result.Persisted)
++            Navigation.NavigateTo("/ui/repositories");
++        else
++            error = result.Error;
++    }
++}
+diff --git a/src/Hosts/AppHost/Components/Pages/Repositories/Edit.razor b/src/Hosts/AppHost/Components/Pages/Repositories/Edit.razor
+new file mode 100644
+index 0000000..92e1215
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/Pages/Repositories/Edit.razor
+@@ -0,0 +1,79 @@
++@page "/ui/repositories/edit/{owner}/{name}"
++@using PiAgent.AppHost.Repositories
++@inject RegisteredRepositoryDirectory Directory
++@inject NavigationManager Navigation
++
++<h2>Edit @Owner/@Name</h2>
++
++<EditForm method="post" FormName="EditRepository" model="Model!" OnValidSubmit="UpdateAsync">
++    <p>
++        <label>Owner <InputText @bind-Value="Model!.Owner" /></label>
++    </p>
++    <p>
++        <label>Name <InputText @bind-Value="Model!.Name" /></label>
++    </p>
++    <p>
++        <label>Default branch (empty = main) <InputText @bind-Value="Model!.DefaultBranch" /></label>
++    </p>
++    <p>
++        <label>Enabled <InputCheckbox @bind-Value="Model!.Enabled" /></label>
++    </p>
++    <button type="submit">Save</button>
++</EditForm>
++
++@if (error is not null)
++{
++    <p role="alert" class="error">@error</p>
++}
++
++@code {
++    [Parameter] public string Owner { get; set; } = "";
++    [Parameter] public string Name { get; set; } = "";
++
++    [SupplyParameterFromForm] private EditRepositoryForm? Model { get; set; }
++
++    private string? error;
++
++    private sealed class EditRepositoryForm
++    {
++        public string Owner { get; set; } = "";
++        public string Name { get; set; } = "";
++        public string? DefaultBranch { get; set; }
++        public bool Enabled { get; set; }
++    }
++
++    protected override async Task OnInitializedAsync()
++    {
++        // POST: the form binding already populated the model — never overwrite it;
++        // GET: prefill from the registered row
++        if (Model is not null)
++            return;
++
++        var entry = await Directory.FindAsync(Owner, Name);
++        if (entry is null)
++        {
++            error = $"{Owner}/{Name} is not registered";
++            return;
++        }
++
++        Model = new EditRepositoryForm
++        {
++            Owner = entry.Owner,
++            Name = entry.Name,
++            DefaultBranch = entry.DefaultBranch,
++            Enabled = entry.Enabled,
++        };
++    }
++
++    private async Task UpdateAsync()
++    {
++        var form = Model!;
++        var result = await Directory.UpdateAsync(
++            new RegisteredRepositoryDirectory.Entry(Owner, Name, null, Enabled: true),
++            new RegisteredRepositoryDirectory.Entry(form.Owner, form.Name, form.DefaultBranch, form.Enabled));
++        if (result.Persisted)
++            Navigation.NavigateTo("/ui/repositories");
++        else
++            error = result.Error;
++    }
++}
+diff --git a/src/Hosts/AppHost/Components/Pages/Repositories/Index.razor b/src/Hosts/AppHost/Components/Pages/Repositories/Index.razor
+new file mode 100644
+index 0000000..63212ca
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/Pages/Repositories/Index.razor
+@@ -0,0 +1,66 @@
++@page "/ui/repositories"
++@using PiAgent.AppHost.Repositories
++@inject RegisteredRepositoryDirectory Directory
++
++@if (error is not null)
++{
++    <p role="alert" class="error">@error</p>
++}
++
++<p><a href="/ui/repositories/add">Add a repository</a></p>
++
++@if (repositories.Count == 0)
++{
++    <p>No registered repositories yet — the sync has nothing to poll. Add one above.</p>
++}
++else
++{
++    <table>
++        <thead>
++        <tr>
++            <th>Owner</th>
++            <th>Name</th>
++            <th>Default branch</th>
++            <th>Enabled</th>
++            <th>Actions</th>
++        </tr>
++        </thead>
++        <tbody>
++        @foreach (var repo in repositories)
++        {
++            <tr data-owner="@repo.Owner" data-name="@repo.Name">
++                <td>@repo.Owner</td>
++                <td>@repo.Name</td>
++                <td>@(string.IsNullOrWhiteSpace(repo.DefaultBranch) ? "main" : repo.DefaultBranch)</td>
++                <td>@(repo.Enabled ? "enabled" : "disabled")</td>
++                <td>
++                    <a href="@($"/ui/repositories/edit/{Uri.EscapeDataString(repo.Owner)}/{Uri.EscapeDataString(repo.Name)}")">edit</a>
++                    <form method="post" action="/ui/repositories/toggle">
++                        <AntiforgeryToken />
++                        <input type="hidden" name="owner" value="@repo.Owner" />
++                        <input type="hidden" name="name" value="@repo.Name" />
++                        <button type="submit">@(repo.Enabled ? "disable" : "enable")</button>
++                    </form>
++                    <form method="post" action="/ui/repositories/delete">
++                        <AntiforgeryToken />
++                        <input type="hidden" name="owner" value="@repo.Owner" />
++                        <input type="hidden" name="name" value="@repo.Name" />
++                        <button type="submit">delete</button>
++                    </form>
++                </td>
++            </tr>
++        }
++        </tbody>
++    </table>
++}
++
++@code {
++    private IReadOnlyList<RegisteredRepositoryDirectory.Entry> repositories = [];
++
++    [SupplyParameterFromQuery] private string? error { get; set; }
++
++    protected override async Task OnInitializedAsync()
++    {
++        repositories = await Directory.ListAsync();
++    }
++}
+diff --git a/src/Hosts/AppHost/Components/Routes.razor b/src/Hosts/AppHost/Components/Routes.razor
+new file mode 100644
+index 0000000..ee49245
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/Routes.razor
+@@ -0,0 +1,10 @@
++<Router AppAssembly="typeof(Program).Assembly">
++    <Found Context="routeData">
++        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
++    </Found>
++    <NotFound>
++        <LayoutView Layout="typeof(Layout.MainLayout)">
++            <p role="alert">Not found.</p>
++        </LayoutView>
++    </NotFound>
++</Router>
+diff --git a/src/Hosts/AppHost/Components/_Imports.razor b/src/Hosts/AppHost/Components/_Imports.razor
+new file mode 100644
+index 0000000..c02b189
+--- /dev/null
++++ b/src/Hosts/AppHost/Components/_Imports.razor
+@@ -0,0 +1,5 @@
++@using System.Net.Http
++@using Microsoft.AspNetCore.Components.Forms
++@using Microsoft.AspNetCore.Components.Routing
++@using Microsoft.AspNetCore.Components.Web
++@using static Microsoft.AspNetCore.Components.Web.RenderMode
+diff --git a/src/Hosts/AppHost/PiAgent.AppHost.csproj b/src/Hosts/AppHost/PiAgent.AppHost.csproj
+index 583f982..d7a3c8b 100644
+--- a/src/Hosts/AppHost/PiAgent.AppHost.csproj
++++ b/src/Hosts/AppHost/PiAgent.AppHost.csproj
+@@ -9,6 +9,7 @@
+     <ProjectReference Include="..\..\Events\PiAgent.Events.csproj" />
+     <ProjectReference Include="..\..\GithubSync\PiAgent.GithubSync.csproj" />
+     <ProjectReference Include="..\..\Orchestration\PiAgent.Orchestration.csproj" />
++    <ProjectReference Include="..\..\Persistence\PiAgent.Persistence.csproj" />
+     <ProjectReference Include="..\..\Platform\PiAgent.Platform.csproj" />
+     <ProjectReference Include="..\..\RunWorker\PiAgent.RunWorker.csproj" />
+     <ProjectReference Include="..\..\Publisher\PiAgent.Publisher.csproj" />
+diff --git a/src/Hosts/AppHost/Program.cs b/src/Hosts/AppHost/Program.cs
+index 91386e4..32d5e62 100644
+--- a/src/Hosts/AppHost/Program.cs
++++ b/src/Hosts/AppHost/Program.cs
+@@ -4,6 +4,7 @@ using PiAgent.Events.Postgres;
+ using PiAgent.GithubSync;
+ using PiAgent.Orchestration;
+ using PiAgent.Persistence;
++using PiAgent.AppHost.Repositories;
+ using PiAgent.RunWorker;
+ using PiAgent.Publisher;
+ using PiAgent.Platform.Http;
+@@ -22,10 +23,12 @@ builder.Services.AddPublisher(builder.Configuration);
+ builder.Services.AddGithubSync(builder.Configuration);
+ 
+ builder.Services.AddRunWorker(builder.Configuration);
++builder.Services.AddRepositoriesUi(builder.Configuration);
+ 
+ var app = builder.Build();
+ app.MapPiEndpoints();
+ app.MapRunWorker();
++app.MapRepositoriesUi();
+ app.Run();
+ 
+ 
+diff --git a/src/Hosts/AppHost/Repositories/PostgresRegisteredRepositorySource.cs b/src/Hosts/AppHost/Repositories/PostgresRegisteredRepositorySource.cs
+new file mode 100644
+index 0000000..b7f8046
+--- /dev/null
++++ b/src/Hosts/AppHost/Repositories/PostgresRegisteredRepositorySource.cs
+@@ -0,0 +1,28 @@
++using Microsoft.EntityFrameworkCore;
++using PiAgent.GithubSync;
++using PiAgent.Persistence;
++
++namespace PiAgent.AppHost.Repositories;
++
++/// <summary>
++/// The Postgres working-set source (ADR-0010): the enabled registered repositories,
++/// resolved fresh over the shared EF context factory every call — the sync worker calls
++/// it at the top of each poll cycle, so UI changes apply without a restart. Lives in the
++/// AppHost composition: GithubSync owns only the shallow seam, not the database access.
++/// </summary>
++public sealed class PostgresRegisteredRepositorySource(IDbContextFactory<AppDbContext> contexts)
++    : IRegisteredRepositorySource
++{
++    public async Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct)
++    {
++        await using var context = await contexts.CreateDbContextAsync(ct);
++        var rows = await context.Repositories
++            .AsNoTracking()
++            .Where(r => r.Enabled)
++            .OrderBy(r => r.Owner)
++            .ThenBy(r => r.Name)
++            .Select(r => new { r.Owner, r.Name })
++            .ToListAsync(ct);
++        return rows.Select(r => new SyncConfig.RepoConfig(r.Owner, r.Name)).ToList();
++    }
++}
+diff --git a/src/Hosts/AppHost/Repositories/RegisteredRepositoryDirectory.cs b/src/Hosts/AppHost/Repositories/RegisteredRepositoryDirectory.cs
+new file mode 100644
+index 0000000..46227de
+--- /dev/null
++++ b/src/Hosts/AppHost/Repositories/RegisteredRepositoryDirectory.cs
+@@ -0,0 +1,134 @@
++using System.Text.RegularExpressions;
++using Microsoft.EntityFrameworkCore;
++using PiAgent.GithubSync;
++using PiAgent.Persistence;
++using PiAgent.Persistence.Entities;
++
++namespace PiAgent.AppHost.Repositories;
++
++/// <summary>
++/// The registered-repository directory (ADR-0010): the one write path for orch_repository —
++/// validation, GitHub verification and persistence, used by the /ui Blazor pages.
++///
++/// Validation: owner and name non-blank, no whitespace or separator characters (they bind
++/// to separate Owner/Name fields — never one owner/name string), duplicates rejected
++/// case-insensitively; default_branch may stay blank (→ "main" at resolution time).
++///
++/// Verification (Q9): every add and edit calls GET /repos/{owner}/{name} with the sync
++/// read PAT through IGithubReadApi BEFORE persisting — verified: persist; not verified:
++/// reject, persist nothing. Fail-closed: when the read seam is not registered (sync worker
++/// gate off in some dev wiring), verification is unavailable and every write is rejected
++/// with that reason stated — never silently allowed.
++/// </summary>
++public sealed partial class RegisteredRepositoryDirectory(
++    IDbContextFactory<AppDbContext> contexts,
++    IGithubReadApi? github)
++{
++    public sealed record Entry(string Owner, string Name, string? DefaultBranch, bool Enabled);
++
++    /// <summary>The outcome of a write: persisted, or the rejection reason for the UI.</summary>
++    public sealed record Result(bool Persisted, string? Error = null)
++    {
++        public static Result Ok() => new(true);
++        public static Result Rejected(string error) => new(false, error);
++    }
++
++    /// <summary>All registered repositories, newest last (index page order: owner, name).</summary>
++    public async Task<IReadOnlyList<Entry>> ListAsync(CancellationToken ct = default)
++    {
++        await using var context = await contexts.CreateDbContextAsync(ct);
++        var rows = await context.Repositories
++            .AsNoTracking()
++            .OrderBy(r => r.Owner).ThenBy(r => r.Name)
++            .Select(r => new Entry(r.Owner, r.Name, r.DefaultBranch, r.Enabled))
++            .ToListAsync(ct);
++        return rows;
++    }
++
++    public async Task<Entry?> FindAsync(string owner, string name, CancellationToken ct = default)
++    {
++        await using var context = await contexts.CreateDbContextAsync(ct);
++        var row = await FindRowAsync(context, owner, name, ct);
++        return row is null
++            ? null
++            : new Entry(row.Owner, row.Name, row.DefaultBranch, row.Enabled);
++    }
++
++    public Task<Result> AddAsync(Entry input, CancellationToken ct = default) =>
++        WriteAsync(original: null, input, ct);
++
++    public Task<Result> UpdateAsync(Entry original, Entry updated, CancellationToken ct = default) =>
++        WriteAsync(original, updated, ct);
++
++    /// <summary>Removes the registration outright — no Workflow is touched (ADR-0010):
++    /// active Runs continue under their own lifecycle; only future cycles stop seeing it.</summary>
++    public async Task DeleteAsync(string owner, string name, CancellationToken ct = default)
++    {
++        await using var context = await contexts.CreateDbContextAsync(ct);
++        var row = await FindRowAsync(context, owner, name, ct);
++        if (row is not null)
++        {
++            context.Remove(row);
++            await context.SaveChangesAsync(ct);
++        }
++    }
++
++    private async Task<Result> WriteAsync(Entry? original, Entry input, CancellationToken ct)
++    {
++        var owner = input.Owner.Trim();
++        var name = input.Name.Trim();
++        var branch = string.IsNullOrWhiteSpace(input.DefaultBranch) ? null : input.DefaultBranch.Trim();
++
++        if (!GitHubName().IsMatch(owner))
++            return Result.Rejected($"owner '{input.Owner}' is not a valid GitHub owner " +
++                "(non-blank, no whitespace or separator characters)");
++        if (!GitHubName().IsMatch(name))
++            return Result.Rejected($"name '{input.Name}' is not a valid GitHub repository name " +
++                "(non-blank, no whitespace or separator characters)");
++
++        await using var context = await contexts.CreateDbContextAsync(ct);
++
++        var duplicate = await context.Repositories
++            .AsNoTracking()
++            .FirstOrDefaultAsync(r =>
++                r.Owner.ToLower() == owner.ToLower() && r.Name.ToLower() == name.ToLower(), ct);
++        // on edit, the row itself (matched by its unmodified owner/name) is not a duplicate
++        if (duplicate is not null && (original is null || duplicate.Id != (await FindRowAsync(context, original.Owner, original.Name, ct))?.Id))
++            return Result.Rejected($"{owner}/{name} is already registered");
++
++        // GitHub verification before persisting (Q9) — fail-closed when unavailable
++        if (github is null)
++            return Result.Rejected("GitHub verification is unavailable (the read API is not " +
++                "registered) — the write is rejected");
++        if (!await github.GetRepositoryAsync(owner, name, ct))
++            return Result.Rejected($"GitHub verification failed: '{owner}/{name}' was not " +
++                "found or is not visible to the sync PAT — nothing was saved");
++
++        if (original is null)
++        {
++            context.Add(new RepositoryEntity
++                { Owner = owner, Name = name, DefaultBranch = branch, Enabled = input.Enabled });
++        }
++        else
++        {
++            var row = await FindRowAsync(context, original.Owner, original.Name, ct);
++            if (row is null)
++                return Result.Rejected($"{original.Owner}/{original.Name} no longer exists");
++            row.Owner = owner;
++            row.Name = name;
++            row.DefaultBranch = branch;
++            row.Enabled = input.Enabled;
++        }
++
++        await context.SaveChangesAsync(ct);
++        return Result.Ok();
++    }
++
++    private static async Task<RepositoryEntity?> FindRowAsync(
++        AppDbContext context, string owner, string name, CancellationToken ct) =>
++        await context.Repositories.FirstOrDefaultAsync(
++            r => r.Owner.ToLower() == owner.ToLower() && r.Name.ToLower() == name.ToLower(), ct);
++
++    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$")]
++    private static partial Regex GitHubName();
++}
+diff --git a/src/Hosts/AppHost/Repositories/RepositoriesUiExtensions.cs b/src/Hosts/AppHost/Repositories/RepositoriesUiExtensions.cs
+new file mode 100644
+index 0000000..73d551a
+--- /dev/null
++++ b/src/Hosts/AppHost/Repositories/RepositoriesUiExtensions.cs
+@@ -0,0 +1,65 @@
++using Microsoft.AspNetCore.Components;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using PiAgent.GithubSync;
++using PiAgent.Persistence;
++
++namespace PiAgent.AppHost.Repositories;
++
++/// <summary>
++/// AppHost wiring for the registered-repository UI (ADR-0010): the Postgres working-set
++/// source (always registered — the sync worker resolves it per cycle when its gate is
++/// on), the write directory (fail-closed on verification: without the sync's read API
++/// every write is rejected), and the static-SSR Blazor pages under /ui/repositories.
++/// No authentication in v1 — the UI publishes on 127.0.0.1 only (single-user localhost).
++/// </summary>
++public static class RepositoriesUiExtensions
++{
++    public static IServiceCollection AddRepositoriesUi(this IServiceCollection services, IConfiguration configuration)
++    {
++        services.AddRazorComponents();
++        services.AddAntiforgery();
++
++        services.AddSingleton<PostgresRegisteredRepositorySource>();
++        services.AddSingleton<IRegisteredRepositorySource>(sp =>
++            sp.GetRequiredService<PostgresRegisteredRepositorySource>());
++
++        services.AddSingleton(sp => new RegisteredRepositoryDirectory(
++            sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
++            sp.GetService<IGithubReadApi>()));
++
++        return services;
++    }
++
++    public static WebApplication MapRepositoriesUi(this WebApplication app)
++    {
++        app.UseAntiforgery();
++        app.MapRazorComponents<Components.App>();
++
++        // the index row actions: PRG over plain HTML forms (no JS, no circuit) — the
++        // antiforgery token is rendered in-form by <AntiforgeryToken />
++        app.MapPost("/ui/repositories/toggle", async (HttpRequest request, RegisteredRepositoryDirectory directory, CancellationToken ct) =>
++        {
++            var form = await request.ReadFormAsync(ct);
++            var entry = await directory.FindAsync(Form(form, "owner"), Form(form, "name"), ct);
++            if (entry is null)
++                return Results.Redirect("/ui/repositories");
++            var result = await directory.UpdateAsync(entry, entry with { Enabled = !entry.Enabled }, ct);
++            return result.Persisted
++                ? Results.Redirect("/ui/repositories")
++                : Results.Redirect($"/ui/repositories?error={Uri.EscapeDataString(result.Error!)}");
++        });
++
++        app.MapPost("/ui/repositories/delete", async (HttpRequest request, RegisteredRepositoryDirectory directory, CancellationToken ct) =>
++        {
++            var form = await request.ReadFormAsync(ct);
++            await directory.DeleteAsync(Form(form, "owner"), Form(form, "name"), ct);
++            return Results.Redirect("/ui/repositories");
++        });
++
++        return app;
++    }
++
++    private static string Form(IFormCollection form, string key) => form[key].ToString();
++}
+diff --git a/src/Orchestration/OrchestrationOptions.cs b/src/Orchestration/OrchestrationOptions.cs
+index 9854a26..5e88a79 100644
+--- a/src/Orchestration/OrchestrationOptions.cs
++++ b/src/Orchestration/OrchestrationOptions.cs
+@@ -20,14 +20,7 @@ public sealed class OrchestrationOptions
+     /// <summary>Auto-retries of a failed Run before the Workflow parks for a human.</summary>
+     public int MaxRunRetries { get; set; } = 2;
+ 
+-    /// <summary>
+-    /// Default (PR-base) branch per repository, key "owner/name" — read from the config
+-    /// plane's repositories.json (optional default_branch per entry) at wiring time.
+-    /// </summary>
+-    public IReadOnlyDictionary<string, string> DefaultBranches { get; set; } =
+-        new Dictionary<string, string>();
+-
+-    /// <summary>The default branch for a repository with no config entry.</summary>
++    /// <summary>The default branch for a repository with no registered row (ADR-0010).</summary>
+     public string DefaultBranchFallback { get; set; } = "main";
+ 
+     /// <summary>
+diff --git a/src/Orchestration/OrchestrationServiceCollectionExtensions.cs b/src/Orchestration/OrchestrationServiceCollectionExtensions.cs
+index 8848d96..f6e7faa 100644
+--- a/src/Orchestration/OrchestrationServiceCollectionExtensions.cs
++++ b/src/Orchestration/OrchestrationServiceCollectionExtensions.cs
+@@ -27,9 +27,6 @@ public static class OrchestrationServiceCollectionExtensions
+             .Bind(configuration.GetSection(OrchestrationOptions.SectionName))
+             .PostConfigure(o =>
+             {
+-                if (o.DefaultBranches.Count == 0)
+-                    o.DefaultBranches = RepositoriesConfig.ReadDefaultBranches(
+-                        configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
+                 if (o.ProfileSecrets.Count == 0)
+                     o.ProfileSecrets = ReadProfileSecrets(
+                         configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
+diff --git a/src/Orchestration/Orchestrator.cs b/src/Orchestration/Orchestrator.cs
+index 424fff6..474175a 100644
+--- a/src/Orchestration/Orchestrator.cs
++++ b/src/Orchestration/Orchestrator.cs
+@@ -454,7 +454,8 @@ public sealed class Orchestrator(
+             Command = string.IsNullOrWhiteSpace(text) ? command : text,
+             Profile = Options.WorkerProfile,
+             AgentBranch = resume ? workflow.AgentBranch : null,
+-            DefaultBranch = DefaultBranchFor(workflow.Owner, workflow.Repo),
++            DefaultBranch = await state.FindDefaultBranchAsync(workflow.Owner, workflow.Repo, uow, ct)
++                ?? Options.DefaultBranchFallback,
+             ReviewHeadSha = resume ? workflow.HeadSha : null,
+         };
+         // the globally unique pi session id (docs/run-session-id.md): generated here, persisted
+@@ -521,11 +522,6 @@ public sealed class Orchestrator(
+             ? names
+             : [];
+ 
+-    private string DefaultBranchFor(string owner, string repo) =>
+-        Options.DefaultBranches.TryGetValue($"{owner}/{repo}", out var branch)
+-            ? branch
+-            : Options.DefaultBranchFallback;
+-
+     private bool ContinuesPreviousSession(string profile) =>
+         Options.ProfileResumeSession.TryGetValue(profile, out var cont) && cont;
+ 
+diff --git a/src/Orchestration/RepositoriesConfig.cs b/src/Orchestration/RepositoriesConfig.cs
+deleted file mode 100644
+index 4c99da1..0000000
+--- a/src/Orchestration/RepositoriesConfig.cs
++++ /dev/null
+@@ -1,40 +0,0 @@
+-using System.Text.Json;
+-using PiAgent.Platform.Config;
+-
+-namespace PiAgent.Orchestration;
+-
+-/// <summary>
+-/// The config-plane repositories.json (deploy/config, the sync's source of registered
+-/// repositories): the Orchestrator reads only the optional per-entry default_branch —
+-/// the PR base branch a RunInput points at (docs/run-worker.md "Run input (pointers v2)").
+-/// The Orchestrator itself carries no GitHub knowledge; the branch table is config.
+-/// </summary>
+-public static class RepositoriesConfig
+-{
+-    public static IReadOnlyDictionary<string, string> ReadDefaultBranches(string configDir)
+-    {
+-        var root = ConfigJson.Read<RepositoriesRoot>(Path.Combine(configDir, "repositories.json"));
+-        var branches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+-        foreach (var entry in root?.Repositories ?? [])
+-        {
+-            if (string.IsNullOrWhiteSpace(entry.Owner) || string.IsNullOrWhiteSpace(entry.Name))
+-                continue;
+-            if (!string.IsNullOrWhiteSpace(entry.DefaultBranch))
+-                branches[$"{entry.Owner}/{entry.Name}"] = entry.DefaultBranch;
+-        }
+-
+-        return branches;
+-    }
+-
+-    private sealed class RepositoriesRoot
+-    {
+-        public List<RepoEntry> Repositories { get; init; } = [];
+-    }
+-
+-    private sealed class RepoEntry
+-    {
+-        public string Owner { get; init; } = "";
+-        public string Name { get; init; } = "";
+-        public string? DefaultBranch { get; init; }
+-    }
+-}
+diff --git a/src/Orchestration/State/IOrchestrationState.cs b/src/Orchestration/State/IOrchestrationState.cs
+index 7ff8a68..3c9240d 100644
+--- a/src/Orchestration/State/IOrchestrationState.cs
++++ b/src/Orchestration/State/IOrchestrationState.cs
+@@ -73,4 +73,12 @@ public interface IOrchestrationState
+ 
+     /// <summary>All runs of the Workflow, oldest first (retry accounting, the stop path).</summary>
+     Task<IReadOnlyList<RunRow>> ListRunsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
++
++    /// <summary>
++    /// The registered repository's default_branch (ADR-0010) — the PR base a Run points
++    /// at, resolved inside the scheduling unit of work (same transaction). Null when no
++    /// registered row (or a blank branch): the Orchestrator applies its fallback.
++    /// Case-insensitive on owner/name, like the registration check.
++    /// </summary>
++    Task<string?> FindDefaultBranchAsync(string owner, string repo, IOrchestrationUnitOfWork uow, CancellationToken ct);
+ }
+diff --git a/src/Orchestration/State/PostgresOrchestrationState.cs b/src/Orchestration/State/PostgresOrchestrationState.cs
+index d51c9b6..e2658b0 100644
+--- a/src/Orchestration/State/PostgresOrchestrationState.cs
++++ b/src/Orchestration/State/PostgresOrchestrationState.cs
+@@ -226,4 +226,20 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
+             runs.Add(MapRun(reader));
+         return runs;
+     }
++
++    public async Task<string?> FindDefaultBranchAsync(string owner, string repo, IOrchestrationUnitOfWork uow, CancellationToken ct)
++    {
++        var connection = ((PgUnitOfWork)uow).Connection;
++        await using var cmd = new NpgsqlCommand(
++            """
++            SELECT default_branch FROM orch_repository
++            WHERE lower(owner) = lower(@owner) AND lower(name) = lower(@name)
++            """,
++            connection, ((PgUnitOfWork)uow).Transaction);
++        cmd.Parameters.AddWithValue("owner", owner);
++        cmd.Parameters.AddWithValue("repo", repo);
++
++        await using var reader = await cmd.ExecuteReaderAsync(ct);
++        return await reader.ReadAsync(ct) && !reader.IsDBNull(0) ? reader.GetString(0) : null;
++    }
+ }
+diff --git a/src/Persistence/AppDbContext.cs b/src/Persistence/AppDbContext.cs
+index e1aa514..77a02a4 100644
+--- a/src/Persistence/AppDbContext.cs
++++ b/src/Persistence/AppDbContext.cs
+@@ -11,6 +11,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
+     public DbSet<DeadLetterEntity> DeadLetters => Set<DeadLetterEntity>();
+     public DbSet<RunContainerEntity> RunContainers => Set<RunContainerEntity>();
+     public DbSet<PublishMarkerEntity> PublishMarkers => Set<PublishMarkerEntity>();
++    public DbSet<RepositoryEntity> Repositories => Set<RepositoryEntity>();
+ 
+     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
+ 
+@@ -156,6 +157,24 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
+                 .HasConstraintName("fk_run_container_orch_run_run_id");
+         });
+ 
++        modelBuilder.Entity<RepositoryEntity>(entity =>
++        {
++            entity.ToTable("orch_repository");
++            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
++            entity.Property(x => x.Owner).HasColumnName("owner");
++            entity.Property(x => x.Name).HasColumnName("name");
++            entity.Property(x => x.DefaultBranch).HasColumnName("default_branch");
++            entity.Property(x => x.Enabled).HasColumnName("enabled");
++            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
++            entity.HasKey(x => x.Id).HasName("pk_orch_repository");
++            entity.Property(x => x.Owner).IsRequired();
++            entity.Property(x => x.Name).IsRequired();
++            entity.Property(x => x.Enabled).IsRequired().HasDefaultValue(true);
++            entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
++            entity.HasAlternateKey(x => new { x.Owner, x.Name })
++                .HasName("orch_repository_owner_name_key");
++        });
++
+         modelBuilder.Entity<PublishMarkerEntity>(entity =>
+         {
+             entity.ToTable("publish_marker");
+diff --git a/src/Persistence/Entities/RepositoryEntity.cs b/src/Persistence/Entities/RepositoryEntity.cs
+new file mode 100644
+index 0000000..d4332f3
+--- /dev/null
++++ b/src/Persistence/Entities/RepositoryEntity.cs
+@@ -0,0 +1,16 @@
++namespace PiAgent.Persistence.Entities;
++
++/// <summary>
++/// A registered repository (GLOSSARY, ADR-0010): runtime-managed state, not config
++/// plane — the sync's polling working set and the PR-base branch source, managed
++/// through the AppHost's /ui Blazor pages.
++/// </summary>
++public sealed class RepositoryEntity
++{
++    public long Id { get; set; }
++    public required string Owner { get; set; }
++    public required string Name { get; set; }
++    public string? DefaultBranch { get; set; }
++    public bool Enabled { get; set; }
++    public DateTime CreatedAt { get; set; }
++}
+diff --git a/src/Persistence/Migrations/20261204000000_AddRegisteredRepositories.cs b/src/Persistence/Migrations/20261204000000_AddRegisteredRepositories.cs
+new file mode 100644
+index 0000000..0c27a97
+--- /dev/null
++++ b/src/Persistence/Migrations/20261204000000_AddRegisteredRepositories.cs
+@@ -0,0 +1,50 @@
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++using PiAgent.Persistence;
++using PiAgent.Persistence.Entities;
++
++namespace PiAgent.Persistence.Migrations;
++
++/// <summary>
++/// The orch_repository table (ADR-0010): registered repositories leave the config
++/// plane's repositories.json for runtime-managed database state — the sync's polling
++/// working set and the Orchestrator's PR-base branch source, managed through the
++/// AppHost's /ui Blazor pages. The table starts empty (no seed, owner decision).
++/// </summary>
++[DbContext(typeof(AppDbContext))]
++[Migration("20261204000000_AddRegisteredRepositories")]
++public sealed class AddRegisteredRepositories : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE orch_repository (
++                id bigint GENERATED BY DEFAULT AS IDENTITY NOT NULL,
++                owner text NOT NULL,
++                name text NOT NULL,
++                default_branch text,
++                enabled boolean NOT NULL DEFAULT true,
++                created_at timestamp with time zone NOT NULL DEFAULT now(),
++                CONSTRAINT pk_orch_repository PRIMARY KEY (id),
++                CONSTRAINT orch_repository_owner_name_key UNIQUE (owner, name)
++            );
++            """);
++    }
++
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++        modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
++        modelBuilder.HasAnnotation("Relational:MaxIdentifierLength", 63);
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++        AppDbContext.ConfigureModel(modelBuilder);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            DROP TABLE orch_repository;
++            """);
++    }
++}
+diff --git a/src/PiAgent.slnx b/src/PiAgent.slnx
+index 62e9d1b..ab3190b 100644
+--- a/src/PiAgent.slnx
++++ b/src/PiAgent.slnx
+@@ -8,6 +8,7 @@
+   <Project Path="Publisher/PiAgent.Publisher.csproj" />
+   <Project Path="RunWorker/PiAgent.RunWorker.csproj" />
+   <Project Path="Platform/PiAgent.Platform.csproj" />
++  <Project Path="tests/AppHost.Tests/PiAgent.AppHost.Tests.csproj" />
+   <Project Path="tests/Events.Tests/PiAgent.Events.Tests.csproj" />
+   <Project Path="tests/Architecture.Tests/PiAgent.Architecture.Tests.csproj" />
+   <Project Path="tests/Platform.Tests/PiAgent.Platform.Tests.csproj" />
+diff --git a/src/README.md b/src/README.md
+index 5f5e407..0d7e2ae 100644
+--- a/src/README.md
++++ b/src/README.md
+@@ -23,10 +23,10 @@ node test suite on every pull request.
+ | `Persistence/` | central EF Core model, PostgreSQL mapping, and versioned schema migrations |
+ | `Events/` | the EventLog module: typed event vocabulary (`Events/`), `IEventLog` + Postgres adapter (SKIP LOCKED claim, per-stream order, visibility timeout, dead-letter + replay), in-memory adapter, consumer runner (`Delivery/`) |
+ | `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Run state machines, command admission and wake rules, one active Run per Workflow, retry/cancel policy, publication routing; Postgres + in-memory state adapters |
+-| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command` |
++| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command`; the working-set seam (registered repositories resolve from the DB per cycle, ADR-0010) |
+ | `Publisher/` | the only GitHub write path: a consumer of `publish_*` events, key-once idempotent; rate-limit handling lives here, nowhere else |
+ | `RunWorker/` | container provisioning + supervision: claims `run_scheduled`, writes the run tree (input.json pointers, secret binds), per-run tokens, the `POST /events` egress endpoint, the watchdog |
+-| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) |
++| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) + the registered-repositories Blazor UI (`/ui/repositories`, ADR-0010) |
+ | `Hosts/Migrator/` | one-shot executable that applies EF Core migrations before AppHost starts |
+ | `tests/` | `Architecture.Tests` (module boundaries), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests` |
+ | `Dockerfile` | one multi-stage build for AppHost and Migrator (`--build-arg SERVICE=AppHost` or `Migrator`) |
+@@ -35,7 +35,7 @@ Outside `src/` (repo root):
+ 
+ | path | what |
+ |---|---|
+-| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json` (`//` comments allowed) — mounted read-only at the config root |
++| `deploy/config/` | configuration-plane JSON: `system.json` (`//` comments allowed) — mounted read-only at the config root; registered repositories live in the database instead (ADR-0010) |
+ | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
+ | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
+ | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
+@@ -67,8 +67,8 @@ else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
+ 
+ - `system.json` — `github.bot_login` + operational knobs + the profile maps
+   (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
+-- `repositories.json` — registered repositories (allowlist semantics) + the default-branch
+-  map the Orchestrator reads for `RunInput.DefaultBranch`.
++- Registered repositories are **not** config plane: they live in the `orch_repository`
++  table and are managed through the AppHost's `/ui/repositories` Blazor pages (ADR-0010).
+ - `agents/<name>/agent.json` — the agent's tools (a subset of the ONE catalog
+   `agents/_runtime/tools.json`) + clone_mode + prompt path; the single source for the
+   generated `mcp.json` (built into the image).
+@@ -94,6 +94,7 @@ only, ADR-0001 carve-out). Missing secret file → fail-closed (`run_failed`, ca
+ | postgres | `127.0.0.1:5432` (dev only) | local pgAdmin/debugging |
+ | loki | `127.0.0.1:3100` | log lake |
+ | grafana | `127.0.0.1:3000` | the provisioned log dashboard |
++| repositories UI | `127.0.0.1:8081` (dev only) | the AppHost's `/ui/repositories` Blazor pages (ADR-0010) |
+ | app-host, agent containers | private network only | no external exposure; health via `docker compose exec` |
+ 
+ ## Metrics baseline
+diff --git a/src/tests/AppHost.Tests/PiAgent.AppHost.Tests.csproj b/src/tests/AppHost.Tests/PiAgent.AppHost.Tests.csproj
+new file mode 100644
+index 0000000..4072428
+--- /dev/null
++++ b/src/tests/AppHost.Tests/PiAgent.AppHost.Tests.csproj
+@@ -0,0 +1,30 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <RootNamespace>PiAgent.AppHost.Tests</RootNamespace>
++    <IsPackable>false</IsPackable>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <FrameworkReference Include="Microsoft.AspNetCore.App" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
++    <PackageReference Include="Microsoft.NET.Test.Sdk" />
++    <PackageReference Include="Testcontainers.PostgreSql" />
++    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.runner.visualstudio" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <Compile Include="..\Shared\PostgresFixture.cs" Link="PostgresFixture.cs" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <ProjectReference Include="..\..\Events\PiAgent.Events.csproj" />
++    <ProjectReference Include="..\..\Hosts\AppHost\PiAgent.AppHost.csproj" />
++  </ItemGroup>
++
++</Project>
+diff --git a/src/tests/AppHost.Tests/RegisteredRepositoryDirectoryTests.cs b/src/tests/AppHost.Tests/RegisteredRepositoryDirectoryTests.cs
+new file mode 100644
+index 0000000..02f88f9
+--- /dev/null
++++ b/src/tests/AppHost.Tests/RegisteredRepositoryDirectoryTests.cs
+@@ -0,0 +1,135 @@
++using PiAgent.AppHost.Repositories;
++using PiAgent.GithubSync;
++using PiAgent.Tests.Postgres;
++using Xunit;
++
++namespace PiAgent.AppHost.Tests;
++
++/// <summary>
++/// The registered-repository directory — the one write path for orch_repository
++/// (ADR-0010): validation, GitHub verification before persisting (fail-closed), and
++/// duplicate rejection, against the real database.
++/// </summary>
++[Collection("PostgresLog")]
++public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAsyncLifetime
++{
++    private readonly FakeReadApi _github = new();
++
++    private RegisteredRepositoryDirectory NewDirectory(IGithubReadApi? github = null) =>
++        new(fx.ContextFactory, github ?? _github);
++
++    public Task InitializeAsync() => Task.CompletedTask;
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    [Fact]
++    public async Task A_verified_add_persists_the_entry()
++    {
++        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
++
++        Assert.True(result.Persisted, result.Error);
++        var entry = Assert.Single(await NewDirectory().ListAsync());
++        Assert.Equal("o", entry.Owner);
++        Assert.Equal("r", entry.Name);
++        Assert.Null(entry.DefaultBranch);
++        Assert.True(entry.Enabled);
++    }
++
++    [Fact]
++    public async Task An_unverified_add_is_rejected_and_persists_nothing()
++    {
++        _github.Verified = false;
++
++        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
++
++        Assert.False(result.Persisted);
++        Assert.NotNull(result.Error);
++        Assert.Empty(await NewDirectory().ListAsync());
++    }
++
++    [Fact]
++    public async Task Without_the_read_seam_every_write_is_rejected_fail_closed()
++    {
++        var result = await NewDirectory(github: null).AddAsync(new("o", "r", null, Enabled: true));
++
++        Assert.False(result.Persisted);
++        Assert.Contains("unavailable", result.Error);
++        Assert.Empty(await NewDirectory().ListAsync());
++    }
++
++    [Fact]
++    public async Task A_duplicate_registration_is_rejected_case_insensitively()
++    {
++        var directory = NewDirectory();
++        await directory.AddAsync(new("o", "r", null, Enabled: true));
++
++        var same = await directory.AddAsync(new("o", "r", null, Enabled: true));
++        var differentCase = await directory.AddAsync(new("O", "R", null, Enabled: true));
++
++        Assert.False(same.Persisted);
++        Assert.Contains("already registered", same.Error);
++        Assert.False(differentCase.Persisted);
++        Assert.Single(await directory.ListAsync());
++    }
++
++    [Fact]
++    public async Task Format_validation_rejects_blank_and_separated_identifiers()
++    {
++        var directory = NewDirectory();
++
++        Assert.False((await directory.AddAsync(new("", "r", null, Enabled: true))).Persisted);
++        Assert.False((await directory.AddAsync(new("o", "", null, Enabled: true))).Persisted);
++        Assert.False((await directory.AddAsync(new("o r", "r", null, Enabled: true))).Persisted);
++        Assert.False((await directory.AddAsync(new("o", "r/x", null, Enabled: true))).Persisted);
++        Assert.Empty(await directory.ListAsync());
++    }
++
++    [Fact]
++    public async Task An_edit_persists_the_change_and_a_rename_keeps_one_row()
++    {
++        var directory = NewDirectory();
++        await directory.AddAsync(new("o", "r", null, Enabled: true));
++        var original = (await directory.ListAsync()).Single();
++
++        var result = await directory.UpdateAsync(
++            original, original with { Owner = "o", Name = "renamed", DefaultBranch = "develop" });
++
++        Assert.True(result.Persisted, result.Error);
++        var entry = Assert.Single(await directory.ListAsync());
++        Assert.Equal("renamed", entry.Name);
++        Assert.Equal("develop", entry.DefaultBranch);
++    }
++
++    [Fact]
++    public async Task Delete_removes_the_row()
++    {
++        var directory = NewDirectory();
++        await directory.AddAsync(new("o", "r", null, Enabled: true));
++
++        await directory.DeleteAsync("o", "r");
++
++        Assert.Empty(await directory.ListAsync());
++    }
++
++    private sealed class FakeReadApi : IGithubReadApi
++    {
++        public bool Verified { get; set; } = true;
++
++        public Task<IReadOnlyList<GithubItem>> ListItemsAsync(string owner, string repo, CancellationToken ct) =>
++            Task.FromResult<IReadOnlyList<GithubItem>>([]);
++
++        public Task<IReadOnlyList<GithubComment>> ListCommentsAsync(string owner, string repo, long itemNumber, CancellationToken ct) =>
++            Task.FromResult<IReadOnlyList<GithubComment>>([]);
++
++        public Task<string?> GetPullHeadShaAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
++            Task.FromResult<string?>(null);
++
++        public Task<IReadOnlyList<GithubReview>> ListReviewsAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
++            Task.FromResult<IReadOnlyList<GithubReview>>([]);
++
++        public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
++            Task.FromResult<string?>(null);
++
++        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
++            Task.FromResult(Verified);
++    }
++}
+diff --git a/src/tests/AppHost.Tests/RegisteredRepositorySourceTests.cs b/src/tests/AppHost.Tests/RegisteredRepositorySourceTests.cs
+new file mode 100644
+index 0000000..088ec9a
+--- /dev/null
++++ b/src/tests/AppHost.Tests/RegisteredRepositorySourceTests.cs
+@@ -0,0 +1,57 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++using PiAgent.AppHost.Repositories;
++using PiAgent.GithubSync;
++using PiAgent.Persistence;
++using PiAgent.Persistence.Entities;
++using PiAgent.Tests.Postgres;
++using Xunit;
++
++namespace PiAgent.AppHost.Tests;
++
++/// <summary>
++/// The Postgres registered-repository source against the real database (ADR-0010):
++/// enabled-only, deterministically sorted, and resolved fresh per call — a row inserted
++/// after construction is visible on the next resolution (the no-restart requirement).
++/// </summary>
++[Collection("PostgresLog")]
++public sealed class RegisteredRepositorySourceTests(PostgresFixture fx)
++{
++    [Fact]
++    public async Task Returns_enabled_repositories_sorted()
++    {
++        await SeedAsync(
++            new RepositoryEntity { Owner = "b", Name = "r2", Enabled = false },
++            new RepositoryEntity { Owner = "a", Name = "r2", Enabled = true },
++            new RepositoryEntity { Owner = "a", Name = "r1", Enabled = true });
++
++        var source = new PostgresRegisteredRepositorySource(fx.ContextFactory);
++
++        Assert.Equal(
++        [
++            new SyncConfig.RepoConfig("a", "r1"),
++            new SyncConfig.RepoConfig("a", "r2"),
++        ],
++        await source.GetEnabledAsync(CancellationToken.None));
++    }
++
++    [Fact]
++    public async Task Resolves_fresh_per_call_no_restart()
++    {
++        var source = new PostgresRegisteredRepositorySource(fx.ContextFactory);
++        Assert.Empty(await source.GetEnabledAsync(CancellationToken.None));
++
++        await SeedAsync(new RepositoryEntity { Owner = "late", Name = "added", Enabled = true });
++
++        Assert.Equal(
++            [new SyncConfig.RepoConfig("late", "added")],
++            await source.GetEnabledAsync(CancellationToken.None));
++    }
++
++    private async Task SeedAsync(params RepositoryEntity[] rows)
++    {
++        await using var context = await fx.ContextFactory.CreateDbContextAsync();
++        context.AddRange(rows);
++        await context.SaveChangesAsync();
++    }
++}
+diff --git a/src/tests/AppHost.Tests/RepositoriesUiTests.cs b/src/tests/AppHost.Tests/RepositoriesUiTests.cs
+new file mode 100644
+index 0000000..df6a64a
+--- /dev/null
++++ b/src/tests/AppHost.Tests/RepositoriesUiTests.cs
+@@ -0,0 +1,216 @@
++using System.Text.RegularExpressions;
++using Microsoft.AspNetCore.Builder;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.TestHost;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++using PiAgent.AppHost.Repositories;
++using PiAgent.GithubSync;
++using PiAgent.Persistence;
++using PiAgent.Persistence.Entities;
++using PiAgent.Tests.Postgres;
++using Xunit;
++
++namespace PiAgent.AppHost.Tests;
++
++/// <summary>
++/// The /ui/repositories pages over HTTP (static-SSR Blazor, Platform.Tests prior art):
++/// the list renders the table, the add form's happy path lands a row, an unverified add
++/// re-renders the error persisting nothing, and toggle/delete change the table. The read
++/// API is a fake — no GitHub calls, no credentials.
++/// </summary>
++[Collection("PostgresLog")]
++public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
++{
++    private readonly FakeReadApi _github = new();
++
++    public Task InitializeAsync() => Task.CompletedTask;
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    private async Task<WebApplication> NewAppAsync()
++    {
++        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
++        {
++            ["ConnectionStrings:DefaultDb"] = fx.ConnectionString,
++        }).Build();
++
++        var builder = WebApplication.CreateBuilder();
++        builder.WebHost.UseTestServer();
++        builder.Logging.ClearProviders();
++        builder.Services.AddPiPersistence(configuration);
++        builder.Services.AddSingleton<IGithubReadApi>(_github);
++        builder.Services.AddRepositoriesUi(configuration);
++
++        var app = builder.Build();
++        app.MapRepositoriesUi();
++        await app.StartAsync();
++        return app;
++    }
++
++    private static HttpClient Client(WebApplication app) => app.GetTestClient();
++
++    private static void AssertAccepted(HttpResponseMessage response)
++    {
++        Assert.True(response.IsSuccessStatusCode || (int)response.StatusCode is 302 or 303,
++            $"form post failed: {(int)response.StatusCode} {response.StatusCode}");
++    }
++
++    [Fact]
++    public async Task The_index_lists_registered_repositories_with_main_fallback()
++    {
++        await using var app = await NewAppAsync();
++        await SeedAsync(
++            new RepositoryEntity { Owner = "octo", Name = "works", DefaultBranch = "develop", Enabled = true },
++            new RepositoryEntity { Owner = "octo", Name = "nobra", DefaultBranch = null, Enabled = false });
++
++        var html = await Client(app).GetStringAsync("/ui/repositories");
++
++        Assert.Contains("octo", html);
++        Assert.Contains("works", html);
++        Assert.Contains("develop", html);
++        Assert.Contains("nobra", html);
++        Assert.Contains("main", html); // the blank-branch fallback rendering
++        Assert.Contains("disabled", html);
++    }
++
++    [Fact]
++    public async Task The_add_form_happy_path_lands_a_row()
++    {
++        await using var app = await NewAppAsync();
++        var client = Client(app);
++
++        var fields = await HiddenOf(app, "/ui/repositories/add");
++        fields["Owner"] = "octo";
++        fields["Name"] = "verified";
++        fields["DefaultBranch"] = "trunk";
++        fields["Enabled"] = "true";
++
++        var add = await client.PostAsync("/ui/repositories/add", new FormUrlEncodedContent(fields));
++        AssertAccepted(add);
++
++        var entry = Assert.Single(await ListAsync());
++        Assert.Equal("octo", entry.Owner);
++        Assert.Equal("verified", entry.Name);
++        Assert.Equal("trunk", entry.DefaultBranch);
++
++        var index = await client.GetAsync("/ui/repositories");
++        Assert.Contains("verified", await index.Content.ReadAsStringAsync());
++    }
++
++    [Fact]
++    public async Task An_unverified_add_re_renders_the_error_and_lands_no_row()
++    {
++        _github.Verified = false;
++        await using var app = await NewAppAsync();
++
++        var fields = await HiddenOf(app, "/ui/repositories/add");
++        fields["Owner"] = "octo";
++        fields["Name"] = "ghost";
++        fields["Enabled"] = "true";
++
++        var add = await Client(app).PostAsync("/ui/repositories/add", new FormUrlEncodedContent(fields));
++
++        var html = await add.Content.ReadAsStringAsync();
++        Assert.Contains("GitHub verification failed", html);
++        Assert.Empty(await ListAsync());
++    }
++
++    [Fact]
++    public async Task Toggle_flips_the_enabled_flag()
++    {
++        await using var app = await NewAppAsync();
++        await SeedAsync(new RepositoryEntity { Owner = "octo", Name = "works", Enabled = true });
++        var client = Client(app);
++
++        var fields = await HiddenOf(app, "/ui/repositories");
++        fields["owner"] = "octo";
++        fields["name"] = "works";
++
++        var toggle = await client.PostAsync("/ui/repositories/toggle", new FormUrlEncodedContent(fields));
++        AssertAccepted(toggle);
++
++        Assert.False((await ListAsync()).Single().Enabled);
++    }
++
++    [Fact]
++    public async Task Delete_removes_the_row()
++    {
++        await using var app = await NewAppAsync();
++        await SeedAsync(new RepositoryEntity { Owner = "octo", Name = "works", Enabled = true });
++        var client = Client(app);
++
++        var fields = await HiddenOf(app, "/ui/repositories");
++        fields["owner"] = "octo";
++        fields["name"] = "works";
++
++        var delete = await client.PostAsync("/ui/repositories/delete", new FormUrlEncodedContent(fields));
++        AssertAccepted(delete);
++
++        Assert.Empty(await ListAsync());
++    }
++
++    // ---- helpers --------------------------------------------------------------
++
++    private async Task SeedAsync(params RepositoryEntity[] rows)
++    {
++        await using var context = await fx.ContextFactory.CreateDbContextAsync();
++        context.AddRange(rows);
++        await context.SaveChangesAsync();
++    }
++
++    private async Task<IReadOnlyList<RegisteredRepositoryDirectory.Entry>> ListAsync()
++    {
++        var directory = new RegisteredRepositoryDirectory(fx.ContextFactory, _github);
++        return await directory.ListAsync();
++    }
++
++    /// <summary>The hidden inputs the framework renders on the page (antiforgery token,
++    /// form name): a form post must carry them verbatim. Returns a mutable dictionary so
++    /// the test adds the model fields it is driving.</summary>
++    private static async Task<Dictionary<string, string>> HiddenOf(WebApplication app, string path)
++    {
++        var html = await Client(app).GetStringAsync(path);
++        var fields = new Dictionary<string, string>();
++        foreach (var tag in InputTag.Matches(html).Select(m => m.Value))
++        {
++            if (TypeAttr.Match(tag).Groups["type"].Value != "hidden")
++                continue;
++            var name = NameAttr.Match(tag).Groups["name"].Value;
++            if (name.Length > 0)
++                fields[name] = ValueAttr.Match(tag).Groups["value"].Value;
++        }
++        return fields;
++    }
++
++    private static readonly Regex InputTag = new("""<input[^>]*>""", RegexOptions.Compiled);
++    private static readonly Regex NameAttr = new("""name="(?<name>[^"]*)""", RegexOptions.Compiled);
++    private static readonly Regex ValueAttr = new("""value="(?<value>[^"]*)""", RegexOptions.Compiled);
++    private static readonly Regex TypeAttr = new("""type="(?<type>[^"]*)""", RegexOptions.Compiled);
++
++}
++
++/// <summary>The fake GitHub read API the UI is wired against (no HTTP, no credentials).</summary>
++internal sealed class FakeReadApi : IGithubReadApi
++{
++    public bool Verified { get; set; } = true;
++
++    public Task<IReadOnlyList<GithubItem>> ListItemsAsync(string owner, string repo, CancellationToken ct) =>
++        Task.FromResult<IReadOnlyList<GithubItem>>([]);
++
++    public Task<IReadOnlyList<GithubComment>> ListCommentsAsync(string owner, string repo, long itemNumber, CancellationToken ct) =>
++        Task.FromResult<IReadOnlyList<GithubComment>>([]);
++
++    public Task<string?> GetPullHeadShaAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
++        Task.FromResult<string?>(null);
++
++    public Task<IReadOnlyList<GithubReview>> ListReviewsAsync(string owner, string repo, long prNumber, CancellationToken ct) =>
++        Task.FromResult<IReadOnlyList<GithubReview>>([]);
++
++    public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
++        Task.FromResult<string?>(null);
++
++    public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
++        Task.FromResult(Verified);
++}
+diff --git a/src/tests/Events.Tests/GithubSyncTests.cs b/src/tests/Events.Tests/GithubSyncTests.cs
+index 8bc5caf..87fa0cb 100644
+--- a/src/tests/Events.Tests/GithubSyncTests.cs
++++ b/src/tests/Events.Tests/GithubSyncTests.cs
+@@ -81,6 +81,15 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
+ 
+         public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
+             Task.FromResult<string?>(Permission);
++
++        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
++            Task.FromResult(true);
++    }
++
++    private sealed class StaticRepositories(IReadOnlyList<SyncConfig.RepoConfig> repos) : IRegisteredRepositorySource
++    {
++        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct) =>
++            Task.FromResult(repos);
+     }
+ 
+     private readonly PostgresFixture _fx;
+@@ -92,12 +101,12 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
+         _fx = fx;
+         var config = new SyncConfig
+         {
+-            Repositories = [new SyncConfig.RepoConfig("o", "r")],
+             BotLogin = "jsxhuz",
+             PollIntervalSeconds = 1,
+         };
+         _worker = new GithubSyncWorker(
+-            config, _api, fx.Log, NullLogger<GithubSyncWorker>.Instance);
++            config, new StaticRepositories([new SyncConfig.RepoConfig("o", "r")]), _api, fx.Log,
++            NullLogger<GithubSyncWorker>.Instance);
+     }
+ 
+     public Task InitializeAsync() => _fx.ResetAsync();
+@@ -228,4 +237,65 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
+ 
+         Assert.Equal(afterFirst, (await _fx.AppendedAsync()).Count);
+     }
++
++    [Fact]
++    public async Task The_working_set_resolves_per_cycle_no_restart()
++    {
++        // ADR-0010: a repository registered while the worker runs joins the NEXT cycle —
++        // no worker restart, no reconstruction of the working set at startup
++        var source = new CountingSource(
++        [
++            new SyncConfig.RepoConfig("o", "r"),
++            new SyncConfig.RepoConfig("o2", "r2"),
++        ]);
++        var worker = new GithubSyncWorker(
++            new SyncConfig { BotLogin = "jsxhuz", PollIntervalSeconds = 1 },
++            source, _api, _fx.Log, NullLogger<GithubSyncWorker>.Instance);
++
++        using var cts = new CancellationTokenSource();
++        var loop = worker.StartAsync(cts.Token);
++
++        try
++        {
++            await EventuallyAsync(
++                () => Task.FromResult(source.ResolutionCount),
++                count => count >= 3,
++                "the worker to resolve the working set at least 3 times",
++                count => $"resolutions: {count}");
++        }
++        finally
++        {
++            cts.Cancel();
++        }
++
++        Assert.True(source.ResolutionCount >= 3,
++            $"expected per-cycle resolution, got {source.ResolutionCount}");
++    }
++
++    private static async Task EventuallyAsync<T>(
++        Func<Task<T>> read, Func<T, bool> predicate, string description, Func<T, string> format)
++    {
++        var timeout = TimeSpan.FromSeconds(15);
++        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
++        var last = default(T)!;
++        do
++        {
++            last = await read();
++            if (predicate(last)) return;
++            await Task.Delay(TimeSpan.FromMilliseconds(50));
++        }
++        while (stopwatch.Elapsed < timeout);
++        throw new TimeoutException($"Timed out waiting for {description}. Last: {format(last)}");
++    }
++
++    private sealed class CountingSource(IReadOnlyList<SyncConfig.RepoConfig> repos) : IRegisteredRepositorySource
++    {
++        public int ResolutionCount { get; private set; }
++
++        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct)
++        {
++            ResolutionCount++;
++            return Task.FromResult(repos);
++        }
++    }
+ }
+diff --git a/src/tests/Events.Tests/OrchestratorReactorTests.cs b/src/tests/Events.Tests/OrchestratorReactorTests.cs
+index e1f59fe..3f45f0d 100644
+--- a/src/tests/Events.Tests/OrchestratorReactorTests.cs
++++ b/src/tests/Events.Tests/OrchestratorReactorTests.cs
+@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging.Abstractions;
+ using Microsoft.Extensions.Options;
+ using PiAgent.Events;
+ using PiAgent.Events.Postgres;
++using PiAgent.Persistence;
++using PiAgent.Persistence.Entities;
+ using PiAgent.Orchestration;
+ using PiAgent.Orchestration.State;
+ using PiAgent.Orchestration.State.Postgres;
+@@ -118,13 +120,17 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
+     }
+ 
+     [Fact]
+-    public async Task Default_branch_comes_from_the_repositories_config()
++    public async Task Default_branch_comes_from_the_registered_repository()
+     {
++        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
++        {
++            context.Add(new RepositoryEntity
++                { Owner = "o", Name = "r", DefaultBranch = "develop", Enabled = true });
++            await context.SaveChangesAsync();
++        }
++
+         var orchestrator = new Orchestrator(_state, _log, _log,
+-            Options.Create(new OrchestrationOptions
+-            {
+-                DefaultBranches = new Dictionary<string, string> { ["o/r"] = "develop" },
+-            }),
++            Options.Create(new OrchestrationOptions()),
+             NullLogger<Orchestrator>.Instance);
+         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
+ 
+@@ -132,6 +138,24 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
+         Assert.Equal("develop", scheduled.Input.DefaultBranch);
+     }
+ 
++    [Fact]
++    public async Task Blank_registered_branch_falls_back_to_main()
++    {
++        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
++        {
++            context.Add(new RepositoryEntity { Owner = "o", Name = "r", DefaultBranch = null, Enabled = true });
++            await context.SaveChangesAsync();
++        }
++
++        var orchestrator = new Orchestrator(_state, _log, _log,
++            Options.Create(new OrchestrationOptions()),
++            NullLogger<Orchestrator>.Instance);
++        await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
++
++        var scheduled = Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
++        Assert.Equal("main", scheduled.Input.DefaultBranch);
++    }
++
+     [Fact]
+     public async Task A_second_start_while_a_run_is_active_is_rejected()
+     {
+diff --git a/src/tests/Shared/PostgresFixture.cs b/src/tests/Shared/PostgresFixture.cs
+index 3355e1d..75c74ed 100644
+--- a/src/tests/Shared/PostgresFixture.cs
++++ b/src/tests/Shared/PostgresFixture.cs
+@@ -56,7 +56,8 @@ public sealed class PostgresFixture : IAsyncLifetime
+                 publish_marker,
+                 run_container,
+                 orch_run,
+-                orch_workflow
++                orch_workflow,
++                orch_repository
+             RESTART IDENTITY CASCADE
+             """);
+         await cmd.ExecuteNonQueryAsync(ct);
+diff --git a/src/tests/Workflow.Tests/WorkflowGithubSyncPipelineTests.cs b/src/tests/Workflow.Tests/WorkflowGithubSyncPipelineTests.cs
+index 84313e7..72bcfc0 100644
+--- a/src/tests/Workflow.Tests/WorkflowGithubSyncPipelineTests.cs
++++ b/src/tests/Workflow.Tests/WorkflowGithubSyncPipelineTests.cs
+@@ -26,6 +26,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
+     private readonly PostgresFixture _fx;
+     private readonly RecordingGithubReadApi _github = new();
++    private readonly RecordingRepositorySource _repositories = new(
++        [new SyncConfig.RepoConfig("workflow-tests", "sync-fixture")]);
+     private readonly string _configRoot = Path.Combine(
+         Path.GetTempPath(), "pi-agent-workflow-sync-tests", Guid.NewGuid().ToString("N"));
+     private IHost? _host;
+@@ -47,17 +49,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+               }
+             }
+             """);
+-        await File.WriteAllTextAsync(Path.Combine(_configRoot, "repositories.json"), """
+-            {
+-              "repositories": [
+-                {
+-                  "owner": "workflow-tests",
+-                  "name": "sync-fixture",
+-                  "enabled": true
+-                }
+-              ]
+-            }
+-            """);
++        // no repositories.json: the working set comes from IRegisteredRepositorySource (ADR-0010)
+ 
+         var now = DateTime.UtcNow;
+         _github.Items.Add(new GithubItem(
+@@ -91,6 +83,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+                 services.AddPiPersistence(context.Configuration);
+                 services.AddOrchestrator(context.Configuration);
+                 services.AddGithubSync(context.Configuration);
++                services.AddSingleton<IRegisteredRepositorySource>(_repositories);
+                 services.RemoveAll<IGithubReadApi>();
+                 services.AddSingleton<IGithubReadApi>(_github);
+             })
+@@ -297,6 +290,30 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
+     }
+ 
++    private sealed class RecordingRepositorySource(IReadOnlyList<SyncConfig.RepoConfig> initial) : IRegisteredRepositorySource
++    {
++        private readonly object _lock = new();
++        private List<SyncConfig.RepoConfig> _repos = [.. initial];
++
++        public int ResolutionCount { get; private set; }
++
++        public void SetRepos(params SyncConfig.RepoConfig[] repos)
++        {
++            lock (_lock) _repos = [.. repos];
++        }
++
++        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct)
++        {
++            List<SyncConfig.RepoConfig> snapshot;
++            lock (_lock)
++            {
++                ResolutionCount++;
++                snapshot = [.. _repos];
++            }
++            return Task.FromResult<IReadOnlyList<SyncConfig.RepoConfig>>(snapshot);
++        }
++    }
++
+     private sealed class RecordingGithubReadApi : IGithubReadApi
+     {
+         public List<GithubItem> Items { get; } = [];
+@@ -326,5 +343,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
+             LastPermissionLookupLogin = login;
+             return Task.FromResult<string?>("write");
+         }
++
++        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
++            Task.FromResult(true);
+     }
+ }

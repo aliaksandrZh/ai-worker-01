@@ -143,7 +143,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
         {
-            context.Add(new RepositoryEntity { Owner = "o", Name = "r", DefaultBranch = null, Enabled = true });
+            context.Add(new RepositoryEntity { Owner = "o", Name = "r", DefaultBranch = " ", Enabled = true });
             await context.SaveChangesAsync();
         }
 

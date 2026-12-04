@@ -33,7 +33,7 @@ public sealed partial class RegisteredRepositoryDirectory(
         public static Result Rejected(string error) => new(false, error);
     }
 
-    /// <summary>All registered repositories, newest last (index page order: owner, name).</summary>
+    /// <summary>All registered repositories, index page order (owner, name).</summary>
     public async Task<IReadOnlyList<Entry>> ListAsync(CancellationToken ct = default)
     {
         await using var context = await contexts.CreateDbContextAsync(ct);
@@ -79,10 +79,10 @@ public sealed partial class RegisteredRepositoryDirectory(
         var name = input.Name.Trim();
         var branch = string.IsNullOrWhiteSpace(input.DefaultBranch) ? null : input.DefaultBranch.Trim();
 
-        if (!GitHubName().IsMatch(owner))
+        if (!ValidGitHubName().IsMatch(owner))
             return Result.Rejected($"owner '{input.Owner}' is not a valid GitHub owner " +
                 "(non-blank, no whitespace or separator characters)");
-        if (!GitHubName().IsMatch(name))
+        if (!ValidGitHubName().IsMatch(name))
             return Result.Rejected($"name '{input.Name}' is not a valid GitHub repository name " +
                 "(non-blank, no whitespace or separator characters)");
 
@@ -130,5 +130,5 @@ public sealed partial class RegisteredRepositoryDirectory(
             r => r.Owner.ToLower() == owner.ToLower() && r.Name.ToLower() == name.ToLower(), ct);
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$")]
-    private static partial Regex GitHubName();
+    private static partial Regex ValidGitHubName();
 }
