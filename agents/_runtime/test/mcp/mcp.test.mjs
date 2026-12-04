@@ -180,12 +180,13 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 8 bridge-route names of the trimmed catalog (T3)", () => {
+test("the vocabulary is exactly the 9 bridge-route names of the expanded catalog (T1 expand)", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
       "report_completion", "report_progress", "request_clarification", "report_blocker",
       "request_decision", "report_env_issue", "submit_pr_description", "submit_specs",
+      "report_pr_creation",
     ].sort(),
   );
   assert.equal(ESCALATION_TOOLS.size, 4);

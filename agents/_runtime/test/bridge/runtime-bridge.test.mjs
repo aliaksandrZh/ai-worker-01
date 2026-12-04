@@ -1296,7 +1296,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
   // reads its stage from the persisted session file; the spec-approval gate is on (env
   // STUB_SPEC_APPROVAL simulates the profile setting `require_spec_approval`).
   const tools = ["report_progress", "request_clarification", "submit_specs",
-    "request_decision", "submit_pr_description", "report_completion"];
+    "request_decision", "report_pr_creation", "submit_pr_description", "report_completion"];
   const spawnLoopRun = (runId, command) => {
     writeFileSync(inputPath, JSON.stringify({ command }));
     return spawnE2eBridge({
@@ -1306,7 +1306,13 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
         logsDir: tempDir("logs-loop-"),
         spoolDir: tempDir("spool-loop-"),
       },
-      extraEnv: { PI_SESSION_ID: "sess-worker-loop", STUB_SPEC_APPROVAL: "true" },
+      extraEnv: {
+        PI_SESSION_ID: "sess-worker-loop",
+        STUB_SPEC_APPROVAL: "true",
+        // the run pointer the worker exports in production: the stub derives the reported
+        // PR URL from it (the stand-in for the agent's `gh pr create`)
+        GIT_CLONE_REPO: "workflow-tests/fixture",
+      },
     });
   };
 
@@ -1323,7 +1329,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
 
   // round 1 (/start): the grilling round parks on the clarification handoff
   // round 2 (/resume): the spec is published, then the decision request parks — the gate
-  // round 3 (/resume): the decision arrived — implement, describe the PR, complete
+  // round 3 (/resume): the decision arrived — implement, report the created PR, describe it, complete
   const byRun = (runId) => fake.toolBodies
     .filter((b) => b.eventId.startsWith(`${runId}-tool-`));
   assert.deepEqual(byRun("worker-loop-r1").map((b) => b.toolName),
@@ -1333,7 +1339,9 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
   assert.deepEqual(byRun("worker-loop-r2").map((b) => b.toolName),
     ["report_progress", "submit_specs", "request_decision"]);
   assert.deepEqual(byRun("worker-loop-r3").map((b) => b.toolName),
-    ["report_progress", "submit_pr_description"]);
+    ["report_progress", "report_pr_creation", "submit_pr_description"]);
+  assert.equal(byRun("worker-loop-r3").find((b) => b.toolName === "report_pr_creation")
+    .args.prUrl, "https://github.com/workflow-tests/fixture/pull/214");
   assert.equal(byRun("worker-loop-r2").find((b) => b.toolName === "submit_specs")
     .args.specs.includes("stub worker loop"), true);
 
