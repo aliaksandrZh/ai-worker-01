@@ -146,11 +146,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Single(processing);
         var firstPlan = Assert.Single(_provisioner.Plans);
         Assert.Equal("agent-azh-worker:latest", firstPlan.Image);
-        Assert.Contains(_workspaceRoot + "/run-" + runScheduled.RunId + "/workspace:/workspace",
+        Assert.Contains(_workspaceRoot + "/run-" + runScheduled.Input.RunGuid + "/workspace:/workspace",
             firstPlan.Binds);
 
         var runInput = runScheduled.Input;
         Assert.False(string.IsNullOrWhiteSpace(runInput.SessionId));
+        Assert.False(string.IsNullOrWhiteSpace(runInput.RunGuid));
 
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
         var current = await EventuallyAsync(
@@ -345,7 +346,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Cancelled, final.Workflow.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
         Assert.Contains(_provisioner.StoppedContainers,
-            container => container == $"fake-container-pi-session-{run.RunId}");
+            container => container == $"fake-container-pi-session-{run.Input.RunGuid}");
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
 
@@ -397,7 +398,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Closed, final.Workflow.Status);
         Assert.Equal(RunStatuses.Cancelled, final.Run.Status);
         Assert.Contains(_provisioner.StoppedContainers,
-            container => container == $"fake-container-pi-session-{run.RunId}");
+            container => container == $"fake-container-pi-session-{run.Input.RunGuid}");
         Assert.Single(await _fx.AppendedAsync(),
             e => e is RunCancelled cancelled && cancelled.RunId == run.RunId);
     }
