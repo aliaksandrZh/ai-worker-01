@@ -35,10 +35,11 @@ fi
 
 # The LLM-provider credential travels as a profile secret: the host-managed auth.json is bound
 # read-only at /run/secrets/auth.json, while pi reads its credentials at
-# PI_CODING_AGENT_DIR/auth.json — link the mounted file into the profile (never a copy: the
-# secret stays in the mount, and no profile ships a baked auth.json this would hide).
+# PI_CODING_AGENT_DIR/auth.json — copy the mounted file into the profile. A symlink is not
+# possible: pi locks the auth file via a sibling <path>.lock, and the read-only /run/secrets
+# bind cannot host it (EACCES) — the profile dir (writable container layer) can.
 if [ -f /run/secrets/auth.json ] && [ ! -e /opt/pi-agent/profile/auth.json ]; then
-  ln -s /run/secrets/auth.json /opt/pi-agent/profile/auth.json
+  cp /run/secrets/auth.json /opt/pi-agent/profile/auth.json
 fi
 
 # clone_mode none: no clone prelude at all — the agent runs in an empty workspace without
