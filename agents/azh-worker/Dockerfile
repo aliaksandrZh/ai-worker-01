@@ -79,6 +79,12 @@ ENV GIT_CLONE_TOKEN_FILE=/run/secrets/github-write-pat.txt
 # uid 1000 (`node`) is the user the Run Worker chowns the per-Run mounts to. /opt/pi-agent/profile
 # is chowned to `node` — the FILES remain image-baked (nothing mounts over them), the ownership
 # only lets pi write its own state files (mcp.log et al.) inside the ephemeral container layer.
+# The model is forced at LAUNCH, not just as the new-session default: a pi session records its
+# model, and resuming (profile_resume_session) restores the session's model — the settings.json
+# defaults only govern freshly created sessions, so a resumed chain would keep the model it was
+# started with forever. Bump this together with settings.json defaultProvider/defaultModel.
+ENV PI_AGENT_ARGS="--mode rpc --model opencode-go/glm-5.3-flash"
+
 RUN chmod +x /usr/local/bin/git-credential-pat-file /usr/local/bin/gh \
     && chown -R node:node /opt/pi-agent/profile
 USER node
