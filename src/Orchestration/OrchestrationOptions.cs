@@ -45,7 +45,7 @@ public sealed class OrchestrationOptions
     /// </summary>
     public IReadOnlyList<string> StatusLabels { get; set; } =
     [
-        "grilling", "writing-spec", "implementing", "delivered",
+        "grilling", "writing-spec", "implementing", "verifying", "delivered",
     ];
 
     /// <summary>

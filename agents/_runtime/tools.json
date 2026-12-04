@@ -44,7 +44,7 @@
     "report_progress": {
       "carrier": "communication",
       "kind": "ack",
-      "description": "Report where the work stands before a state transition: the Orchestrator sets the Status label on the issue from the fixed vocabulary (grilling / writing-spec / implementing / delivered). The status must be one of the vocabulary values — you never invent labels. Content the user should read is an ordinary comment you post yourself via `gh` before the call.",
+      "description": "Report where the work stands before a state transition: the Orchestrator sets the Status label on the issue from the fixed vocabulary (grilling / writing-spec / implementing / verifying / delivered). The status must be one of the vocabulary values — you never invent labels. Content the user should read is an ordinary comment you post yourself via `gh` before the call.",
       "fields": [
         { "name": "status", "type": "string", "required": true }
       ]

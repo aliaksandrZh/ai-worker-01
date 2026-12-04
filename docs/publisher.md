@@ -20,7 +20,7 @@ keys on run completion reading the Run's `pr_reported` event
 ([orchestrator.md](orchestrator.md)).
 
 **Label writes are Status labels only.** The fixed status vocabulary (`grilling` /
-`writing-spec` / `implementing` / `delivered`, plus the `awaiting-user` overlay) is the
+`writing-spec` / `implementing` / `verifying` / `delivered`, plus the `awaiting-user` overlay) is the
 one label set the Publisher writes; AI-scope trigger labels stay read-only — adding one
 is a human act. There is no review submission and no board write.
 
