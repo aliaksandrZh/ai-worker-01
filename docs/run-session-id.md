@@ -228,3 +228,17 @@ run visibly at settlement — rebuild both sides together (`task stack-rebuild &
    pre-fix entries carry no sessionId, so the guard alone cannot attribute them. The wipe removes
    them at the source; the guard stays as the second line for anything that arrives after the
    wipe.
+
+## Run identity follows the same pattern (ADR-0009)
+
+The session id fixed which pi session a run opens; the *run identity* itself stayed
+numeric — and a numeric id is only unique per event-log database era, while the
+`runtime/runs` tree, the container name and the Bridge-facing `PI_RUN_ID` outlive eras
+(issue #71: a fresh-era run remapped provisioning onto a previous era's run tree, and the
+agent worked inside a clone of a different repository). [ADR-0009](adr/0009-run-guid-provisioning.md)
+extends the same principle to the run: the Orchestrator generates a globally unique
+**Run GUID** on every fresh run row, and provisioning keys on it (`run-<guid>` tree,
+`pi-session-<guid>` container, `pi.run.id` label, `PI_RUN_ID` and the eventIds the Bridge
+derives from it). Workspace, session and container now rotate together on every new run,
+in every era. Legacy (pre-guid) rows fall back to the numeric naming, exactly as the
+session id's own fallback does.

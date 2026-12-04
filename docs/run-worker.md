@@ -46,6 +46,9 @@ route: "tool"
 body: { eventId: "<runId>-tool-<callId>", occurredAt, toolName, args }
 ```
 
+`<runId>` here is the exported `PI_RUN_ID` — the Run GUID on current rows, the numeric
+id on legacy rows ([ADR-0009](adr/0009-run-guid-provisioning.md)).
+
 - `eventId` is deterministic (run + toolCallId): spool redelivery repeats it verbatim, and
   deduplication happens at ingestion — a unique index on `(type, payload->>'eventId')` with
   `ON CONFLICT DO NOTHING` for the callback row; no consumer sees a duplicate.
@@ -75,7 +78,9 @@ RunInput {
   DefaultBranch,                  // PR base (repositories config)
   ReviewHeadSha?,                 // the pinned revision a review-feedback Run reviews
   SessionId,                      // the globally unique pi session id (run-session-id.md)
-  ResumeRunId?                    // the anchor run whose session this Run continues
+  RunGuid?,                       // the globally unique Run identity (ADR-0009)
+  ResumeRunId?,                   // the anchor run whose session this Run continues
+  ResumeRunGuid?                  // the anchor's provisioning name (ADR-0009)
 }
 ```
 
@@ -84,7 +89,16 @@ The Orchestrator fills every pointer from Workflow state at `run_scheduled`:
 resumed Run continues; the head sha pinned from `review_added`/`pr_updated`),
 `DefaultBranch` comes from the repositories config injected via Orchestrator options,
 `SessionId`/`ResumeRunId` implement the session-continuation rule
-([orchestrator.md](orchestrator.md) §7). The review base is deliberately
+([orchestrator.md](orchestrator.md) §7). `RunGuid`/`ResumeRunGuid` implement the
+Run identity rule ([ADR-0009](adr/0009-run-guid-provisioning.md)): the Orchestrator
+generates the GUID on every fresh run row (auto-retry included) and the worker keys all
+provisioning by it — the run tree directory `run-<guid>`, the container
+`pi-session-<guid>`, the `pi.run.id` label, and `PI_RUN_ID` (and through it the Bridge's
+terminal, tool and heartbeat eventIds). Numeric run ids remain the Event Log's
+ordering/settling keys and the registry's key; they name nothing on disk. Pre-guid rows
+fall back to the legacy `run-<numeric>` naming, and pre-guid run trees left on disk after
+deploying this change are unreachable garbage — the operator cleans them manually. The
+review base is deliberately
 absent: the pinned-review entry derives it locally
 (`merge-base(head, origin/<DefaultBranch>)`) — the Orchestrator keeps zero GitHub
 knowledge. The worker exports the entry-facing subset as container env
