@@ -1,10 +1,19 @@
 # Agents never write to GitHub
 
+> **Superseded in part** by [ADR-0008](0008-agent-direct-github-access.md)
+> (extension phase 1, ticket T6): the worker profile now writes its own content
+> to GitHub through the `gh` CLI — comments and the Pull Request with its
+> description — under the token-scope guardrail. The orchestrated path this ADR
+> describes remains for what only the control plane owns: Status labels and
+> system notifications (the Publisher's two surviving write kinds). The text
+> below is kept as the historical record of the orchestrated-only posture.
+
 The agent docs (`docs/flows/tools.md`) give agents read-only GitHub access: every
 publication — under the worker model (ADR-0007), the Spec comment, status labels,
 progress notes, and PR creation/updates — is performed by the Orchestrator on the
 agent's behalf, triggered by an agent communication tool call (`submit_specs`,
-`report_progress`, `submit_pr_description`, `report_completion`). We chose orchestrated
+`report_progress`, `submit_pr_description`, `report_completion` — these tools were
+removed in ADR-0008). We chose orchestrated
 publication over direct agent writes so that
 there is a single, auditable write path: an agent's run is validated by its tool calls,
 agents hold no write credentials, and a misbehaving run cannot touch GitHub directly.

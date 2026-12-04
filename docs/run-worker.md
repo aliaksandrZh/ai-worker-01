@@ -30,14 +30,13 @@ produce the loop-driving events, and they are consumed.
 
 ## Communication tool callbacks (route `tool`)
 
-The vocabulary: the `carrier: "communication"` names of the tool catalog
-[`agents/_runtime/tools.json`](../agents/_runtime/tools.json) (the trimmed worker-loop
-set, ADR-0007; [flows/tools.md](flows/tools.md) is the human contract) — `submit_specs`,
-`request_clarification`, `report_blocker`, `request_decision`, `report_env_issue`,
-`report_progress`, `submit_pr_description`, `report_completion`. The agent's agent.json
-`tools` array gates availability; the route carries only the listed names whose catalog
-carrier is `communication` — a listed context tool (`issue_read`,
-`pull_request_read`) or an unknown name never routes.
+The vocabulary: the seven communication signals of the tool catalog
+[`agents/_runtime/tools.json`](../agents/_runtime/tools.json) (ADR-0007's one profile,
+ADR-0008's direct-publication set; [flows/tools.md](flows/tools.md) is the human
+contract) — `request_clarification`, `request_decision`, `report_blocker`,
+`report_env_issue`, `report_progress`, `report_pr_creation`, `report_completion`. The
+agent's agent.json `tools` array gates availability; the route carries only the listed
+names whose catalog carrier is `communication` — an unknown name never routes.
 
 The Bridge observes each **completed, error-free** communication tool call in the
 agent's stream and turns it into exactly one callback:
@@ -51,9 +50,14 @@ body: { eventId: "<runId>-tool-<callId>", occurredAt, toolName, args }
   deduplication happens at ingestion — a unique index on `(type, payload->>'eventId')` with
   `ON CONFLICT DO NOTHING` for the callback row; no consumer sees a duplicate.
 - A failed or permission-denied call produces no `tool` callback.
+- `report_completion` rides the route (its Bridge vocabulary includes it) but carries no
+  payload event: its observation is the terminal completion mandate — the consumer skips
+  it instead of failing the Run as unknown.
 - The worker translates each `tool` callback into the typed event of
   [flows/events.md](flows/events.md) (tool → event mapping) and appends it to the root
   item's stream. Non-communication tool calls stay opaque progress callbacks.
+- An unknown communication name or a payload that does not match the contract shape
+  fails the Run (the seatbelt): the Orchestrator's auto-retry schedules a fresh Run.
 
 ## Run input (pointers v2)
 
@@ -88,6 +92,17 @@ knowledge. The worker exports the entry-facing subset as container env
 `REVIEW_PR_NUMBER`, `PI_SESSION_ID`) and the Bridge renders the task prompt from the
 same file — one input contract, not env + json.
 
+## Profile credentials and `gh`
+
+The profile image carries the `gh` CLI — the worker's one GitHub interface for reads
+and writes alike (ADR-0008); there is no GitHub MCP server. One mounted repo-scoped
+write PAT serves both GitHub consumers: the git credential helper for the branch push
+and the file-backed `gh` wrapper for comments and the PR. The `run_scheduled` payload
+carries the profile's secret NAMES (`Secrets`); the worker binds the host-managed files
+read-only at `/run/secrets/<name>` — the token value never enters a remote URL,
+persisted git config, or a long-lived environment, and the wrappers fail closed when
+the file is absent or empty.
+
 ## The one HTTP surface
 
 ```
@@ -115,8 +130,8 @@ POST /events        (Bridge → app host)
 4. **Stop is an event.** `run_stop_requested` → graceful stop within the grace period →
    `run_cancelled`; no sweeper confirms it — the terminal event is the confirmation.
 5. **Provisioning is internal.** Workspace, session file, run input delivery, container
-   credentials (git PAT etc.) — implementation details; no other module knows Docker
-   exists.
+   credentials (the profile's mounted secret files etc.) — implementation details; no
+   other module knows Docker exists.
 6. **One endpoint, one token scope.** The container cannot reach anything but
    `POST /events` for its own Run.
 

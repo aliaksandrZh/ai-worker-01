@@ -5,8 +5,11 @@
 > pipeline and no per-stage agent: the worker decides every next step itself, from its
 > skills. The control plane around it is a deterministic execution supervisor
 > ([../orchestrator.md](../orchestrator.md)). The events that drive the loop are in
-> [events.md](events.md), the tools in [tools.md](tools.md). Design decision:
-> [../adr/0007-one-worker-agent-per-issue-no-project-tracking.md](../adr/0007-one-worker-agent-per-issue-no-project-tracking.md).
+> [events.md](events.md), the tools in [tools.md](tools.md). Design decisions:
+> [../adr/0007-one-worker-agent-per-issue-no-project-tracking.md](../adr/0007-one-worker-agent-per-issue-no-project-tracking.md)
+> (the worker model),
+> [../adr/0008-agent-direct-github-access.md](../adr/0008-agent-direct-github-access.md)
+> (agent-direct GitHub access via `gh`).
 
 ## The loop
 
@@ -16,23 +19,22 @@ flowchart TD
     A -->|"run_scheduled"| W["azh-worker Run<br/>reads the Issue, decides the next step"]
 
     W --> G["grill-with-docs skill<br/>clarify requirements with the User"]
-    G -->|"request_clarification"| P1["Workflow → waiting_for_human<br/>awaiting-user overlay label"]
+    G -->|"gh comment + request_clarification"| P1["Workflow → waiting_for_human<br/>awaiting-user overlay label"]
     P1 -->|"@bot /resume &lt;answer&gt;<br/>session continues"| W
 
-    W --> S["to-spec skill<br/>write the Spec"]
-    S -->|"submit_specs"| SP["Orchestrator publishes the Spec<br/>as an issue comment"]
-    SP -->|"require_spec_approval: on"| P2["Workflow → waiting_for_human<br/>user decision requested"]
+    W --> S["to-spec skill<br/>post the Spec via gh"]
+    S -->|"request_decision + report_completion"| P2["Workflow → waiting_for_human<br/>user decision requested"]
     P2 -->|"@bot /resume &lt;decision&gt;"| W
 
-    W --> I["implement skill<br/>TDD · typecheck · tests · commit"]
+    W --> I["implement skill<br/>TDD · typecheck · tests · commit · push"]
     I -->|"report_progress"| L["Status label on the Issue<br/>(grilling / writing-spec / implementing / delivered)"]
-    I -->|"submit_pr_description + report_completion"| PR["Orchestrator creates the PR<br/>Workflow → delivered"]
+    I -->|"gh pr create + report_pr_creation<br/>+ report_completion"| PR["Workflow → delivered<br/>(the PR the agent created)"]
 
     PR --> R["Human review on the PR"]
     R -->|"review_added while idle"| W
     R -->|"@bot /resume &lt;feedback&gt;"| W
 
-    W -->|"request_decision / report_blocker /<br/>report_env_issue"| P1
+    W -->|"report_blocker / report_env_issue<br/>(after the worker's own gh comment)"| P1
 ```
 
 Every pass of the loop is a **Run** on the one **Workflow** (GLOSSARY): the worker reads the
@@ -70,8 +72,8 @@ Only admitted commands and the review wake reach the worker (details in
 | Status | Meaning |
 |---|---|
 | `working` | a Run is active |
-| `waiting_for_human` | paused for exactly one user reply (escalation, decision, or retry budget spent) |
-| `delivered` | the PR is published |
+| `waiting_for_human` | paused for exactly one user reply (escalation, incomplete delivery, or retry budget spent) |
+| `delivered` | the Run delivered the agent-reported PR |
 | `cancelled` | the User ran `/stop` |
 | `closed` | the Issue is closed |
 
@@ -79,31 +81,36 @@ Only admitted commands and the review wake reach the worker (details in
 
 The User's visibility signal: a fixed label vocabulary
 (`grilling` / `writing-spec` / `implementing` / `delivered`) set by the worker's
-`report_progress(status, note?)` calls. A status switch removes the other vocabulary
+`report_progress(status)` calls. A status switch removes the other vocabulary
 labels, so the Issue shows one current status; the `awaiting-user` overlay is applied
-whenever the Workflow parks and removed on release. Labels are published by the
-Orchestrator, never by the worker (publication rule).
+whenever the Workflow parks and removed on release. Labels are written by the
+Orchestrator only — the worker never writes them directly (the behavioral label
+monopoly, ADR-0008).
 
 ## Rules that hold across the loop
 
-1. **Publication** — the worker never writes to GitHub; the Orchestrator publishes the
-   Spec, progress notes, status labels, and the PR. The single exception is code
-   delivery: the worker pushes its working branch via `git push` (ADR-0001).
+1. **Publication** — the worker publishes everything except Status labels itself
+   through the `gh` CLI (ADR-0008): its comments (questions, decisions, blockers,
+   environment reports, the Spec, progress notes) and the Pull Request with its
+   description. The Orchestrator writes only Status labels and system notifications
+   ([../publisher.md](../publisher.md)).
 2. **Completion** — every Run ends with `report_completion()` (no parameters); a Run
    that ends without it has failed ([tools.md](tools.md)).
 3. **Resume** — every `waiting_for_human` state is released by exactly one user event:
    `@bot /resume` with the reply as trailing text ([events.md](events.md)); the loop
    continues as a new Run with the same persisted session.
-4. **Escalation** — four escalation tools share one shape (what happened, context,
-   options → resume on the user's reply); see [tools.md](tools.md).
+4. **Escalation** — four escalation markers share one shape (post the comment via
+   `gh`, then the marker with its URL → the loop parks and resumes on the user's
+   reply); see [tools.md](tools.md).
 
 ## Reconstructing the acceptance scenario
 
 A user comments `@bot /start` on an Issue → the worker grills unclear requirements
-(label `grilling`, clarification comment) → the user answers with `@bot /resume <text>`
-→ the worker publishes the Spec as an issue comment (`writing-spec`; with
-`require_spec_approval` on, it pauses for the user's decision, settled by `/resume`)
-→ the worker implements with tests and self-review (`implementing`) → pushes its
-branch, hands over the PR description → the Orchestrator creates the PR and the
-Workflow is `delivered` → a review comment on the PR wakes the idle worker to address
-feedback → `/stop` cancels at any point; `/start` after delivery opens a second round.
+(label `grilling`, its own clarification comment via `gh` + the park) → the user
+answers with `@bot /resume <text>` → the worker posts the Spec as an issue comment
+via `gh` (`writing-spec`; with `require_spec_approval` on, it pauses for the user's
+decision, settled by `/resume`) → the worker implements with tests and self-review
+(`implementing`) → pushes its branch and creates the PR itself via `gh`, reporting it
+with `report_pr_creation` → run completion flips the Workflow to `delivered` → a
+review comment on the PR wakes the idle worker to address feedback → `/stop` cancels
+at any point; `/start` after delivery opens a second round.

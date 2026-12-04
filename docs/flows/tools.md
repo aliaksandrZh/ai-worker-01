@@ -1,133 +1,130 @@
 # Agent Tools
 
-> **Status: contract.** The worker loop's tool set is fixed by ADR-0007: eight
-> communication tools plus two read tools. The machine declaration of the catalog
-> (names, carriers, field specs) is
-> [`agents/_runtime/tools.json`](../../agents/_runtime/tools.json); the ten names are the
-> Runtime Bridge's `tool`-route vocabulary (see
+> **Status: contract.** The worker loop's tool set is fixed by ADR-0007 (one worker
+> profile) and ADR-0008 (agent-direct GitHub access): **seven communication signals**,
+> no read tools. The machine declaration of the catalog (names, carriers, field specs)
+> is [`agents/_runtime/tools.json`](../../agents/_runtime/tools.json); the seven names
+> are the Runtime Bridge's `tool`-route vocabulary (see
 > [../run-worker.md](../run-worker.md)): the Bridge observes each completed call and
 > turns it into exactly one event.
 >
-> The worker communicates with the Orchestrator / User **only through tools**. There is
-> one profile — **azh-worker** — and its `agent.json` `tools` array is the availability
-> gate; a tool absent there never routes.
+> The worker communicates with the Orchestrator / User **only through tools and its own
+> GitHub writes**. There is one profile — **azh-worker** — and its `agent.json` `tools`
+> array is the availability gate; a tool absent there never routes.
 >
 > **The reverse direction is not a tool.** The Orchestrator reacts to events
 > ([events.md](events.md)): an `@bot /resume` reply or the review wake resumes the loop
 > as a **new Run** — there is no "receive" tool.
 >
-> **Publication rule.** The worker never writes to GitHub directly. Every artifact it
-> produces (the Spec, progress notes, the Pull Request itself) is published to GitHub by
-> the Orchestrator; the worker only signals it through a communication tool.
+> **Publication rule.** The worker publishes everything except Status labels itself,
+> through the `gh` CLI, with the one repo-scoped write PAT it already holds for
+> `git push` ([ADR-0008](../adr/0008-agent-direct-github-access.md)): its comments and
+> the Pull Request with its description are its own writes. The Orchestrator keeps
+> exactly two write kinds — Status labels and system notifications
+> ([../publisher.md](../publisher.md)).
 >
-> **Code delivery carve-out.** The working branch is the single exception: the worker
-> alone holds the workspace, so it delivers the branch itself via `git push` (git
-> protocol, not the GitHub API) with a repo-scoped, contents-only write credential. The
-> PR entity itself is still created/updated by the Orchestrator after `run_completed` —
-> a PR cannot exist before its head branch.
+> **Content rule.** *When to report progress, what to post before which signal, and
+> read-before-write* is the behavioral contract living in the worker profile's system
+> prompt (`agents/azh-worker/APPEND_SYSTEM.md`) — not in this document. In brief:
+> `report_progress(status)` on every loop transition; content posts via `gh` before the
+> corresponding signal; the marker carries the posted comment's URL; own comments are
+> re-read before posting again.
 >
 > **Completion rule.** Every Run ends with a call to `report_completion` — a
 > parameterless signal that the Run's work is done. The Orchestrator validates it: a Run
-> that ends without it has failed. Payloads travel through the specific tools below;
+> that ends without it has failed. The signals carry no content payloads;
 > `report_completion` only marks the end.
 >
 > **Event rule.** Every communication tool call produces exactly one Orchestrator event
 > (tool → event mapping in [events.md](events.md)); the Orchestrator reacts only to
 > events.
 >
-> **Out of scope:** file operations (read / search / edit / write) and `git push` are
-> built-in agent capabilities, and building the project / running tests is
-> project-specific — neither belongs to this tool list.
+> **Out of scope:** file operations (read / search / edit / write), `git push`, the
+> `gh` CLI itself, and building the project / running tests are built-in agent
+> capabilities — none belongs to this tool list.
 
-## Categories
+## The seven signals (worker → Orchestrator)
 
-1. **Context (read-only)** — reading GitHub entities (issue, PR) through the GitHub MCP
-   server.
-2. **Communication** — the only channel to the Orchestrator/User.
-
----
-
-## 1. Context tools (read-only)
-
-### `issue_read`
-- **Purpose:** Read a GitHub issue (title, body, labels, state) and its comments — the
-  worker's primary input: the request is the issue body, the conversation is the
-  comments.
-- **Signature:** `issue_read(issueId) → Issue`
-
-### `pull_request_read`
-- **Purpose:** Read a pull request: description, changed files, review threads — the
-  input of the review-feedback rounds.
-- **Signature:** `pull_request_read(prId) → PullRequest`
-
-## 2. Communication tools (worker → Orchestrator/User)
+Each signal moves the loop; none publishes content. The user-visible content is the
+agent's own `gh` comment (or the PR it created) — posted before the call.
 
 ### `report_progress`
 - **Purpose:** Report where the work stands before a state transition. The Orchestrator
   sets the Status label on the issue from the fixed vocabulary (`grilling` /
-  `writing-spec` / `implementing` / `delivered`) and publishes the note (when present)
-  as a short comment. The status must be one of the vocabulary values — the worker never
-  invents labels.
-- **Signature:** `report_progress(status, note?) → void`
-- **Publication:** label and note are published by the Orchestrator (publication rule).
+  `writing-spec` / `implementing` / `delivered`) — the label is the whole visible
+  contract; a switch removes the other vocabulary labels. The status must be one of the
+  vocabulary values — the worker never invents labels (an unknown status is logged and
+  dropped). There is no note field: notes are ordinary comments the worker posts itself.
+- **Signature:** `report_progress(status) → void`
+- **Effect:** the Status label; nothing else.
+
+### `report_pr_creation`
+- **Purpose:** Report the Pull Request the worker created itself (delivery is
+  agent-direct: push the branch, create the PR with its own description via `gh`, then
+  report it). The Orchestrator validates the URL structurally — it must parse to the
+  Workflow's owner/repo — and records the PR number as the Workflow's head PR; when the
+  Run completes, the Workflow delivers. This call writes nothing to GitHub — the PR
+  already exists; the URL is the signal. A URL that does not match the Workflow's
+  repository is logged and dropped, never recorded.
+- **Signature:** `report_pr_creation(prUrl) → void`
+- **Effect:** records the head-PR pointer; delivery keys on the Run's completion.
 
 ### `report_completion`
 - **Purpose:** Explicit, parameterless signal that the Run's work is done — the
   mandatory final call of every Run; the Orchestrator validates it (a Run that ends
-  without it has failed).
+  without it has failed). Its observed call is the terminal completion callback (the
+  settle mandate), not a payload event.
 - **Signature:** `report_completion() → void`
-
-### `submit_specs`
-- **Purpose:** Submit the implementation spec: problem, solution, user stories,
-  implementation decisions (modules, interfaces, architecture), testing decisions, out
-  of scope — one Markdown document. The Orchestrator publishes it **as a comment in the
-  issue**. This settles nothing by itself — with `require_spec_approval` on, the worker next
-  requests the User's decision before implementing; the loop itself continues.
-- **Signature:** `submit_specs(specs) → void`
-
-### `submit_pr_description`
-- **Purpose:** Carry the result to the Orchestrator: the title and body of the pull
-  request the Orchestrator creates after `report_completion` (publication rule — the
-  worker never writes to GitHub). This is the summary carrier: `report_completion`
-  stays parameterless, the payload travels here.
-- **Signature:** `submit_pr_description(title, body) → void`
+- **Effect:** settles the Run; run completion then delivers or parks.
 
 ### `request_clarification`
-- **Purpose:** Ask the User for missing information via the Orchestrator (a grilling
-  question, a requirement gap). Parks the Workflow until an `@bot /resume` reply starts
-  the next Run.
-- **Signature:** `request_clarification(question, context?) → void`
-
-### `report_blocker`
-- **Purpose:** Report a blocker the worker cannot resolve independently: cause,
-  context, and possible solutions. Parks until an `@bot /resume` reply.
-- **Signature:** `report_blocker(description, cause, options[]) → void`
+- **Purpose:** Ask the User for missing information (a grilling question, a requirement
+  gap). Post the question yourself as an issue comment via `gh`, then call this with the
+  posted comment's URL — your comment is the user-visible question; the Orchestrator
+  only parks. Parks the Workflow until an `@bot /resume` reply starts the next Run.
+- **Signature:** `request_clarification(commentUrl?) → void`
+- **Effect:** `waiting_for_human`; no publication.
 
 ### `request_decision`
-- **Purpose:** Escalate a choice that cannot be made without user input: issue,
-  context, and possible solutions (e.g. the spec-approval decision). Parks until an
-  `@bot /resume` reply — the plain-text answer **is** the decision; there is no
-  approve/changes grammar.
-- **Signature:** `request_decision(issue, context, options[]) → void`
+- **Purpose:** Escalate a choice that cannot be made without user input (e.g. the
+  spec-approval decision). Post the decision request yourself via `gh`, then call this
+  with its URL. Parks until an `@bot /resume` reply — the plain-text answer **is** the
+  decision; there is no approve/changes grammar.
+- **Signature:** `request_decision(commentUrl?) → void`
+- **Effect:** `waiting_for_human`; no publication.
+
+### `report_blocker`
+- **Purpose:** Report a blocker the worker cannot resolve independently: cause, context,
+  and possible solutions — posted as the worker's own comment first, its URL carried
+  here. Parks until an `@bot /resume` reply.
+- **Signature:** `report_blocker(commentUrl?) → void`
+- **Effect:** `waiting_for_human`; no publication.
 
 ### `report_env_issue`
 - **Purpose:** Report an environment or access problem blocking execution (missing
-  credentials, broken toolchain). Parks until an `@bot /resume` reply after the User
-  restores the environment.
-- **Signature:** `report_env_issue(description, whatIsNeeded) → void`
+  credentials, broken toolchain) — posted as the worker's own comment first, its URL
+  carried here. Parks until an `@bot /resume` reply after the User restores the
+  environment.
+- **Signature:** `report_env_issue(commentUrl?) → void`
+- **Effect:** `waiting_for_human`; no publication.
+
+The `commentUrl?` pointers are recorded on the events only — a Workflow pointer with no
+consumer yet, the hook for a later delivery channel ([events.md](events.md)).
 
 ## Escalation pattern
 
-`request_clarification`, `report_blocker`, `request_decision` and `report_env_issue`
-share one shape — *what happened, context, options → the loop resumes on the user's
-`/resume` reply* — but they are deliberately four separate tools, not one:
+`request_clarification`, `request_decision`, `report_blocker` and `report_env_issue`
+share one shape — *post the comment via `gh`, then the marker with its URL → the loop
+parks and resumes on the user's `/resume` reply* — but they are deliberately four
+separate tools, not one:
 
 - **Clarifications** (`request_clarification`) ask for missing information;
-  **blockers/decisions** (`report_blocker`, `request_decision`) hand the User a choice;
-  `report_env_issue` reports a broken environment.
-- The distinct names carry distinct typed events (`events.md`), so the Orchestrator
-  notifies and routes each escalation class separately while the release rule stays one:
-  `/resume`.
+  **decisions** (`request_decision`) hand the User a choice; **blockers**
+  (`report_blocker`) report an impasse; `report_env_issue` reports a broken
+  environment.
+- The distinct names carry distinct typed events ([events.md](events.md)), so the
+  Orchestrator routes each escalation class separately while the release rule stays
+  one: `/resume`.
 
 ## Tool availability per profile
 
@@ -136,17 +133,14 @@ One profile — `azh-worker` (GLOSSARY); the PoC per-stage profiles are deleted.
 
 | Tool | azh-worker |
 |---|:---:|
-| `issue_read` | ✅ |
-| `pull_request_read` | ✅ |
-| `report_completion` | ✅ |
-| `report_progress` | ✅ |
-| `submit_specs` | ✅ |
-| `submit_pr_description` | ✅ |
 | `request_clarification` | ✅ |
-| `report_blocker` | ✅ |
 | `request_decision` | ✅ |
+| `report_blocker` | ✅ |
 | `report_env_issue` | ✅ |
+| `report_progress` | ✅ |
+| `report_pr_creation` | ✅ |
+| `report_completion` | ✅ |
 
 The **stub** profile (`agents/stub/`) is the pipeline-test fake: it carries the same
-communication vocabulary, scripted by scenario levers (`STUB_BEHAVIOR`,
+seven-signal vocabulary, scripted by scenario levers (`STUB_BEHAVIOR`,
 `STUB_SPEC_APPROVAL`), and is test-only.

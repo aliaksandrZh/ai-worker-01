@@ -90,7 +90,7 @@ on the release).
 _Avoid_: triage labels, board column
 
 **Spec-approval flag**:
-A profile setting interpreted by the worker itself: after publishing the Spec, request
+A profile setting interpreted by the worker itself: after posting the Spec, request
 a User decision before implementing. The Orchestrator does not enforce it.
 _Avoid_: plan approval gate
 
@@ -133,19 +133,21 @@ Command, agent/default branch, PR, review head; everything else the agent reads 
 _Avoid_: run input (that is the data, not the rendered prompt), task description
 
 **System prompt**:
-The profile's behavioral contract, stable across the session: the publication rule, the
-delivery loop, and the completion rule live here.
+The profile's behavioral contract, stable across the session: the direct-publication
+model, the content rule, the delivery loop, and the completion rule live here.
 _Avoid_: append system, boot prompt
 
 **Communication tool**:
-The worker's only channel to the Orchestrator and the User; each call produces exactly
-one Event that carries the payload. Publication to GitHub is never part of a
-Communication tool call — it is the Orchestrator's act, triggered by the Event.
-_Avoid_: callback, marker tool
+One of the seven signals (`report_progress`, `report_pr_creation`, the four escalation
+markers, `report_completion`) the worker calls to move the loop; each call produces
+exactly one Event. A Communication tool call carries no content payload — it parks,
+labels, or settles; the user-visible content travels through the agent's own GitHub
+writes (Agent-authored content).
+_Avoid_: callback, marker tool, submit tool
 
 **Progress report**:
-The `report_progress(status, note?)` tool call: sets the next Status label and, with a
-note, publishes a short comment. Called before state transitions.
+The `report_progress(status)` tool call: sets the next Status label — a status-only
+signal, the label is the whole visible contract. Called before state transitions.
 _Avoid_: status update, heartbeat
 
 **Tool manifest**:
@@ -166,23 +168,26 @@ _Avoid_: impediment
 ### Artifacts
 
 **Spec**:
-The agreed specification, published by the Orchestrator as a comment on the Issue
-(`submit_specs`); the input for implementation.
+The agreed specification, posted by the worker itself as an issue comment (the input
+for implementation); with `require_spec_approval` on, the worker requests the User's
+decision before implementing.
 _Avoid_: plan, requirements document
 
 **Acceptance criteria**:
 The verifiable conditions in the Spec against which the result is judged.
 _Avoid_: requirements, definition of done
 
-**PR description**:
-The `submit_pr_description` payload from which the Orchestrator creates the Pull
-Request after implementation.
-_Avoid_: PR body template
-
 ### Responsibilities
 
 **Publication**:
-The Orchestrator's exclusive act of writing agent-produced artifacts (Spec, progress
-notes, labels, PR) to GitHub; the worker never writes there directly. Code delivery is
-the single exception: the worker pushes its working branch via git protocol.
-_Avoid_: posting, pushing
+Writing to GitHub. Split by author: content is the worker's own act (Agent-authored
+content); the Orchestrator writes only Status labels and system notifications, through
+the Publisher. Code delivery stays the worker's branch push via git protocol.
+_Avoid_: posting, pushing (as Orchestrator acts), relayed publication
+
+**Agent-authored content**:
+The GitHub content the worker writes itself — its issue comments (questions, decision
+requests, blockers, environment reports, the Spec, progress notes) and the Pull
+Request with its description — under the token-scope guardrail, the boundary of what
+the worker may write. It never includes Status labels or system notifications.
+_Avoid_: direct publication (of labels), relayed content
