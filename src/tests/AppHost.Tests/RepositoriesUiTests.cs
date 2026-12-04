@@ -26,7 +26,7 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
 {
     private readonly FakeReadApi _github = new();
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public Task InitializeAsync() => fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
     private async Task<WebApplication> NewAppAsync()
@@ -81,13 +81,13 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
         await using var app = await NewAppAsync();
         var client = Client(app);
 
-        var fields = await HiddenOf(app, "/ui/repositories/add");
-        fields["Owner"] = "octo";
-        fields["Name"] = "verified";
-        fields["DefaultBranch"] = "trunk";
-        fields["Enabled"] = "true";
+        var (fields, cookie) = await HiddenOf(client, "/ui/repositories/add");
+        fields["Model.Owner"] = "octo";
+        fields["Model.Name"] = "verified";
+        fields["Model.DefaultBranch"] = "trunk";
+        fields["Model.Enabled"] = "true";
 
-        var add = await client.PostAsync("/ui/repositories/add", new FormUrlEncodedContent(fields));
+        var add = await PostFormAsync(client, "/ui/repositories/add", fields, cookie);
         AssertAccepted(add);
 
         var entry = Assert.Single(await ListAsync());
@@ -104,13 +104,14 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
     {
         _github.Verified = false;
         await using var app = await NewAppAsync();
+        var client = Client(app);
 
-        var fields = await HiddenOf(app, "/ui/repositories/add");
-        fields["Owner"] = "octo";
-        fields["Name"] = "ghost";
-        fields["Enabled"] = "true";
+        var (fields, cookie) = await HiddenOf(client, "/ui/repositories/add");
+        fields["Model.Owner"] = "octo";
+        fields["Model.Name"] = "ghost";
+        fields["Model.Enabled"] = "true";
 
-        var add = await Client(app).PostAsync("/ui/repositories/add", new FormUrlEncodedContent(fields));
+        var add = await PostFormAsync(client, "/ui/repositories/add", fields, cookie);
 
         var html = await add.Content.ReadAsStringAsync();
         Assert.Contains("GitHub verification failed", html);
@@ -124,11 +125,11 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
         await SeedAsync(new RepositoryEntity { Owner = "octo", Name = "works", Enabled = true });
         var client = Client(app);
 
-        var fields = await HiddenOf(app, "/ui/repositories");
+        var (fields, cookie) = await HiddenOf(client, "/ui/repositories");
         fields["owner"] = "octo";
         fields["name"] = "works";
 
-        var toggle = await client.PostAsync("/ui/repositories/toggle", new FormUrlEncodedContent(fields));
+        var toggle = await PostFormAsync(client, "/ui/repositories/toggle", fields, cookie);
         AssertAccepted(toggle);
 
         Assert.False((await ListAsync()).Single().Enabled);
@@ -141,11 +142,11 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
         await SeedAsync(new RepositoryEntity { Owner = "octo", Name = "works", Enabled = true });
         var client = Client(app);
 
-        var fields = await HiddenOf(app, "/ui/repositories");
+        var (fields, cookie) = await HiddenOf(client, "/ui/repositories");
         fields["owner"] = "octo";
         fields["name"] = "works";
 
-        var delete = await client.PostAsync("/ui/repositories/delete", new FormUrlEncodedContent(fields));
+        var delete = await PostFormAsync(client, "/ui/repositories/delete", fields, cookie);
         AssertAccepted(delete);
 
         Assert.Empty(await ListAsync());
@@ -168,10 +169,13 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
 
     /// <summary>The hidden inputs the framework renders on the page (antiforgery token,
     /// form name): a form post must carry them verbatim. Returns a mutable dictionary so
-    /// the test adds the model fields it is driving.</summary>
-    private static async Task<Dictionary<string, string>> HiddenOf(WebApplication app, string path)
+    /// the test adds the model fields it is driving, plus the antiforgery cookie the
+    /// response set (the TestHost client keeps no cookie jar — see PostFormAsync).</summary>
+    private static async Task<(Dictionary<string, string> Fields, string? Cookie)> HiddenOf(
+        HttpClient client, string path)
     {
-        var html = await Client(app).GetStringAsync(path);
+        var response = await client.GetAsync(path);
+        var html = await response.Content.ReadAsStringAsync();
         var fields = new Dictionary<string, string>();
         foreach (var tag in InputTag.Matches(html).Select(m => m.Value))
         {
@@ -181,7 +185,23 @@ public sealed class RepositoriesUiTests(PostgresFixture fx) : IAsyncLifetime
             if (name.Length > 0)
                 fields[name] = ValueAttr.Match(tag).Groups["value"].Value;
         }
-        return fields;
+        response.Headers.TryGetValues("Set-Cookie", out var setCookies);
+        var cookie = setCookies is null
+            ? null
+            : string.Join("; ", setCookies.Select(c => c.Split(';')[0]));
+        return (fields, cookie);
+    }
+
+    /// <summary>The TestHost client holds no cookies, so the antiforgery cookie the page GET
+    /// set must travel with the form post explicitly (a browser's cookie jar does this).</summary>
+    private static async Task<HttpResponseMessage> PostFormAsync(
+        HttpClient client, string path, Dictionary<string, string> fields, string? cookie)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, path)
+            { Content = new FormUrlEncodedContent(fields) };
+        if (cookie is not null)
+            request.Headers.Add("Cookie", cookie);
+        return await client.SendAsync(request);
     }
 
     private static readonly Regex InputTag = new("""<input[^>]*>""", RegexOptions.Compiled);

@@ -100,7 +100,16 @@ public sealed partial class RegisteredRepositoryDirectory(
         if (github is null)
             return Result.Rejected("GitHub verification is unavailable (the read API is not " +
                 "registered) — the write is rejected");
-        if (!await github.GetRepositoryAsync(owner, name, ct))
+        bool verified;
+        try
+        {
+            verified = await github.GetRepositoryAsync(owner, name, ct);
+        }
+        catch (HttpRequestException)
+        {
+            verified = false; // network failure — fail-closed, same convention as the REST adapter
+        }
+        if (!verified)
             return Result.Rejected($"GitHub verification failed: '{owner}/{name}' was not " +
                 "found or is not visible to the sync PAT — nothing was saved");
 

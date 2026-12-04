@@ -15,8 +15,11 @@ namespace PiAgent.AppHost.Tests;
 /// after construction is visible on the next resolution (the no-restart requirement).
 /// </summary>
 [Collection("PostgresLog")]
-public sealed class RegisteredRepositorySourceTests(PostgresFixture fx)
+public sealed class RegisteredRepositorySourceTests(PostgresFixture fx) : IAsyncLifetime
 {
+    public Task InitializeAsync() => fx.ResetAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
     [Fact]
     public async Task Returns_enabled_repositories_sorted()
     {

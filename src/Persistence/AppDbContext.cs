@@ -171,8 +171,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.Name).IsRequired();
             entity.Property(x => x.Enabled).IsRequired().HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
-            entity.HasAlternateKey(x => new { x.Owner, x.Name })
-                .HasName("orch_repository_owner_name_key");
+            // a unique INDEX, not an alternate key: owner/name must stay editable (rename
+            // through the /ui edit page) — alternate-key properties are immutable in EF
+            entity.HasIndex(x => new { x.Owner, x.Name }).IsUnique()
+                .HasDatabaseName("orch_repository_owner_name_key");
         });
 
         modelBuilder.Entity<PublishMarkerEntity>(entity =>

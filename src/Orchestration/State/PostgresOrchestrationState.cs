@@ -237,7 +237,7 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             """,
             connection, ((PgUnitOfWork)uow).Transaction);
         cmd.Parameters.AddWithValue("owner", owner);
-        cmd.Parameters.AddWithValue("repo", repo);
+        cmd.Parameters.AddWithValue("name", repo);
 
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) && !reader.IsDBNull(0) ? reader.GetString(0) : null;

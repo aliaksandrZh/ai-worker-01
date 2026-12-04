@@ -27,9 +27,9 @@ public sealed class AddRegisteredRepositories : Migration
                 default_branch text,
                 enabled boolean NOT NULL DEFAULT true,
                 created_at timestamp with time zone NOT NULL DEFAULT now(),
-                CONSTRAINT pk_orch_repository PRIMARY KEY (id),
-                CONSTRAINT orch_repository_owner_name_key UNIQUE (owner, name)
+                CONSTRAINT pk_orch_repository PRIMARY KEY (id)
             );
+            CREATE UNIQUE INDEX orch_repository_owner_name_key ON orch_repository (owner, name);
             """);
     }
 

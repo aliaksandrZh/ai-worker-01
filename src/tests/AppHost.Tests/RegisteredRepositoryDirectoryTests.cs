@@ -15,19 +15,21 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
 {
     private readonly FakeReadApi _github = new();
 
-    private RegisteredRepositoryDirectory NewDirectory(IGithubReadApi? github = null) =>
-        new(fx.ContextFactory, github ?? _github);
+    // the parameter is required so a test can pass an ABSENT seam (github: null) —
+    // a nullable default would coalesce that null back into the shared fake
+    private RegisteredRepositoryDirectory NewDirectory(IGithubReadApi? github) =>
+        new(fx.ContextFactory, github);
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public Task InitializeAsync() => fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task A_verified_add_persists_the_entry()
     {
-        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
+        var result = await NewDirectory(_github).AddAsync(new("o", "r", null, Enabled: true));
 
         Assert.True(result.Persisted, result.Error);
-        var entry = Assert.Single(await NewDirectory().ListAsync());
+        var entry = Assert.Single(await NewDirectory(_github).ListAsync());
         Assert.Equal("o", entry.Owner);
         Assert.Equal("r", entry.Name);
         Assert.Null(entry.DefaultBranch);
@@ -39,11 +41,11 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     {
         _github.Verified = false;
 
-        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
+        var result = await NewDirectory(_github).AddAsync(new("o", "r", null, Enabled: true));
 
         Assert.False(result.Persisted);
         Assert.NotNull(result.Error);
-        Assert.Empty(await NewDirectory().ListAsync());
+        Assert.Empty(await NewDirectory(_github).ListAsync());
     }
 
     [Fact]
@@ -51,11 +53,11 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     {
         _github.Throws = true;
 
-        var result = await NewDirectory().AddAsync(new("o", "r", null, Enabled: true));
+        var result = await NewDirectory(_github).AddAsync(new("o", "r", null, Enabled: true));
 
         Assert.False(result.Persisted);
         Assert.NotNull(result.Error);
-        Assert.Empty(await NewDirectory().ListAsync());
+        Assert.Empty(await NewDirectory(_github).ListAsync());
     }
 
     [Fact]
@@ -65,13 +67,13 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
 
         Assert.False(result.Persisted);
         Assert.Contains("unavailable", result.Error);
-        Assert.Empty(await NewDirectory().ListAsync());
+        Assert.Empty(await NewDirectory(_github).ListAsync());
     }
 
     [Fact]
     public async Task A_duplicate_registration_is_rejected_case_insensitively()
     {
-        var directory = NewDirectory();
+        var directory = NewDirectory(_github);
         await directory.AddAsync(new("o", "r", null, Enabled: true));
 
         var same = await directory.AddAsync(new("o", "r", null, Enabled: true));
@@ -86,7 +88,7 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     [Fact]
     public async Task Format_validation_rejects_blank_and_separated_identifiers()
     {
-        var directory = NewDirectory();
+        var directory = NewDirectory(_github);
 
         Assert.False((await directory.AddAsync(new("", "r", null, Enabled: true))).Persisted);
         Assert.False((await directory.AddAsync(new("o", "", null, Enabled: true))).Persisted);
@@ -98,7 +100,7 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     [Fact]
     public async Task An_edit_persists_the_change_and_a_rename_keeps_one_row()
     {
-        var directory = NewDirectory();
+        var directory = NewDirectory(_github);
         await directory.AddAsync(new("o", "r", null, Enabled: true));
         var original = (await directory.ListAsync()).Single();
 
@@ -114,7 +116,7 @@ public sealed class RegisteredRepositoryDirectoryTests(PostgresFixture fx) : IAs
     [Fact]
     public async Task Delete_removes_the_row()
     {
-        var directory = NewDirectory();
+        var directory = NewDirectory(_github);
         await directory.AddAsync(new("o", "r", null, Enabled: true));
 
         await directory.DeleteAsync("o", "r");
