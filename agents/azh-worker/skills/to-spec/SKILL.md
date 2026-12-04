@@ -41,19 +41,22 @@ label vocabulary — every other GitHub write (comments, the PR) is yours via `g
    choice in the spec's Implementation Decisions.
 
 4. **Write the spec** using the template below, then post it as ONE issue comment via `gh`
-   — a complete Markdown document, no preamble outside the document.
+   — a complete Markdown document, no preamble outside the document. Re-read your own
+   earlier comments first (read before write; a retried Run must not post a duplicate
+   spec).
 
 5. **The spec-approval gate.** Read `require_spec_approval` from your profile manifest
    (`/opt/pi-agent/profile/agent.json`):
-   - **true** — request the user's decision before implementing:
-     `request_decision(commentUrl)` with the spec comment's URL — the spec comment itself
-     carries the key decisions (the seam and interface choices a reviewer should confirm),
-     then `report_completion`. The Run settles; the user's `/resume` reply starts the
-     implementation Run.
+   - **true** — the spec asks the user for approval, so it ends with the reply
+     instruction (`@bot /resume <your decision>`); then request the user's decision
+     before implementing: `request_decision(commentUrl)` with the spec comment's URL —
+     the spec comment itself carries the key decisions (the seam and interface choices a
+     reviewer should confirm), then `report_completion`. The Run settles; the user's
+     `/resume` reply starts the implementation Run.
    - **false** — continue directly into implementation in the same Run with the
      `implement` skill.
 
-The submitted document uses these sections (the template block is illustrative — it is not
+The posted document uses these sections (the template block is illustrative — it is not
 part of the output):
 
 ## Scope Recap

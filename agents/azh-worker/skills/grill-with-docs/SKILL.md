@@ -22,17 +22,19 @@ every resolved decision survive.
    Identify the problem, the intended outcome, the constraints, and everything the issue
    leaves open.
 2. **Map the design tree** and ask the frontier in rounds, exactly as the `grilling` skill
-   prescribes: every question whose prerequisites are settled goes into ONE round — post
-   the questions as an issue comment via `gh`, then call `request_clarification` with the
-   posted comment's URL. Number the questions and give your recommended answer for each;
-   word them so "yes" accepts the recommendation.
+   prescribes: every question whose prerequisites are settled goes into ONE round — re-read
+   your own earlier comments first (read before write; a retried Run must not duplicate a
+   round), then post the questions as an issue comment via `gh` and call
+   `request_clarification` with the posted comment's URL. Number the questions and give
+   your recommended answer for each; word them so "yes" accepts the recommendation; end
+   the comment with the reply instruction (`@bot /resume <your answer>`).
 3. **Find facts yourself.** Repository questions are yours: read the code at `/workspace`
    (read-only during the interview) before asking the user anything you could look up. The
    decisions are the user's: do not infer a decision from silence; an ambiguous answer keeps
    that branch open for the next round.
-4. **End the round.** After `request_clarification`, call `report_completion`. The Run
-   settles; the user's `/resume` reply starts the next Run — continue the interview from
-   where the tree stands.
+4. **End the round.** After a successful post and `request_clarification`, call
+   `report_completion`. The Run settles; the user's `/resume` reply starts the next Run —
+   continue the interview from where the tree stands.
 
 The interview is done when the frontier is empty: every branch visited, nothing silently
 assumed. Do not start the spec in the same Run that closes the interview — report
