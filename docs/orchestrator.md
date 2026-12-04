@@ -32,7 +32,7 @@ Invariants:
    foreign key replaces the task foreign key. "What happened on this Issue" is one
    query over the Workflow's Runs.
 4. **Permissions travel in the event** — GithubSync resolves the command author's
-   permission at detection ([ADR-0006](adr/0006-github-sync.md)); the Orchestrator
+   permission at detection ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md)); the Orchestrator
    gates on the payload and never reads GitHub.
 5. **Events are the only input** — the Orchestrator reacts to nothing else
    ([flows/events.md](flows/events.md)); it holds zero GitHub knowledge.

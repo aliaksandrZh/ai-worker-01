@@ -32,9 +32,10 @@ Every `publish_*` event carries a deterministic key; the Publisher never perform
 same publication twice, whatever the redelivery count:
 
 ```
-{owner}/{repo}[:{entityId}]:{kind}:{source}
+{kind}:{source}
 ```
 
+- `kind` — `specs` / `progress` / `notification` / `pr` / `label`;
 - `entityId` — the GitHub entity reference when it exists (`#123` for issue/PR
   comments, `pr#N` for PR updates); for PR creation it is absent (the PR does not exist
   yet — the key binds the attempt to the Workflow instead);

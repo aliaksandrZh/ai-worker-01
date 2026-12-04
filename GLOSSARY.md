@@ -19,7 +19,7 @@ Retries and resumes are new Runs.
 _Avoid_: task, session, execution
 
 **Run lifecycle**:
-The state machine every Run passes through — scheduled, processing, completed, failed,
+The state machine every Run passes through — scheduled, processing, succeeded, failed,
 cancelled — where each transition is an event the Orchestrator reacts to.
 
 **Workflow status**:
@@ -83,8 +83,10 @@ _Avoid_: stage, plugin
 
 **Status label**:
 A label from a fixed vocabulary (`grilling`, `writing-spec`, `implementing`,
-`delivered`, `awaiting-user`) that the Orchestrator puts on the Issue from
-`report_progress` calls — the User's signal that work is moving.
+`delivered`) that the Orchestrator puts on the Issue from `report_progress` calls —
+the User's signal that work is moving. The `awaiting-user` label overlays the current
+status label whenever the Workflow is `waiting_for_human` (added on the park, removed
+on the release).
 _Avoid_: triage labels, board column
 
 **Spec-approval flag**:
