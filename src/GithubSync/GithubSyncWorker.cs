@@ -5,7 +5,7 @@ using PiAgent.Events;
 namespace PiAgent.GithubSync;
 
 /// <summary>
-/// The sync adapter (docs/github-sync.md): polls the configured repositories and appends sync
+/// The sync adapter (docs/github-sync.md): polls the registered repositories and appends sync
 /// events. Detection carries no state of its own — no cursors, no time windows, no overlap
 /// floors, no anchoring rules. Each cycle re-reads the whole working set — page 1 of the repo's
 /// items, newest update first — and appends content-fingerprinted events: an unchanged item
@@ -14,6 +14,10 @@ namespace PiAgent.GithubSync;
 /// full derivation (item, PR sha, reviews, comments, commands); a closed item — out of the
 /// working set — gets only its ItemClosed terminal beat while it lingers on page 1. One instance
 /// only: there is no cursor-claim machinery to distribute repositories across instances.
+///
+/// The working set itself is runtime state (ADR-0010): resolved fresh from
+/// IRegisteredRepositorySource at the top of every cycle, so repositories added, edited or
+/// disabled through the /ui take effect without a restart.
 ///
 /// The event building itself is Derivation (pure); this worker is the walking half — API reads,
 /// the one permission lookup, and the appends. Appends are fire-and-commit, no unit of work
@@ -25,18 +29,18 @@ namespace PiAgent.GithubSync;
 /// </summary>
 public sealed class GithubSyncWorker(
     SyncConfig config,
+    IRegisteredRepositorySource repositories,
     IGithubReadApi github,
     IEventLog log,
     ILogger<GithubSyncWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("github sync started for [{repos}] as bot {bot}",
-            string.Join(", ", config.Repositories.Select(r => $"{r.Owner}/{r.Name}")), config.BotLogin);
+        logger.LogInformation("github sync started as bot {bot} (working set resolved per cycle)", config.BotLogin);
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            foreach (var repo in config.Repositories)
+            foreach (var repo in await repositories.GetEnabledAsync(stoppingToken))
             {
                 try
                 {

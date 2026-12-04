@@ -1,0 +1,66 @@
+@page "/ui/repositories"
+@using PiAgent.AppHost.Repositories
+@inject RegisteredRepositoryDirectory Directory
+
+@if (error is not null)
+{
+    <p role="alert" class="error">@error</p>
+}
+
+<p><a href="/ui/repositories/add">Add a repository</a></p>
+
+@if (repositories.Count == 0)
+{
+    <p>No registered repositories yet — the sync has nothing to poll. Add one above.</p>
+}
+else
+{
+    <table>
+        <thead>
+        <tr>
+            <th>Owner</th>
+            <th>Name</th>
+            <th>Default branch</th>
+            <th>Enabled</th>
+            <th>Actions</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var repo in repositories)
+        {
+            <tr data-owner="@repo.Owner" data-name="@repo.Name">
+                <td>@repo.Owner</td>
+                <td>@repo.Name</td>
+                <td>@(string.IsNullOrWhiteSpace(repo.DefaultBranch) ? "main" : repo.DefaultBranch)</td>
+                <td>@(repo.Enabled ? "enabled" : "disabled")</td>
+                <td>
+                    <a href="@($"/ui/repositories/edit/{Uri.EscapeDataString(repo.Owner)}/{Uri.EscapeDataString(repo.Name)}")">edit</a>
+                    <form method="post" action="/ui/repositories/toggle">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="owner" value="@repo.Owner" />
+                        <input type="hidden" name="name" value="@repo.Name" />
+                        <button type="submit">@(repo.Enabled ? "disable" : "enable")</button>
+                    </form>
+                    <form method="post" action="/ui/repositories/delete">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="owner" value="@repo.Owner" />
+                        <input type="hidden" name="name" value="@repo.Name" />
+                        <button type="submit">delete</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<RegisteredRepositoryDirectory.Entry> repositories = [];
+
+    [SupplyParameterFromQuery] private string? error { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        repositories = await Directory.ListAsync();
+    }
+}

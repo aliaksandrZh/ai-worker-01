@@ -27,9 +27,6 @@ public static class OrchestrationServiceCollectionExtensions
             .Bind(configuration.GetSection(OrchestrationOptions.SectionName))
             .PostConfigure(o =>
             {
-                if (o.DefaultBranches.Count == 0)
-                    o.DefaultBranches = RepositoriesConfig.ReadDefaultBranches(
-                        configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
                 if (o.ProfileSecrets.Count == 0)
                     o.ProfileSecrets = ReadProfileSecrets(
                         configuration["PI_AGENT_CONFIG_DIR"] ?? "config");

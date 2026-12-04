@@ -87,6 +87,23 @@ public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
         return json.RootElement.GetProperty("permission").GetString();
     }
 
+    public async Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await httpClient.GetAsync($"repos/{owner}/{repo}", ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (HttpRequestException)
+        {
+            return false; // network failure — not verified, same as non-success
+        }
+        catch (TaskCanceledException)
+        {
+            return false; // timeout — not verified
+        }
+    }
+
     private async Task<IReadOnlyList<JsonElement>> GetArrayAsync(string url, CancellationToken ct)
     {
         using var response = await httpClient.GetAsync(url, ct);

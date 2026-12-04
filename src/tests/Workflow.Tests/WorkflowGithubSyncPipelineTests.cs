@@ -26,6 +26,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
     private readonly PostgresFixture _fx;
     private readonly RecordingGithubReadApi _github = new();
+    private readonly RecordingRepositorySource _repositories = new(
+        [new SyncConfig.RepoConfig("workflow-tests", "sync-fixture")]);
     private readonly string _configRoot = Path.Combine(
         Path.GetTempPath(), "pi-agent-workflow-sync-tests", Guid.NewGuid().ToString("N"));
     private IHost? _host;
@@ -47,17 +49,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               }
             }
             """);
-        await File.WriteAllTextAsync(Path.Combine(_configRoot, "repositories.json"), """
-            {
-              "repositories": [
-                {
-                  "owner": "workflow-tests",
-                  "name": "sync-fixture",
-                  "enabled": true
-                }
-              ]
-            }
-            """);
+        // no repositories.json: the working set comes from IRegisteredRepositorySource (ADR-0010)
 
         var now = DateTime.UtcNow;
         _github.Items.Add(new GithubItem(
@@ -91,6 +83,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
                 services.AddGithubSync(context.Configuration);
+                services.AddSingleton<IRegisteredRepositorySource>(_repositories);
                 services.RemoveAll<IGithubReadApi>();
                 services.AddSingleton<IGithubReadApi>(_github);
             })
@@ -297,6 +290,30 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
     }
 
+    private sealed class RecordingRepositorySource(IReadOnlyList<SyncConfig.RepoConfig> initial) : IRegisteredRepositorySource
+    {
+        private readonly object _lock = new();
+        private List<SyncConfig.RepoConfig> _repos = [.. initial];
+
+        public int ResolutionCount { get; private set; }
+
+        public void SetRepos(params SyncConfig.RepoConfig[] repos)
+        {
+            lock (_lock) _repos = [.. repos];
+        }
+
+        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct)
+        {
+            List<SyncConfig.RepoConfig> snapshot;
+            lock (_lock)
+            {
+                ResolutionCount++;
+                snapshot = [.. _repos];
+            }
+            return Task.FromResult<IReadOnlyList<SyncConfig.RepoConfig>>(snapshot);
+        }
+    }
+
     private sealed class RecordingGithubReadApi : IGithubReadApi
     {
         public List<GithubItem> Items { get; } = [];
@@ -326,5 +343,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             LastPermissionLookupLogin = login;
             return Task.FromResult<string?>("write");
         }
+
+        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
+            Task.FromResult(true);
     }
 }

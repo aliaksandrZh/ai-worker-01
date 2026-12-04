@@ -73,4 +73,12 @@ public interface IOrchestrationState
 
     /// <summary>All runs of the Workflow, oldest first (retry accounting, the stop path).</summary>
     Task<IReadOnlyList<RunRow>> ListRunsAsync(long workflowId, IOrchestrationUnitOfWork uow, CancellationToken ct);
+
+    /// <summary>
+    /// The registered repository's default_branch (ADR-0010) — the PR base a Run points
+    /// at, resolved inside the scheduling unit of work (same transaction). Null when no
+    /// registered row (or a blank branch): the Orchestrator applies its fallback.
+    /// Case-insensitive on owner/name, like the registration check.
+    /// </summary>
+    Task<string?> FindDefaultBranchAsync(string owner, string repo, IOrchestrationUnitOfWork uow, CancellationToken ct);
 }

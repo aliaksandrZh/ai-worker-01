@@ -56,7 +56,8 @@ public sealed class PostgresFixture : IAsyncLifetime
                 publish_marker,
                 run_container,
                 orch_run,
-                orch_workflow
+                orch_workflow,
+                orch_repository
             RESTART IDENTITY CASCADE
             """);
         await cmd.ExecuteNonQueryAsync(ct);

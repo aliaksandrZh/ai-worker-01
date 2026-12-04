@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
+using PiAgent.Persistence;
+using PiAgent.Persistence.Entities;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Orchestration.State.Postgres;
@@ -118,18 +120,40 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Default_branch_comes_from_the_repositories_config()
+    public async Task Default_branch_comes_from_the_registered_repository()
     {
+        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
+        {
+            context.Add(new RepositoryEntity
+                { Owner = "o", Name = "r", DefaultBranch = "develop", Enabled = true });
+            await context.SaveChangesAsync();
+        }
+
         var orchestrator = new Orchestrator(_state, _log, _log,
-            Options.Create(new OrchestrationOptions
-            {
-                DefaultBranches = new Dictionary<string, string> { ["o/r"] = "develop" },
-            }),
+            Options.Create(new OrchestrationOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
 
         var scheduled = Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
         Assert.Equal("develop", scheduled.Input.DefaultBranch);
+    }
+
+    [Fact]
+    public async Task Blank_registered_branch_falls_back_to_main()
+    {
+        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
+        {
+            context.Add(new RepositoryEntity { Owner = "o", Name = "r", DefaultBranch = " ", Enabled = true });
+            await context.SaveChangesAsync();
+        }
+
+        var orchestrator = new Orchestrator(_state, _log, _log,
+            Options.Create(new OrchestrationOptions()),
+            NullLogger<Orchestrator>.Instance);
+        await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
+
+        var scheduled = Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
+        Assert.Equal("main", scheduled.Input.DefaultBranch);
     }
 
     [Fact]

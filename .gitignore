@@ -52,4 +52,7 @@ dev/env/*.env
 # local task orchestration (never commit)
 .scratch/
 
+# agent review working files (issue dumps, review diff snapshots) — never commit
+.review/
+
 TODO.md

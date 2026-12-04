@@ -23,19 +23,19 @@ node test suite on every pull request.
 | `Persistence/` | central EF Core model, PostgreSQL mapping, and versioned schema migrations |
 | `Events/` | the EventLog module: typed event vocabulary (`Events/`), `IEventLog` + Postgres adapter (SKIP LOCKED claim, per-stream order, visibility timeout, dead-letter + replay), in-memory adapter, consumer runner (`Delivery/`) |
 | `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Run state machines, command admission and wake rules, one active Run per Workflow, retry/cancel policy, publication routing; Postgres + in-memory state adapters |
-| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command` |
+| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command`; the working-set seam (registered repositories resolve from the DB per cycle, ADR-0010) |
 | `Publisher/` | the only GitHub write path: a consumer of `publish_*` events, key-once idempotent; rate-limit handling lives here, nowhere else |
 | `RunWorker/` | container provisioning + supervision: claims `run_scheduled`, writes the run tree (input.json pointers, secret binds), per-run tokens, the `POST /events` egress endpoint, the watchdog |
-| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) |
+| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) + the registered-repositories Blazor UI (`/ui/repositories`, ADR-0010) |
 | `Hosts/Migrator/` | one-shot executable that applies EF Core migrations before AppHost starts |
-| `tests/` | `Architecture.Tests` (module boundaries), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests` |
+| `tests/` | `Architecture.Tests` (module boundaries), `AppHost.Tests` (the repositories UI + directory + working-set source), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests`, `Workflow.Tests` |
 | `Dockerfile` | one multi-stage build for AppHost and Migrator (`--build-arg SERVICE=AppHost` or `Migrator`) |
 
 Outside `src/` (repo root):
 
 | path | what |
 |---|---|
-| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json` (`//` comments allowed) — mounted read-only at the config root |
+| `deploy/config/` | configuration-plane JSON: `system.json` (`//` comments allowed) — mounted read-only at the config root; registered repositories live in the database instead (ADR-0010) |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
@@ -67,8 +67,8 @@ else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
 
 - `system.json` — `github.bot_login` + operational knobs + the profile maps
   (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
-- `repositories.json` — registered repositories (allowlist semantics) + the default-branch
-  map the Orchestrator reads for `RunInput.DefaultBranch`.
+- Registered repositories are **not** config plane: they live in the `orch_repository`
+  table and are managed through the AppHost's `/ui/repositories` Blazor pages (ADR-0010).
 - `agents/<name>/agent.json` — the agent's tools (a subset of the ONE catalog
   `agents/_runtime/tools.json`) + clone_mode + prompt path; the single source for the
   generated `mcp.json` (built into the image).
@@ -94,6 +94,7 @@ only, ADR-0001 carve-out). Missing secret file → fail-closed (`run_failed`, ca
 | postgres | `127.0.0.1:5432` (dev only) | local pgAdmin/debugging |
 | loki | `127.0.0.1:3100` | log lake |
 | grafana | `127.0.0.1:3000` | the provisioned log dashboard |
+| repositories UI | `127.0.0.1:8081` (dev only) | the AppHost's `/ui/repositories` Blazor pages (ADR-0010) |
 | app-host, agent containers | private network only | no external exposure; health via `docker compose exec` |
 
 ## Metrics baseline

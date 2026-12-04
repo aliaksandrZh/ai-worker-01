@@ -81,6 +81,15 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
 
         public Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct) =>
             Task.FromResult<string?>(Permission);
+
+        public Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct) =>
+            Task.FromResult(true);
+    }
+
+    private sealed class StaticRepositories(IReadOnlyList<SyncConfig.RepoConfig> repos) : IRegisteredRepositorySource
+    {
+        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct) =>
+            Task.FromResult(repos);
     }
 
     private readonly PostgresFixture _fx;
@@ -92,12 +101,12 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
         _fx = fx;
         var config = new SyncConfig
         {
-            Repositories = [new SyncConfig.RepoConfig("o", "r")],
             BotLogin = "jsxhuz",
             PollIntervalSeconds = 1,
         };
         _worker = new GithubSyncWorker(
-            config, _api, fx.Log, NullLogger<GithubSyncWorker>.Instance);
+            config, new StaticRepositories([new SyncConfig.RepoConfig("o", "r")]), _api, fx.Log,
+            NullLogger<GithubSyncWorker>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -227,5 +236,66 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
         await _worker.SyncRepoAsync(new SyncConfig.RepoConfig("o", "r"), CancellationToken.None);
 
         Assert.Equal(afterFirst, (await _fx.AppendedAsync()).Count);
+    }
+
+    [Fact]
+    public async Task The_working_set_resolves_per_cycle_no_restart()
+    {
+        // ADR-0010: a repository registered while the worker runs joins the NEXT cycle —
+        // no worker restart, no reconstruction of the working set at startup
+        var source = new CountingSource(
+        [
+            new SyncConfig.RepoConfig("o", "r"),
+            new SyncConfig.RepoConfig("o2", "r2"),
+        ]);
+        var worker = new GithubSyncWorker(
+            new SyncConfig { BotLogin = "jsxhuz", PollIntervalSeconds = 1 },
+            source, _api, _fx.Log, NullLogger<GithubSyncWorker>.Instance);
+
+        using var cts = new CancellationTokenSource();
+        var loop = worker.StartAsync(cts.Token);
+
+        try
+        {
+            await EventuallyAsync(
+                () => Task.FromResult(source.ResolutionCount),
+                count => count >= 3,
+                "the worker to resolve the working set at least 3 times",
+                count => $"resolutions: {count}");
+        }
+        finally
+        {
+            cts.Cancel();
+        }
+
+        Assert.True(source.ResolutionCount >= 3,
+            $"expected per-cycle resolution, got {source.ResolutionCount}");
+    }
+
+    private static async Task EventuallyAsync<T>(
+        Func<Task<T>> read, Func<T, bool> predicate, string description, Func<T, string> format)
+    {
+        var timeout = TimeSpan.FromSeconds(15);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var last = default(T)!;
+        do
+        {
+            last = await read();
+            if (predicate(last)) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        while (stopwatch.Elapsed < timeout);
+        throw new TimeoutException($"Timed out waiting for {description}. Last: {format(last)}");
+    }
+
+    private sealed class CountingSource(IReadOnlyList<SyncConfig.RepoConfig> repos) : IRegisteredRepositorySource
+    {
+        public int ResolutionCount { get; private set; }
+
+        public Task<IReadOnlyList<SyncConfig.RepoConfig>> GetEnabledAsync(CancellationToken ct)
+        {
+            ResolutionCount++;
+            return Task.FromResult(repos);
+        }
     }
 }

@@ -25,6 +25,11 @@ public interface IGithubReadApi
 
     /// <summary>The author's collaborator permission ("read"/"write"/"admin", …).</summary>
     Task<string?> GetPermissionAsync(string owner, string repo, string login, CancellationToken ct);
+
+    /// <summary>Whether the repository exists and is visible to the sync's read PAT — the
+    /// registered-repository write verification (ADR-0010). Non-success (404, 403, rate
+    /// limit, network) → not verified; the convention of the sibling lookups.</summary>
+    Task<bool> GetRepositoryAsync(string owner, string repo, CancellationToken ct);
 }
 
 public sealed record GithubItem(
