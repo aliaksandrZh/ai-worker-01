@@ -51,7 +51,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 
     public Type[] Consumes { get; } =
     [
-        typeof(SpecsSubmitted), typeof(PrDescriptionSubmitted),
+        typeof(SpecsSubmitted), typeof(PrDescriptionSubmitted), typeof(PrCreationReported),
         typeof(ClarificationRequested), typeof(BlockerReported),
         typeof(ReviewDecisionRequested), typeof(EnvIssueReported),
         typeof(ProgressReported),
@@ -63,6 +63,7 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
     public Task HandleAsync(IEvent evt, int attempt, long causationId, CancellationToken ct) => evt switch
     {
         SpecsSubmitted specs => core.HandleSpecsSubmittedAsync(specs, causationId, ct),
+        PrCreationReported prReported => core.HandlePrCreationReportedAsync(prReported, causationId, ct),
         ProgressReported progress => core.HandleProgressReportedAsync(progress, causationId, ct),
         // every escalation comment instructs the reply: /resume is the only release
         ClarificationRequested c => core.HandleEscalationAsync(c,

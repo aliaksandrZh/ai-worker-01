@@ -360,6 +360,65 @@ public sealed class Orchestrator(
         await uow.Events.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// report_pr_creation (the direct-publication PR signal, docs name `pr_reported`):
+    /// the worker reports a PR it created itself. The Orchestrator validates the URL
+    /// structurally — it must parse to the same owner/repo as the Workflow — and records
+    /// the PR number as the Workflow's head PR, the same storage PrPublished feeds (the
+    /// pointer the Review wake and review-revision pinning consume). No status, delivery
+    /// or publication change; the old submit_pr_description path keeps publishing. A URL
+    /// that does not match the Workflow's repository is logged and dropped, never recorded.
+    /// </summary>
+    public async Task HandlePrCreationReportedAsync(PrCreationReported evt, long causationId, CancellationToken ct)
+    {
+        await using var uow = await state.Factory.BeginAsync(causationId, ct);
+        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
+        if (workflow is not null
+            && (evt.RunId is not { } runId
+                || await state.GetRunAsync(runId, uow, ct) is { } run && run.WorkflowId == workflow.Id))
+        {
+            if (!TryParsePrUrl(evt.PrUrl, out var owner, out var repo, out var prNumber)
+                || !owner.Equals(workflow.Owner, StringComparison.OrdinalIgnoreCase)
+                || !repo.Equals(workflow.Repo, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("pr report on {item}: url does not point at {owner}/{repo} — not recorded",
+                    workflow.Item.Key, workflow.Owner, workflow.Repo);
+            }
+            else
+            {
+                await state.SetWorkflowHeadPrNumberAsync(workflow.Id, prNumber, uow, ct);
+            }
+        }
+
+        await uow.Events.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Structural URL validation (docs: the Orchestrator keeps zero GitHub knowledge — it
+    /// parses, it never reads): a GitHub pull-request URL of the form
+    /// https://github.com/&lt;owner&gt;/&lt;repo&gt;/pull/&lt;number&gt;, optionally with
+    /// trailing path segments (files, commits). No other host or shape parses.
+    /// </summary>
+    internal static bool TryParsePrUrl(string? prUrl, out string owner, out string repo, out long prNumber)
+    {
+        owner = repo = "";
+        prNumber = 0;
+        if (string.IsNullOrWhiteSpace(prUrl) || !Uri.TryCreate(prUrl.Trim(), UriKind.Absolute, out var uri))
+            return false;
+        if (uri.Host is not ("github.com" or "www.github.com"))
+            return false;
+
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 4
+            || !segments[2].Equals("pull", StringComparison.OrdinalIgnoreCase)
+            || !long.TryParse(segments[3], out prNumber) || prNumber <= 0)
+            return false;
+
+        owner = segments[0];
+        repo = segments[1];
+        return true;
+    }
+
     // ---- lifecycle beats -------------------------------------------------------
 
     /// <summary>Issue closure closes the Workflow and stops the active Run — nothing is woken.</summary>
