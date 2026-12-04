@@ -2,9 +2,11 @@
 
 PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persistence.csproj`.
 
-`AppDbContext` defines the seven application tables and their relationships:
+`AppDbContext` defines the six application tables and their relationships:
 
-- `orch_workflow`, `orch_task`, `orch_run`
+- `orch_workflow`, `orch_run` — the Workflow (one per Issue, carries the lifecycle
+  status and the agent-branch/review-pin pointers) owns its Runs directly; the Task
+  entity of the pipeline model is deleted (ADR-0007)
 - `events`, `dead_letter`
 - `run_container`
 - `publish_marker`
@@ -58,5 +60,7 @@ Orchestrator unit of work therefore uses one EF Core transaction and gives its u
 Npgsql connection/transaction to EventQueueStore. Before commit, EF Core saves any pending
 tracked changes; the same transaction then commits both the state and event rows.
 
-Foreign keys from `events` and `dead_letter` to workflow, task, and run use
-`ON DELETE RESTRICT`. Do not replace these with cascading deletes.
+Foreign keys from `events` and `dead_letter` to workflow and run, and from
+`orch_run` to `orch_workflow`, use `ON DELETE RESTRICT`. Do not replace these with
+cascading deletes. Event correlation is workflow + run (`workflow_id`, `run_id`) —
+the `task_id` column is gone with the Task entity.

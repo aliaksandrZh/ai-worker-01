@@ -3,7 +3,7 @@
 The real implementation of the event-driven design (ADR-0002..0007): one app host runs
 the whole control plane as EventLog consumers. Repo overview + main flow: root `../README.md`;
 component contracts: `../docs/{orchestrator,eventlog,run-worker,publisher,github-sync,persistence}.md`;
-flows: `../docs/flows/`. The PoC lives in `../poc/` as frozen reference material.
+worker loop: `../docs/flows/`.
 
 ## Stack (finalized)
 
@@ -22,8 +22,8 @@ node test suite on every pull request.
 | `Platform/` | cross-module plumbing: JSON logging + correlation, `/healthz` `/readyz` `/metrics`, worker heartbeat loop, Docker-socket readiness |
 | `Persistence/` | central EF Core model, PostgreSQL mapping, and versioned schema migrations |
 | `Events/` | the EventLog module: typed event vocabulary (`Events/`), `IEventLog` + Postgres adapter (SKIP LOCKED claim, per-stream order, visibility timeout, dead-letter + replay), in-memory adapter, consumer runner (`Delivery/`) |
-| `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Task → Run state machines, admission, policies (plan approval, review rounds, run retries); Postgres + in-memory state adapters |
-| `GithubSync/` | the Poller — cursor-diff GitHub polling; trigger detection at the edge (commands, labels, board columns; author permission travels in the payload); emits sync events + `user_command` |
+| `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Run state machines, command admission and wake rules, one active Run per Workflow, retry/cancel policy, publication routing; Postgres + in-memory state adapters |
+| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command` |
 | `Publisher/` | the only GitHub write path: a consumer of `publish_*` events, key-once idempotent; rate-limit handling lives here, nowhere else |
 | `RunWorker/` | container provisioning + supervision: claims `run_scheduled`, writes the run tree (input.json pointers, secret binds), per-run tokens, the `POST /events` egress endpoint, the watchdog |
 | `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) |
@@ -35,7 +35,7 @@ Outside `src/` (repo root):
 
 | path | what |
 |---|---|
-| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json`, `projects.json` (`//` comments allowed) — mounted read-only at the config root |
+| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json` (`//` comments allowed) — mounted read-only at the config root |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
@@ -69,10 +69,9 @@ else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
   (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
 - `repositories.json` — registered repositories (allowlist semantics) + the default-branch
   map the Orchestrator reads for `RunInput.DefaultBranch`.
-- `projects.json` — Projects v2 boards: column/label triggers (`auto_plan`/`auto_code`/
-  `auto_review`/`auto_fix`) and the review-loop cap.
-- `agents/<name>/agent.json` — the agent's full tool catalog + clone_mode + prompt path;
-  the single source for the generated `mcp.json` (built into the image).
+- `agents/<name>/agent.json` — the agent's tools (a subset of the ONE catalog
+  `agents/_runtime/tools.json`) + clone_mode + prompt path; the single source for the
+  generated `mcp.json` (built into the image).
 
 Before `task stack`: create the secret files and align identities
 
@@ -120,7 +119,7 @@ bad_payload | … | worker_loop`) and the worker_loop lever's spec-approval gate
 
 ## A Run end-to-end
 
-`run_scheduled` (Orchestrator, all pointers filled from Workflow/Task state) → the worker
+`run_scheduled` (Orchestrator, all pointers filled from Workflow state) → the worker
 writes the run tree (`input.json` — pointers only) and binds the profile's secrets →
 container `pi-session-<id>` (image `agent-<profile>:latest`) → the shared entry clones by
 `clone_mode` (`plain` / `branch-continue` / `pinned-review` — the review base is derived
@@ -128,8 +127,9 @@ locally via merge-base) → the Runtime Bridge launches pi in `--mode rpc` with 
 prompt → every communication tool call the bridge observes becomes one deterministic
 `tool` callback (`POST /events`, per-run token) → the worker translates it into the typed
 event on the root item's stream (dedup by `eventId`; the full payload is the JSONB audit)
-→ the Orchestrator reacts (publication via the Publisher, next stage, `waiting_for_human`,
-policies) → `report_completion` observed → terminal `completed` (summary + git facts +
-session path) → `RunCompleted` (carries Branch/CommitSha). A Run without the observed
-completion call settles `run_failed` (`outcome_missing`) — the Orchestrator's retry
-policy takes over.
+→ the Orchestrator reacts (publication via the Publisher, escalations parked
+`waiting_for_human`, retry policy) → `report_completion` observed → terminal `completed`
+(summary + git facts + session path) → `RunCompleted` (carries Branch/CommitSha) → the
+Orchestrator publishes the PR and, on `pr_published`, delivers the Workflow. A Run
+without the observed completion call settles `run_failed` (`outcome_missing`) — the
+retry policy takes over.

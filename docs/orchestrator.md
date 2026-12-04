@@ -1,31 +1,37 @@
 # Orchestrator
 
-> The component that drives the four flows ([flows/README.md](flows/README.md)): it
-> consumes events, decides what work happens next, owns all orchestration state, and
-> publishes agent output to GitHub. The current codebase (`src/Hosts/Orchestrator`) is
-> the **reference**; this document describes the **simplified** target — divergences are
-> listed in [Simplifications vs the current code](#simplifications-vs-the-current-code).
-> Reference symbols are cited inline as `(ref: …)`.
+> The deterministic execution supervisor around the worker loop
+> ([flows/README.md](flows/README.md)): it consumes events, admits commands, keeps
+> exactly one active Run per Workflow, owns retries, timeouts and cancellation, and
+> publishes agent output to GitHub. It never decides the next development step — that
+> is the worker's job ([ADR-0007](adr/0007-one-worker-agent-per-issue-no-project-tracking.md)).
+> The current codebase (`src/Orchestration/Orchestrator.cs`) is the reference; reference
+> symbols are cited inline as `(ref: …)`.
 
 ## 1. Responsibility and invariants
 
 The Orchestrator is the only writer of orchestration state and the only publisher to
 GitHub. It owns:
 
-- the event pipeline (admission → validation → schedule or park);
-- the Workflow → Task → Run hierarchy and all its transitions;
-- the Orchestrator policies (round caps, auto-retry, plan approval, manual acceptance);
-- publication of agent artifacts and user-facing notifications.
+- command admission and authorization (minimum permission tier);
+- the Workflow → Run hierarchy and all its transitions — **one active Run per Workflow**;
+- the retry, timeout and cancellation policy;
+- publication routing: turning agent tool events into `publish_*` events for the
+  Publisher ([publisher.md](publisher.md));
+- wake rules: what schedules a Run and what never does.
 
 Invariants:
 
-1. **One active Task per Workflow** — the four unfinished Task states occupy the single
-   unfinished slot (ref: `OrchestrationTask.cs`, partial unique index).
+1. **One active Run per Workflow** — a Run occupies the Workflow's single active slot
+   while it is `scheduled` or `processing` (ref: `ActiveRunStatuses`, the admission
+   gate in `HandleUserCommandAsync`); duplicates are refused with a notification, not
+   dropped silently.
 2. **Agents never write to GitHub** — publication goes through the Orchestrator
-   (ADR-0001); the sole exception is the Coder's branch push.
-3. **No Run without a Task** — every Run belongs to a Task; the Task decides what a
-   Run's outcome means for the flow.
-4. **Permissions travel in the event** — the Poller resolves the command author's
+   (ADR-0001); the sole exception is the worker's branch push.
+3. **No Task entity** — Runs belong to the Workflow directly; the run's workflow
+   foreign key replaces the task foreign key. "What happened on this Issue" is one
+   query over the Workflow's Runs.
+4. **Permissions travel in the event** — GithubSync resolves the command author's
    permission at detection ([ADR-0006](adr/0006-github-sync.md)); the Orchestrator
    gates on the payload and never reads GitHub.
 5. **Events are the only input** — the Orchestrator reacts to nothing else
@@ -36,133 +42,123 @@ Invariants:
 Every event from [flows/events.md](flows/events.md) goes through the same pipeline:
 
 ```
-event → admission → validation → schedule (run_scheduled) or park (waiting_for_human)
+event → admission → one of: schedule (run_scheduled) · change Workflow state · ignore
       → run worker dispatch → run settles (report_completion or not)
-      → next transition (next Task · retry · park · workflow completion)
+      → terminal transition (publish PR · retry · park)
 ```
 
-- **Admission** decides *is this event for us*: permission and label gates were
-  resolved by the Poller and travel in the payload; the Orchestrator checks routing
-  rules and the Workflow state gate (a command on a closed Workflow is rejected, not
-  scheduled). Rejections are recorded and notified, never dropped silently
-  (ref: `CommandAdmission.cs`).
-- **Validation** decides *is it actionable now*: for commands — the item carries the
-  right AI-scope label, no unfinished Task occupies the slot; for tool events — the Run
-  that produced them still matches the active Task.
-- **Scheduling** creates or reuses the Task for the mapped flow stage and puts its Run
-  in the queue; the run worker claims it when capacity allows.
-- **Parking** moves the active Task to `waiting_for_human` (escalations, decisions,
-  manual acceptance); the matching user event returns it to the queue.
+- **Admission** decides *is this for us, now*: for commands — the author's permission
+  (payload), the Workflow status gate (`start` on `waiting_for_human` is rejected:
+  "reply with /resume"), the one-active-run rule, and `/resume`'s requirement that the
+  parked Run already settled (ref: `HandleUserCommandAsync`). Rejections are recorded
+  and notified, never dropped silently.
+- **The Review wake** (`review_added`) is the second admission point: it schedules a
+  resume-like Run only when the Workflow is idle — `delivered` or
+  `waiting_for_human`, no active Run; every other status ignores it (ref:
+  `HandleReviewAddedAsync`).
+- **State bookkeeping without a Run**: `pr_updated` pins the review head; item
+  closure stops everything.
 
 ## 3. State machines
 
-### Workflow — the work on one root item (issue)
+### Workflow — the work on one Issue
+
+Exactly one Workflow per Issue; it carries the status and owns at most one active Run.
 
 ```
-active ──► cancelled        (user_cancel)
-active ──► closed           (item_closed; reopening the root never resurrects it)
+working ──► waiting_for_human   (escalation, decision, retry budget spent; overlay label applied)
+        ──► delivered           (pr_published: the PR is up)
+        ──► cancelled           (/stop; in-flight Run stopped, no retry)
+        ──► closed              (item_closed; in-flight Run stopped)
+waiting_for_human ──► working   (/resume, or the review wake)
+delivered ──► working           (/start round 2, or the review wake)
 ```
 
-A Workflow holds the Tasks of one root item; while a Task parks in
-`waiting_for_human`, the Workflow stays `active`.
+`waiting_for_human` is a Workflow status (not a separate parked entity): the parked
+thing is the loop itself, released by exactly one `/resume` reply — or by the review
+wake arriving while the Workflow waits.
 
-### Task — one flow-stage execution
-
-Task types = flow stages: `plan`, `implement`, `review`, `test_design`
-(ref: `OrchestrationTaskTypes`).
+### Run — one worker execution
 
 ```
-queued ──► processing ──► succeeded        (report_completion received)
-                 │────► failed             (Run failed without one, or all retries spent)
-                 │────► cancelled          (user_cancel, claim-time recheck)
-                 └────► waiting_for_human  (escalation, decision, manual acceptance)
-waiting_for_human ──► queued               (@bot /resume / user_decision with fresh context)
-failed ──► queued                          (auto-retry, new Run, attempt counter on the Task)
+scheduled ──► processing ──► succeeded   (settled with report_completion)
+                    │────► failed        (settled without it, never started, watchdog timeout)
+                    └────► cancelled     (stopped on /stop or item closure)
 ```
 
-The flow-chain mapping: when the Task of one stage succeeds, the Orchestrator creates
-the next Task per the fixed order (plan → implement → review → test_design); a fixing
-round creates a new `implement` Task against the same PR.
+Runs execute sequentially within a Workflow (ref: `Run.cs`, the active-slot check).
+The run worker owns dispatch and settlement; the Orchestrator consumes the terminal
+events (`run_completed`, `run_failed`) and applies the transition (ref:
+`HandleRunCompletedAsync`, `HandleRunFailedAsync`). A late terminal event after a park
+changes nothing — a parked Workflow is not resurrected by a Run it already gave up on.
 
-### Run — one agent execution
+## 4. Wake rules and policies
 
-```
-pending ──► running ──► succeeded          (settled with report_completion)
-                 │────► failed             (settled without it, or never started)
-                 │────► cancelled          (stopping on user_cancel)
-                 └────► timed_out          (Runtime-side watchdog)
-```
-
-Runs execute sequentially within a Task (ref: `Run.cs`). The run worker owns dispatch
-and settlement; the Orchestrator consumes the terminal events (`run_completed`,
-`run_failed`) and applies the Task transition (ref: `RunTerminalConsumer.cs`).
-
-## 4. Policies
-
-Applied while processing events, never as flow nodes (table mirrored in
-[flows/README.md](flows/README.md)):
-
-| Policy | Applied when |
+| Trigger | Decision |
 |---|---|
-| Round cap on review ↔ fixing cycles and implement iterations | a next Task would exceed the cap → Task `waiting_for_human` |
-| Auto-retry of a failed Run | Orchestrator decides: new Run of the same Task vs park |
-| Plan approval required? | the `plan_saved` event is processed |
-| Manual acceptance of test results required? | a `test_design` Task succeeds; if required → park, route to the User |
+| `/start` | admit unless a Run is active or the Workflow is `waiting_for_human`; schedule the first Run (command text = wake fact) |
+| `/resume <text>` | admit only when `waiting_for_human` and no Run is active; schedule the next Run with the text delivered verbatim and the previous pi session continued (ref: `StartRunAsync`) |
+| `/stop` | always admitted: workflow → `cancelled`, active Run stopped, no retry |
+| `review_added` | wake the idle Workflow (`delivered`/`waiting_for_human`) as a resume-like Run pinned to the PR and its revision; ignored while a Run is active |
+| `pr_updated` | never wakes; pins the head sha |
+| `item_closed` | never wakes; closes the Workflow, stops in-flight Runs |
+| Run failed | auto-retry while failed+cancelled attempts since the last success ≤ `MaxRunRetries` (ref: `TerminalAttemptsSinceLastSuccess`); the retry is a **new Run with a fresh session**; past the budget → `waiting_for_human` + user notification (a missing agent image parks silently — the notification would be noise) |
+| PR publication failed permanently (`publish_failed`) | park `waiting_for_human` + notify: processing must never be terminal |
+
+The stage routing registry, the plan-approval admission gate, the approve/changes
+decision grammar, and the review/fixing round caps are deleted: the worker decides the
+process; the Orchestrator only guards execution (ADR-0007).
 
 ## 5. Publication and notifications
 
-- **Publication** (ADR-0001): the plan as an issue comment (`plan_saved`), review
-  comments on the PR (`review_comments_submitted`), bug reports on the issue
-  (`bug_reported`), and PR creation/update after an `implement` Run succeeds.
-- **Notifications** go out through the durable Outbox with retry and dead-letter
-  handling (ref: `OutboxAction`): task failures, command rejections, cancellations,
-  cap exhaustion. A notification is output, never an input event.
+- **Spec** (`specs_submitted`) → `publish_comment` on the issue (ref:
+  `HandleSpecsSubmittedAsync`).
+- **Progress** (`progress_reported`) → remove the other status-vocabulary labels, add
+  the reported one, and publish the note (when present) as a short comment; an unknown
+  status is logged and dropped, never published (ref: `HandleProgressReportedAsync`).
+- **PR** (`run_completed` with git facts + `pr_description_submitted`) →
+  `publish_pr` (create; the head is the branch the Run pushed, the base comes from the
+  repositories config). `pr_published` flips the Workflow to `delivered` and records
+  the real PR number; a Run that completes without git facts parks for a human
+  (ref: `HandleRunCompletedAsync`).
+- **Escalations** (`clarification_requested`, `blocker_reported`,
+  `review_decision_requested`, `env_issue_reported`) → park `waiting_for_human`
+  (the `awaiting-user` overlay label goes on, keyed on the causation id so a
+  redelivery cannot re-publish it), request the Run's stop, notify the User with the
+  instruction to reply `@bot /resume` (ref: `HandleEscalationAsync`,
+  `ParkForHumanAsync`).
+- **Overlay release**: `/resume` (and a review wake on a `waiting_for_human`
+  Workflow) removes the overlay — the status label underneath shows again.
+- **Notifications** (rejections, failures, cancellations) are `publish_comment`
+  outputs; a notification is output, never an input event — the Orchestrator's own
+  comments can never wake a parked Workflow.
 
-## 6. Failures and cancellation
+## 6. Cancellation and closure
 
-- **Run fails** → policy: a new Run of the same Task, or the Task parks in
-  `waiting_for_human` with a user notification.
-- **Task fails** (retries spent) → the single slot frees; the Workflow stays `active`
-  and the failure is notified. A new command starts fresh work; a parked task
-  re-enters the queue only on `@bot /resume` — a plain comment never does (a bot's own
-  failure notification must not wake the parked Task).
-- **`user_cancel`** → the running Run is stopped (`running → stopping → cancelled`),
-  the Task turns `cancelled`, the Workflow turns `cancelled`; all related scheduled
-  work is dropped (ref: `StopCommandHandler.cs`).
-- **`item_closed`** → the Workflow closes; database history is retained, execution
-  storage is delegated to Runtime API (ref: `RootClosureCycle.cs`). In-flight runs
-  stop, as on cancel.
+- **`/stop`** → workflow → `cancelled`, `run_stop_requested` for the active Run, all
+  scheduled work dropped; no retry.
+- **`item_closed`** → workflow → `closed`, in-flight Runs stopped — nothing is woken;
+  reopening the Issue does not resurrect it, a fresh `/start` does.
 
-## 7. Boundaries
+## 7. Session continuity
 
-All consumers (Poller, Orchestration, Run Worker, Publisher, Build Worker) are
-in-process workers of one app host ([ADR-0004](adr/0004-one-app-host.md)); the table
-below is about module seams, not processes.
+The worker's `/resume` reply continues the previous Run's pi session (GLOSSARY
+"Handoff"): the globally unique session id is generated per Run, persisted on the run
+row and the `run_scheduled` event, and a resumed Run inherits the *session home's* id
+— the anchor run whose tree holds the session file — via `ResumeRunId` (ref:
+`StartRunAsync`; [run-session-id.md](run-session-id.md)). Retries deliberately do the
+opposite: a fresh session, so a failed Run's context is never resumed. Continuation is
+a profile setting (`profile_resume_session`), on by default for `azh-worker`.
+
+## 8. Boundaries
+
+All consumers (GithubSync, Orchestration, Run Worker, Publisher) are in-process
+workers of one app host ([ADR-0004](adr/0004-one-app-host.md)); the table below is
+about module seams, not processes.
 
 | Neighbor | Direction | Contract |
 |---|---|---|
-| **Poller** | in | parsed trigger events (`user_command` with author permission) + sync events; it owns the command grammar and every GitHub read |
+| **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
 | **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested`, emits terminal events; it owns container execution, sessions, and the run watchdog ([run-worker.md](run-worker.md)) |
-| **Outbox** | out | durable user-facing notifications |
-| **Build Worker** | out | durable build jobs for profile versions; Orchestrator validates the result and flips the version `ready` / `build_failed` |
-| **Config plane** | in | YAML (system, repositories, routing, projects) loaded at startup; desired configuration lives in files, never in the DB |
-
-## Simplifications vs the current code
-
-- **`waiting_for_human` moves Workflow → Task** (in code it is a Workflow status): the
-  parked thing is the flow-stage execution; the Workflow stays `active`.
-- **Task states collapse**: `claimed` and `starting` fold into `processing`; `blocked`
-  folds into `waiting_for_human`.
-- **Workflow states collapse** to `active / cancelled / closed`; the code's `failed`
-  Workflow state is expressed at Task level (a failed Task frees the slot).
-- **The scanner cycles become event handlers**: `LabelTriggerCycle`,
-  `ReviewTriggerCycle`, `ProjectEventLogCycle`, `BoardStatusOutbox`, `RootClosureCycle`,
-  `RetryCommandHandler`, `StopCommandHandler`, `ClaimCancellationNotices` are all
-  reactions to events from [flows/events.md](flows/events.md) inside the single
-  pipeline — not parallel schedulers.
-- **The GitHub mirror dies** ([ADR-0006](adr/0006-github-sync.md)): normalized GitHub
-  entities, their mappers and the claim-time recheck are deletions; the Orchestrator
-  reads no GitHub state.
-- **ContextAssembler and the RunContextSnapshot are deleted**: agents read their
-  context from GitHub through their read tools; the Run input is pointers (item, PR,
-  plan, command); byte-exact snapshots and token budgets (OBS-6/OBS-8) go with it.
+| **Publisher** | out | consumes `publish_*`, reports back `pr_published` / `publish_failed` ([publisher.md](publisher.md)) |
+| **Config plane** | in | JSON (`system.json`, `repositories.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, default branches, profile secrets/session maps; desired configuration lives in files, never in the DB |

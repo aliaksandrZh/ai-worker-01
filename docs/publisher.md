@@ -5,18 +5,26 @@
 
 ## Events
 
-Consumed (emitted only by the Orchestrator and the notification emitter):
+Consumed (emitted only by the Orchestrator):
 
-| Event | Kind | Covers |
-|---|---|---|
-| `publish_comment` | `plan` / `bug` / `notification` | plan comments, bug reports, system notifications — an issue or PR comment |
-| `publish_pr` | `create` / `update` | PR creation after an `implement` Run; PR update on further rounds |
-| `publish_review` | `submit` | review outcome: approve / request changes + inline comments |
-| `publish_label` | `add` / `remove` | one Status label mutation (fixed vocabulary, T2): `add` posts the label, `remove` deletes it |
+| Event | Covers |
+|---|---|
+| `publish_comment` | the Spec, progress notes, notifications — an issue or PR comment |
+| `publish_pr` | PR creation after a Run completes with git facts; later update against the published PR |
+| `publish_label` | one Status label mutation: `add` posts the label, `remove` deletes it (including absent-label removals — the desired end state) |
 
-**Label writes are Status labels only.** The fixed status vocabulary (`grilling` / `writing-spec` /
-`implementing` / `delivered`, plus the `awaiting-user` overlay) is the one label set the Publisher
-writes; AI-scope trigger labels stay read-only — adding one is a human act.
+Emitted (the beats the Orchestrator consumes back):
+
+| Event | Meaning |
+|---|---|
+| `pr_published` | a PR create succeeded — carries the real PR number GitHub assigned; the Orchestrator records it as the Workflow's head PR number and flips the Workflow `delivered` |
+| `publish_failed` | a `publish_pr` died permanently — announced before dead-lettering so the Orchestrator can park the Workflow waiting on that PR |
+
+**Label writes are Status labels only.** The fixed status vocabulary (`grilling` /
+`writing-spec` / `implementing` / `delivered`, plus the `awaiting-user` overlay) is the
+one label set the Publisher writes; AI-scope trigger labels stay read-only — adding one
+is a human act. There is no review submission and no board write: reviews stay on the
+human side of the loop, and the board is out of V1 (ADR-0007).
 
 ## Idempotency key
 
@@ -28,14 +36,19 @@ same publication twice, whatever the redelivery count:
 ```
 
 - `entityId` — the GitHub entity reference when it exists (`#123` for issue/PR
-  comments, `pr#N` for reviews/PR updates, the item node id for board moves); for PR
-  creation it is absent (the PR does not exist yet — the key binds the attempt to the
-  Workflow instead);
-- `source` — the orchestration source of the artifact (`plan:{workflowId}`,
-  `review:{runId}`, `notification:{workflowId}:{sha256(body)}`, `pr:{workflowId}:{runId}`,
-  `label:{workflowId}:{runId}:add|remove:{label}` (status labels),
-  `label:{workflowId}:park:{causationId}:add:{label}` (the awaiting-user overlay),
-  `progress:{workflowId}:{runId}:{sha256(note)}`, `board:{runId}`).
+  comments, `pr#N` for PR updates); for PR creation it is absent (the PR does not exist
+  yet — the key binds the attempt to the Workflow instead);
+- `source` — the orchestration source of the artifact, derived from Workflow and Run
+  ids only (no task ids anywhere — the Task entity is deleted):
+
+| Publication | Source |
+|---|---|
+| Spec comment | `specs:{workflowId}:{runId}` |
+| Progress note | `progress:{workflowId}:{runId}:{sha256(note)}` |
+| Notification | `notification:{workflowId}:{sha256(body)}` |
+| PR | `pr:{workflowId}:{runId}` |
+| Status label | `label:{workflowId}:{runId}:add\|remove:{label}` |
+| awaiting-user overlay | `label:{workflowId}:park:{causationId}:add:{label}` — keyed on the triggering event's causation id, so a redelivered park cannot re-publish while every distinct park applies the overlay again |
 
 The key is checked against the marker table before the call; the marker is written in
 the same transaction as the successful call.
@@ -43,8 +56,8 @@ the same transaction as the successful call.
 ## Error handling
 
 Each `publish_*` event is **one atomic GitHub mutation** (one REST call or one GraphQL
-mutation). There are no partial publications; multi-step flows (e.g. resolving a board
-option id) are read-before-write and safe to re-run from scratch on retry.
+mutation). There are no partial publications; multi-step flows are read-before-write
+and safe to re-run from scratch on retry.
 
 | Error class | Examples | Reaction |
 |---|---|---|
@@ -60,14 +73,14 @@ it is best-effort (a dead-lettered notification is recorded, not re-notified).
 ## Invariants
 
 1. **Single write credential.** The Publisher holds the only GitHub write PAT (the
-   Coder's git push credential is the other one, by ADR-0001's carve-out); read-only
+   worker's git push credential is the other one, by ADR-0001's carve-out); read-only
    tokens stay with the readers.
 2. **Ordered publication.** `publish_*` events ride the root item's stream — artifacts
    appear on GitHub in event order, consistent with orchestration, with no extra
    coordination.
 3. **Key-once.** Same key → at most one publication, regardless of redelivery count.
-4. **Status-label writes only.** The Publisher's label surface is the fixed status vocabulary
-   (and the awaiting-user overlay); AI-scope trigger labels are never written.
+4. **Status-label writes only.** The Publisher's label surface is the fixed status
+   vocabulary (and the awaiting-user overlay); AI-scope trigger labels are never written.
 5. **Emission is Orchestrator-only.** Agents never emit `publish_*`; their tool calls
    reach the Orchestrator as tool events, which decide and emit.
 
@@ -78,11 +91,3 @@ it is best-effort (a dead-lettered notification is recorded, not re-notified).
 | `Workers:Publisher:Enabled` | run the publisher on this instance |
 | `Publisher:PatFile` | the write credential (mounted read-only secret) |
 | `VisibilityTimeout`, `MaxAttempts`, `Batch` | inherited from the EventLog contract |
-
-## What it deletes from the codebase
-
-`OutboxWorker/GitHub/GitHubWriteClient.cs` (moved inside as the one adapter) ·
-`ListLatestCommentBodiesAsync` dedup hack · `BoardStatusOutbox` enqueue resolution ·
-`ApplyAiStateLabelAsync` / `SetIssueLabelAsync` label write paths · review submission
-through agent-side tools (returns under ADR-0001) · the Outbox store itself once
-notifications become `publish_comment` events.
