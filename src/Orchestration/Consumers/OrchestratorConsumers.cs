@@ -43,7 +43,8 @@ public sealed class OrchestratorRuns(Orchestrator core) : IEventConsumer
     };
 }
 
-/// <summary>Agent tool events + publication beats (the loop's mid-flight signals).</summary>
+/// <summary>Agent tool events + PR pins (the loop's mid-flight signals). The PR-publication
+/// beats died with the Publisher's PR machinery (T3): delivery is run completion's act.</summary>
 public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 {
     private const string ResumeHint = "\n\nReply with `@bot /resume <answer>`.";
@@ -51,11 +52,11 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
 
     public Type[] Consumes { get; } =
     [
-        typeof(SpecsSubmitted), typeof(PrDescriptionSubmitted), typeof(PrCreationReported),
+        typeof(SpecsSubmitted), typeof(PrCreationReported),
         typeof(ClarificationRequested), typeof(BlockerReported),
         typeof(ReviewDecisionRequested), typeof(EnvIssueReported),
         typeof(ProgressReported),
-        typeof(PrUpdated), typeof(PrPublished), typeof(PublishFailed),
+        typeof(PrUpdated),
     ];
 
     public string Name => "OrchestratorAgent";
@@ -75,8 +76,6 @@ public sealed class OrchestratorAgent(Orchestrator core) : IEventConsumer
         EnvIssueReported e => core.HandleEscalationAsync(e,
             $"environment issue: {e.Description} — needs: {e.WhatIsNeeded}{ResumeHintWhenRestored}", causationId, ct),
         PrUpdated updated => core.HandlePrUpdatedAsync(updated, causationId, ct),
-        PrPublished published => core.HandlePrPublishedAsync(published, causationId, ct),
-        PublishFailed failed => core.HandlePublishFailedAsync(failed, causationId, ct),
         _ => Task.CompletedTask,
     };
 }

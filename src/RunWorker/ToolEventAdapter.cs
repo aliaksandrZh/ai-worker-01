@@ -17,8 +17,8 @@ public sealed record ToolCallback(string EventId, string ToolName, JsonElement A
 /// <summary>
 /// The static tool→event map (docs/run-worker.md "Communication tool callbacks (route
 /// tool)"): each of the payload-carrying communication tools of the worker-loop
-/// manifest (agents/_runtime/tools.json — the trimmed T3 set plus the T1 expand-phase
-/// additions) translates into exactly one typed event — the
+/// manifest (agents/_runtime/tools.json — the T3 delivery set, the PR-description
+/// carrier removed) translates into exactly one typed event — the
 /// payload record from the call's args plus the envelope from the Run context — appended to
 /// the root item's stream (not Global). The agent's tool manifest is not dragged into .NET:
 /// the map is contract-checked against tools.json by a test. report_completion is
@@ -170,21 +170,6 @@ public static class ToolEventAdapter
                     RunId = entry.RunId,
                     Status = p.Status,
                     Note = p.Note,
-                };
-            },
-            ["submit_pr_description"] = (args, entry) =>
-            {
-                var p = Payload<PrDescription>(args);
-                var (owner, repo, item) = Envelope(entry);
-                return new PrDescriptionSubmitted
-                {
-                    Owner = owner,
-                    Repo = repo,
-                    ItemNumber = item,
-                    PrNumber = entry.Input.PrNumber,
-                    RunId = entry.RunId,
-                    Title = p.Title,
-                    Body = p.Body,
                 };
             },
             ["report_pr_creation"] = (args, entry) =>

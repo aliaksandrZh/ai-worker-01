@@ -11,7 +11,8 @@ namespace PiAgent.Orchestration;
 /// The Orchestrator core: a pure event reactor with zero GitHub knowledge, and the
 /// deterministic execution supervisor of the worker loop (ADR-0007). It admits
 /// commands, keeps exactly one active Run per Workflow, owns retries, timeouts and
-/// cancellation, and publishes agent-produced artifacts. It never decides the next
+/// cancellation, and publishes the control-plane content (Status labels, system
+/// notifications; the agent's own content travels via gh, T3). It never decides the next
 /// development step — that is the worker's job.
 /// </summary>
 public sealed class Orchestrator(
@@ -165,35 +166,36 @@ public sealed class Orchestrator(
 
         if (evt.Branch is null)
         {
-            // no git facts — the head branch to publish is unknown; the delivery needs a human
+            // no git facts — there is nothing the run could have delivered; the workflow
+            // needs a human (the incomplete-delivery park: status + awaiting-user overlay
+            // keyed on the causationId, plus a notification keyed on the body)
             await ParkForHumanAsync(workflow, runId, causationId, uow, ct);
             await NotifyAsync(workflow,
-                $"run {runId} completed without git facts (branch) — cannot publish PR", uow, ct, evt);
+                $"run {runId} completed without git facts (branch) — cannot deliver a PR", uow, ct, evt);
             await uow.Events.CommitAsync(ct);
             return;
         }
 
-        // the PR the run described: submit_pr_description's payload carries title and body;
-        // the head is the branch the run actually pushed (the run_completed git facts), the
-        // base comes from the same config the run input's DefaultBranch came from. The
-        // workflow is delivered when the PR is actually published (PrPublished).
-        var described = (await eventReader.ReadByRunIdAsync<PrDescriptionSubmitted>(runId, ct))
+        // delivery keys on the Run's PR-creation report (the agent's pr_reported event):
+        // the agent created the PR itself, run completion records the head PR (the
+        // pr_reported consumer may still race ahead of this beat) and flips `delivered`.
+        // Without a reported PR the commits are stranded: the same incomplete-delivery park.
+        var reported = (await eventReader.ReadByRunIdAsync<PrCreationReported>(runId, ct))
             .LastOrDefault();
-        await log.AppendAsync(new PublishPr
+        if (reported is { } report
+            && TryParsePrUrl(report.PrUrl, out var owner, out var repo, out var prNumber)
+            && owner.Equals(workflow.Owner, StringComparison.OrdinalIgnoreCase)
+            && repo.Equals(workflow.Repo, StringComparison.OrdinalIgnoreCase))
         {
-            Kind = PublishPrKind.Create,
-            Owner = workflow.Owner,
-            Repo = workflow.Repo,
-            WorkflowId = workflow.Id,
-            RunId = runId,
-            ItemNumber = workflow.ItemNumber,
-            IdempotencyKey = $"pr:{workflow.Id}:{runId}",
-            HeadBranch = evt.Branch,
-            BaseBranch = DefaultBranchFor(workflow.Owner, workflow.Repo),
-            Title = described?.Title ?? $"AI: {run.Input.Command} on #{workflow.ItemNumber}",
-            Body = described?.Body ?? $"Workflow {workflow.Id}, run {runId}",
-            PrNumber = null,
-        }, uow.Events, ct);
+            await state.SetWorkflowHeadPrNumberAsync(workflow.Id, prNumber, uow, ct);
+            await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Delivered, uow, ct);
+        }
+        else
+        {
+            await ParkForHumanAsync(workflow, runId, causationId, uow, ct);
+            await NotifyAsync(workflow,
+                $"run {runId} completed with pushed commits but no reported PR — cannot deliver", uow, ct, evt);
+        }
 
         await uow.Events.CommitAsync(ct);
     }
@@ -364,10 +366,11 @@ public sealed class Orchestrator(
     /// report_pr_creation (the direct-publication PR signal, docs name `pr_reported`):
     /// the worker reports a PR it created itself. The Orchestrator validates the URL
     /// structurally — it must parse to the same owner/repo as the Workflow — and records
-    /// the PR number as the Workflow's head PR, the same storage PrPublished feeds (the
-    /// pointer the Review wake and review-revision pinning consume). No status, delivery
-    /// or publication change; the old submit_pr_description path keeps publishing. A URL
-    /// that does not match the Workflow's repository is logged and dropped, never recorded.
+    /// the PR number as the Workflow's head PR (the pointer the Review wake and
+    /// review-revision pinning consume; run completion re-records it from the Run's
+    /// report, so the flip and the recorded PR are one fact). No status change here —
+    /// the Workflow delivers when the Run that reported the PR completes. A URL that
+    /// does not match the Workflow's repository is logged and dropped, never recorded.
     /// </summary>
     public async Task HandlePrCreationReportedAsync(PrCreationReported evt, long causationId, CancellationToken ct)
     {
@@ -430,45 +433,6 @@ public sealed class Orchestrator(
         {
             await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Closed, uow, ct);
             await StopInFlightRunsAsync(workflow, uow, ct);
-        }
-
-        await uow.Events.CommitAsync(ct);
-    }
-
-    /// <summary>
-    /// The Publisher's PR create succeeded — the loop delivered: the workflow becomes
-    /// delivered and records the real PR number (resumed runs and review feedback post to
-    /// it). No workflow (PR published for an unknown item) — a replayed or foreign
-    /// PrPublished: a no-op.
-    /// </summary>
-    public async Task HandlePrPublishedAsync(PrPublished evt, long causationId, CancellationToken ct)
-    {
-        await using var uow = await state.Factory.BeginAsync(causationId, ct);
-        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
-        if (workflow is not null)
-        {
-            await state.SetWorkflowHeadPrNumberAsync(workflow.Id, evt.PrNumber, uow, ct);
-            if (workflow.Status is WorkflowStatuses.Working)
-                await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Delivered, uow, ct);
-        }
-
-        await uow.Events.CommitAsync(ct);
-    }
-
-    /// <summary>
-    /// A PR publication died permanently (PublishFailed, announced by the Publisher
-    /// before dead-lettering): the Workflow waiting on that PR parks for a human —
-    /// processing must never be a terminal state. A fresh command (or /resume) restarts.
-    /// </summary>
-    public async Task HandlePublishFailedAsync(PublishFailed evt, long causationId, CancellationToken ct)
-    {
-        await using var uow = await state.Factory.BeginAsync(causationId, ct);
-        var workflow = await state.FindWorkflowAsync(new ItemRef(evt.Owner, evt.Repo, evt.ItemNumber), uow, ct);
-        if (workflow is not null && workflow.Status is WorkflowStatuses.Working or WorkflowStatuses.Delivered)
-        {
-            await ParkForHumanAsync(workflow, null, causationId, uow, ct);
-            await NotifyAsync(workflow,
-                $"PR publication failed permanently: {evt.Cause} — the workflow needs a human", uow, ct, evt);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -618,7 +582,9 @@ public sealed class Orchestrator(
     }
 
     /// <summary>One Status label write on the root item's stream (T2); the Publisher's
-    /// key-once guard deduplicates the GitHub mutation under redelivery.</summary>
+    /// key-once guard deduplicates the GitHub mutation under redelivery. Labels and the
+    /// system notifications are the Publisher's only writes left (T3: the agent creates
+    /// its PR itself; the PR-publication machinery is gone).</summary>
     private Task LabelAsync(string owner, string repo, long itemNumber, long workflowId, long? runId,
         string idempotencyKey, string label, bool remove, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
         log.AppendAsync(new PublishLabel

@@ -11,7 +11,8 @@ namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
 /// The route tool adapter (docs/run-worker.md "Communication tool callbacks"): the static
-/// tool→event map against the agents/_runtime/tools.json communication dictionary, typed events on the root
+/// tool→event map against the agents/_runtime/tools.json communication dictionary (the T3
+/// delivery set), typed events on the root
 /// item's stream (never Global), and the deterministic-garbage seatbelt.
 /// </summary>
 [Collection("PostgresLog")]
@@ -126,25 +127,6 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Submit_pr_description_maps_to_the_registered_PrDescriptionSubmitted()
-    {
-        Assert.Contains(nameof(PrDescriptionSubmitted), EventRegistry.Types.Keys); // in the dictionary
-
-        await RegisterRun();
-        await DeliverToolAsync("submit_pr_description",
-            """{"title":"Add thing","body":"does the thing"}""");
-
-        var submitted = Assert.Single((await _fx.AppendedAsync()).OfType<PrDescriptionSubmitted>());
-        Assert.Equal("Add thing", submitted.Title);
-        Assert.Equal("does the thing", submitted.Body);
-        Assert.Equal(12, submitted.PrNumber); // the Run's linked PR, from the run input
-        Assert.Equal(2, submitted.WorkflowId);
-        Assert.Equal(2, submitted.WorkflowId);
-        Assert.Equal(7, submitted.RunId);
-        Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey);
-    }
-
-    [Fact]
     public async Task Report_pr_creation_maps_to_the_registered_PrCreationReported()
     {
         Assert.Contains(nameof(PrCreationReported), EventRegistry.Types.Keys); // in the dictionary
@@ -214,11 +196,11 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Map_covers_the_communication_carrier_of_the_expanded_tool_catalog()
+    public void Map_covers_the_communication_carrier_of_the_trimmed_tool_catalog()
     {
-        // the contract: agents/_runtime/tools.json carrier "communication" — the trimmed worker
-        // loop's names (T3) plus the T1 expand-phase additions; all but report_completion ride
-        // the map, report_completion is the Bridge's settle mandate (terminal route)
+        // the contract: agents/_runtime/tools.json carrier "communication" — the T3 delivery
+        // set (the PR-description carrier removed); all but report_completion ride the map,
+        // report_completion is the Bridge's settle mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
@@ -230,7 +212,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal(new[]
             {
                 "submit_specs", "request_clarification", "report_blocker", "request_decision",
-                "report_env_issue", "report_progress", "submit_pr_description", "report_completion",
+                "report_env_issue", "report_progress", "report_completion",
                 "report_pr_creation",
             }.ToHashSet(), documented);
         Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
@@ -242,7 +224,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         foreach (var name in new[]
                  {
                      "submit_specs", "request_clarification", "report_blocker",
-                     "request_decision", "report_env_issue", "report_progress", "submit_pr_description",
+                     "request_decision", "report_env_issue", "report_progress",
                      "report_pr_creation",
                  })
         {

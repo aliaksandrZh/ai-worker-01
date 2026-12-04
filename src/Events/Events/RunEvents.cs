@@ -65,8 +65,8 @@ public sealed record RunStopRequested : RepositoryEvent
 }
 
 /// <summary>
-/// Run settled WITH report_completion — the Orchestrator publishes the PR (delivered) or
-/// parks the Workflow. Branch and
+/// Run settled WITH report_completion — the Orchestrator delivers on the Run's reported
+/// PR (T3) or parks the Workflow. Branch and
 /// CommitSha are the completed callback's git facts (docs/run-worker.md terminal payload);
 /// the Orchestrator records them as Workflow pointers (the agent branch a fix round
 /// continues, the head commit a review round pins).

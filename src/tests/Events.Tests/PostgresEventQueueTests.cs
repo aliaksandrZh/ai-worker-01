@@ -60,44 +60,38 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         await _fx.SeedCorrelationAsync(2, 9);
 
         // the read side (IEventReader, Block 3.3b): the aggregation source for one worker run
-        await _store.AppendAsync(new PrDescriptionSubmitted
+        await _store.AppendAsync(new SpecsSubmitted
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
-            PrNumber = 1,
             RunId = 7,
-            Title = "first",
-            Body = "b1",
+            Specs = "first",
         }, CancellationToken.None);
-        await _store.AppendAsync(new PrDescriptionSubmitted
+        await _store.AppendAsync(new SpecsSubmitted
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
-            PrNumber = 1,
             RunId = 8,
-            Title = "other run",
-            Body = "b8",
+            Specs = "other run",
         }, CancellationToken.None);
-        await _store.AppendAsync(new PrDescriptionSubmitted
+        await _store.AppendAsync(new SpecsSubmitted
         {
             Owner = "o",
             Repo = "r",
             ItemNumber = 1,
-            PrNumber = 1,
             RunId = 7,
-            Title = "second",
-            Body = "b2",
+            Specs = "second",
         }, CancellationToken.None);
         await _store.AppendAsync(new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 8, Status = "implementing", Note = null }, CancellationToken.None);
 
-        var read = await _store.ReadByRunIdAsync<PrDescriptionSubmitted>(7, CancellationToken.None);
+        var read = await _store.ReadByRunIdAsync<SpecsSubmitted>(7, CancellationToken.None);
 
         Assert.Equal(2, read.Count); // only run 7's events, other runs and types excluded
-        Assert.Equal("first", read[0].Title);
+        Assert.Equal("first", read[0].Specs);
         Assert.Equal(7, read[0].RunId);
-        Assert.Equal("second", read[1].Title); // appended order preserved
+        Assert.Equal("second", read[1].Specs); // appended order preserved
         Assert.Equal(7, read[1].RunId);
     }
 

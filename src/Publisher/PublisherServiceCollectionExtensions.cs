@@ -15,7 +15,8 @@ public static class PublisherServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the Publisher: the marker store, the REST write adapter (the only
-    /// GitHub write credential), and the consumer under the Workers:Publisher gate.
+    /// GitHub write credential for labels + system notifications), and the consumer
+    /// under the Workers:Publisher gate.
     /// </summary>
     public static IServiceCollection AddPublisher(this IServiceCollection services, IConfiguration configuration)
     {

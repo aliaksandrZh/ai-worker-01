@@ -10,7 +10,8 @@ namespace PiAgent.Events.Tests;
 
 /// <summary>
 /// The publication consumer (docs/publisher.md): key-once, transient → redelivery,
-/// permanent → poison (straight to dead-letter). Status labels are written through the
+/// permanent → poison (straight to dead-letter). The two remaining write kinds (T3):
+/// system notifications (comments) and Status labels — both written through the
 /// same key-once guard: exactly one write under redelivery, none for unrelated events.
 /// Against the real Postgres marker store.
 /// </summary>
@@ -20,19 +21,12 @@ public sealed class PublisherTests : IAsyncLifetime
     private sealed class FakeGithubApi : IGithubWriteApi
     {
         public List<PublishComment> Comments { get; } = [];
-        public List<PublishPr> Prs { get; } = [];
         public List<PublishLabel> Labels { get; } = [];
         public GithubExceptionKind FailWith { get; set; } = GithubExceptionKind.None;
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
         {
             Comments.Add(evt);
-            return FailOrReturnAsync();
-        }
-
-        public Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
-        {
-            Prs.Add(evt);
             return FailOrReturnAsync();
         }
 
@@ -62,7 +56,7 @@ public sealed class PublisherTests : IAsyncLifetime
         _fx = fx;
         _markers = new PostgresPublishMarkerStore(fx.DataSource, NullLogger<PostgresPublishMarkerStore>.Instance);
         _publisher = new PublisherConsumer(
-            _markers, _github, _fx.Log, NullLogger<PublisherConsumer>.Instance);
+            _markers, _github, NullLogger<PublisherConsumer>.Instance);
     }
 
     public async Task InitializeAsync()
@@ -145,93 +139,6 @@ public sealed class PublisherTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Pr_publish_announces_the_real_pr_number()
-    {
-        // Case B: the review runs need the number GitHub assigned, not the item number
-        var pr = new PublishPr
-        {
-            Kind = PublishPrKind.Create,
-            Owner = "o",
-            Repo = "r",
-            WorkflowId = 2,
-            RunId = 7,
-            ItemNumber = 27,
-            IdempotencyKey = "pr:1:coder:1",
-            HeadBranch = "agent/1-fix",
-            BaseBranch = "main",
-            Title = "t",
-            Body = "b",
-            PrNumber = null,
-        };
-
-        await _publisher.HandleAsync(pr, 1, 0, CancellationToken.None);
-
-        Assert.Contains(await _fx.AppendedAsync(),
-            e => e is PrPublished
-            {
-                Owner: "o", Repo: "r", ItemNumber: 27, PrNumber: 42,
-                WorkflowId: 2, RunId: 7,
-            });
-    }
-
-    [Fact]
-    public async Task Pr_publish_redelivery_does_not_re_announce_the_pr_number()
-    {
-        var pr = new PublishPr
-        {
-            Kind = PublishPrKind.Create,
-            Owner = "o",
-            Repo = "r",
-            WorkflowId = 2,
-            RunId = 7,
-            ItemNumber = 27,
-            IdempotencyKey = "pr:1:coder:1",
-            HeadBranch = "agent/1-fix",
-            BaseBranch = "main",
-            Title = "t",
-            Body = "b",
-            PrNumber = null,
-        };
-        await _publisher.HandleAsync(pr, 1, 0, CancellationToken.None);
-
-        await _publisher.HandleAsync(pr, 2, 0, CancellationToken.None); // redelivery
-
-        Assert.Single((await _fx.AppendedAsync()).OfType<PrPublished>());
-    }
-
-    [Fact]
-    public async Task A_permanent_pr_failure_announces_publish_failed_before_poisoning()
-    {
-        var pr = new PublishPr
-        {
-            Kind = PublishPrKind.Create,
-            Owner = "o",
-            Repo = "r",
-            WorkflowId = 2,
-            RunId = 7,
-            ItemNumber = 27,
-            IdempotencyKey = "pr:1:coder:1",
-            HeadBranch = "agent/1-fix",
-            BaseBranch = "main",
-            Title = "t",
-            Body = "b",
-            PrNumber = null,
-        };
-        _github.FailWith = GithubExceptionKind.Permanent;
-
-        await Assert.ThrowsAsync<PermanentDeliveryException>(
-            () => _publisher.HandleAsync(pr, 1, 0, CancellationToken.None));
-
-        // the death announcement carries the identity the Orchestrator parks the Workflow on
-        Assert.Contains(await _fx.AppendedAsync(),
-            e => e is PublishFailed
-            {
-                Owner: "o", Repo: "r", ItemNumber: 27, Cause: "gone",
-                WorkflowId: 2, RunId: 7,
-            });
-    }
-
-    [Fact]
     public async Task A_label_is_written_exactly_once_under_redelivery()
     {
         var label = new PublishLabel
@@ -278,8 +185,5 @@ public sealed class PublisherTests : IAsyncLifetime
 
         await Assert.ThrowsAsync<PermanentDeliveryException>(
             () => _publisher.HandleAsync(comment, 1, 0, CancellationToken.None));
-
-        // comments are best-effort: no Task waits on them, so no death announcement
-        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishFailed);
     }
 }

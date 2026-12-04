@@ -62,7 +62,7 @@ function zodField(f) {
  * argument-free refinement — the failure flows through the SAME describeIssue path as any
  * field error, surfacing to the agent as an isError tool result it can fix in-run.
  */
-const GUARDED_TOOLS = Object.freeze(new Set(["report_completion", "submit_pr_description"]));
+const GUARDED_TOOLS = Object.freeze(new Set(["report_completion", "report_pr_creation"]));
 
 export function zodSchema(toolSpec, guard) {
   const shape = {};

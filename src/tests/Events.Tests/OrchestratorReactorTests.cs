@@ -167,57 +167,67 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Run_completed_records_the_git_facts_and_publishes_the_pr()
+    public async Task Run_completed_with_a_reported_pr_records_the_head_pr_and_delivers()
     {
         var workflow = await RunCommandAsync(Command());
-        await _log.AppendAsync(new PrDescriptionSubmitted
+        // the agent created the PR itself and reported it: the run's pr_reported event is
+        // the delivery fact — run completion records the head PR (the reported-PR consumer
+        // may race ahead, so the flip and the recorded PR are one atomic fact) and delivers
+        await _log.AppendAsync(new PrCreationReported
         {
-            Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, RunId = 1, Title = "The title", Body = "The body",
+            Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, PrUrl = "https://github.com/o/r/pull/33",
         }, CancellationToken.None);
         await _orchestrator.HandleRunCompletedAsync(
             new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/task-1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
 
         workflow = await WorkflowAsync(workflow.Id);
-        Assert.Equal(WorkflowStatuses.Working, workflow.Status); // delivered when the PR lands
+        Assert.Equal(WorkflowStatuses.Delivered, workflow.Status);
         Assert.Equal("ai/task-1", workflow.AgentBranch);
         Assert.Equal("c0ffee", workflow.HeadSha);
+        Assert.Equal(33, workflow.HeadPrNumber); // the reported PR is the one reviews arrive on
 
-        // the PR publication carries the branch the run actually pushed and the payload
-        // submit_pr_description delivered, not a synthesized title
-        var publish = Assert.Single((await AppendedAsync()).OfType<PublishPr>());
-        Assert.Equal("ai/task-1", publish.HeadBranch);
-        Assert.Equal("main", publish.BaseBranch); // fallback: no config entry
-        Assert.Equal("The title", publish.Title);
-        Assert.Equal("The body", publish.Body);
-
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
-        Assert.Equal(WorkflowStatuses.Delivered, (await WorkflowAsync(workflow.Id)).Status);
+        // the flip is state only: no publication intent rides the delivery — the agent
+        // published the PR itself
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishLabel or PublishComment);
     }
 
     [Fact]
-    public async Task Run_completed_without_a_description_publishes_a_generic_pr()
+    public async Task Run_completed_with_git_facts_but_no_reported_pr_parks_with_a_notification()
     {
         var workflow = await RunCommandAsync(Command());
+
         await _orchestrator.HandleRunCompletedAsync(
             new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/task-1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
 
-        var publish = Assert.Single((await AppendedAsync()).OfType<PublishPr>());
-        Assert.Equal($"AI: start on #1", publish.Title);
+        workflow = await WorkflowAsync(workflow.Id);
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, workflow.Status);
+        Assert.Equal("ai/task-1", workflow.AgentBranch); // the git facts are still recorded
+        Assert.Null(workflow.HeadPrNumber);
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishComment
+            {
+                Body: var b, IdempotencyKey: var key, WorkflowId: var w, RunId: var r,
+            } && b.Contains("no reported PR")
+                && key.StartsWith("notification:", StringComparison.Ordinal)
+                && w == workflow.Id && r == 1); // the notification keeps its idempotency-key treatment
     }
 
     [Fact]
-    public async Task Run_completed_without_git_facts_parks_the_workflow_and_skips_the_pr_publication()
+    public async Task Run_completed_without_git_facts_parks_the_workflow_and_notifies()
     {
         var workflow = await RunCommandAsync(Command());
 
         await _orchestrator.HandleRunCompletedAsync(
             new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = null, CommitSha = null }, 0, CancellationToken.None);
 
-        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishPr);
         workflow = await WorkflowAsync(workflow.Id);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, workflow.Status);
-        Assert.Contains(await AppendedAsync(), e => e is PublishComment); // the notify comment
+        Assert.Contains(await AppendedAsync(), e =>
+            e is PublishComment
+            {
+                Body: var b, IdempotencyKey: var key,
+            } && b.Contains("without git facts")
+                && key.StartsWith("notification:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -230,9 +240,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
             0, CancellationToken.None);
 
         workflow = await WorkflowAsync(workflow.Id);
-        Assert.Equal(33, workflow.HeadPrNumber); // the same storage PrPublished feeds
-        Assert.Equal(WorkflowStatuses.Working, workflow.Status); // delivered still only on PrPublished
-        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishPr or PublishComment or PublishLabel);
+        Assert.Equal(33, workflow.HeadPrNumber); // run completion re-records the same fact
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status); // delivered only at run completion
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment or PublishLabel);
         Assert.Single((await AppendedAsync()).OfType<RunScheduled>()); // no run chained
     }
 
@@ -256,73 +266,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
         Assert.Null((await WorkflowAsync(workflow.Id)).HeadPrNumber);
         Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
-        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishPr or PublishComment or PublishLabel);
-    }
-
-    [Fact]
-    public async Task Run_completion_publishes_as_before_after_a_pr_report_and_pr_published_still_settles_the_head()
-    {
-        var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandlePrCreationReportedAsync(
-            new PrCreationReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, PrUrl = "https://github.com/o/r/pull/33" },
-            0, CancellationToken.None);
-
-        // the old path stays intact: the completion publishes the PR from the description
-        // payload, the beat records the real number and flips delivered
-        await _log.AppendAsync(new PrDescriptionSubmitted
-        {
-            Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, RunId = 1, Title = "The title", Body = "The body",
-        }, CancellationToken.None);
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/task-1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-
-        var publish = Assert.Single((await AppendedAsync()).OfType<PublishPr>());
-        Assert.Equal("The title", publish.Title);
-
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
-        workflow = await WorkflowAsync(workflow.Id);
-        Assert.Equal(WorkflowStatuses.Delivered, workflow.Status);
-        Assert.Equal(28, workflow.HeadPrNumber); // the published beat is the source of truth
-    }
-
-    [Fact]
-    public async Task Pr_published_records_the_real_pr_number_on_the_workflow()
-    {
-        var workflow = await RunCommandAsync(Command());
-
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
-
-        workflow = await WorkflowAsync(workflow.Id);
-        Assert.Equal(28, workflow.HeadPrNumber);
-        Assert.Single((await AppendedAsync()).OfType<RunScheduled>()); // no run chained
-    }
-
-    [Fact]
-    public async Task A_permanent_pr_publication_failure_parks_the_workflow()
-    {
-        var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "agent/1-fix", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-
-        await _orchestrator.HandlePublishFailedAsync(
-            new PublishFailed
-            {
-                Owner = "o", Repo = "r", ItemNumber = 1,
-                WorkflowId = workflow.Id, RunId = 1,
-                IdempotencyKey = "pr:1:1", Cause = "gone",
-            }, 0, CancellationToken.None);
-
-        // processing is never a terminal state: the stranded Workflow parks for a human
-        workflow = await WorkflowAsync(workflow.Id);
-        Assert.Equal(WorkflowStatuses.WaitingForHuman, workflow.Status);
-        Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment
-            {
-                Body: var b, WorkflowId: var workflowId, RunId: var runId,
-            } && b.Contains("publication failed")
-                && workflowId == workflow.Id && runId == 1);
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment or PublishLabel);
     }
 
     [Fact]
@@ -492,19 +436,21 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     [Fact]
     public async Task A_re_park_after_a_resume_applies_the_overlay_again()
     {
-        // a dead PR publication parks (overlay on), the user resumes (overlay removed), the
-        // next round's PR publication dies too — the issue must show awaiting-user again
+        // an incomplete-delivery park (overlay on), the user resumes (overlay removed), the
+        // next round parks again too — the issue must show awaiting-user again
         var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandlePublishFailedAsync(
-            new PublishFailed { Owner = "o", Repo = "r", ItemNumber = 1, IdempotencyKey = "pr:1:1", Cause = "gone" }, causationId: 11, CancellationToken.None);
+        await _orchestrator.HandleEscalationAsync(
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Question = "which scope?", Context = null },
+            "clarification needed", causationId: 11, CancellationToken.None);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
         await SettleParkedRunAsync(1);
 
         await _orchestrator.HandleUserCommandAsync(Command("/resume", text: "try again"), 0, CancellationToken.None);
         Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
 
-        await _orchestrator.HandlePublishFailedAsync(
-            new PublishFailed { Owner = "o", Repo = "r", ItemNumber = 1, IdempotencyKey = "pr:1:2", Cause = "gone" }, causationId: 12, CancellationToken.None);
+        await _orchestrator.HandleEscalationAsync(
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 2, Question = "which shape?", Context = null },
+            "clarification needed", causationId: 12, CancellationToken.None);
 
         var overlayAdds = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l is { Remove: false, Label: "awaiting-user" }).ToList();
         Assert.Equal(2, overlayAdds.Count); // distinct park occurrences, each applied once
@@ -586,10 +532,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task A_second_start_on_a_delivered_workflow_schedules_round_2()
     {
         var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        await DeliverRunAsync(workflow);
         Assert.Equal(WorkflowStatuses.Delivered, (await WorkflowAsync(workflow.Id)).Status);
         var runsBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
 
@@ -629,10 +572,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task A_round_2_failure_retries_with_a_fresh_budget()
     {
         var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        await DeliverRunAsync(workflow);
         Assert.Equal(WorkflowStatuses.Delivered, (await WorkflowAsync(workflow.Id)).Status);
         await _orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None); // round 2
         var runsBefore = (await AppendedAsync()).OfType<RunScheduled>().Count();
@@ -768,10 +708,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task A_resumed_run_continues_the_agent_branch_and_pins_the_review_head()
     {
         var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        await DeliverRunAsync(workflow);
         await _orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None); // round 2
         var round2 = (await AppendedAsync()).OfType<RunScheduled>().Last();
         await _orchestrator.HandleEscalationAsync(
@@ -793,10 +730,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task Pr_updated_pins_the_head_revision_on_the_workflow()
     {
         var workflow = await RunCommandAsync(Command());
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        await DeliverRunAsync(workflow);
 
         await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 28, HeadSha = "cafe01" }, 0, CancellationToken.None);
 
@@ -805,15 +739,25 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
     // ---- review wake (T5) -----------------------------------------------------------
 
-    /// <summary>Drives a workflow to `delivered` with a real head PR: the state a review
-    /// on the PR finds when the worker is idle.</summary>
+    /// <summary>Drives the run to delivery the T3 way: the agent reported its PR (run 1's
+    /// pr_reported event on the log), run completion records the head PR and flips
+    /// `delivered` — the state a review on the PR finds when the worker is idle.</summary>
     private async Task<WorkflowRow> DeliverAsync(WorkflowRow workflow)
     {
-        await _orchestrator.HandleRunCompletedAsync(
-            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
-        await _orchestrator.HandlePrPublishedAsync(
-            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        await DeliverRunAsync(workflow);
         return await WorkflowAsync(workflow.Id);
+    }
+
+    /// <summary>The delivery path under test: a reported PR + run completion.</summary>
+    private async Task DeliverRunAsync(WorkflowRow workflow, long runId = 1, string branch = "ai/1", long prNumber = 28)
+    {
+        await _log.AppendAsync(new PrCreationReported
+        {
+            Owner = "o", Repo = "r", ItemNumber = workflow.ItemNumber, RunId = runId,
+            PrUrl = $"https://github.com/o/r/pull/{prNumber}",
+        }, CancellationToken.None);
+        await _orchestrator.HandleRunCompletedAsync(
+            new RunCompleted { RunId = runId, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = workflow.ItemNumber, Branch = branch, CommitSha = "c0ffee" }, 0, CancellationToken.None);
     }
 
     private static ReviewAdded Review(long prNumber = 28, long reviewId = 900, string body = "fix the naming") =>

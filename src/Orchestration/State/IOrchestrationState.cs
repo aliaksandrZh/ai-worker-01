@@ -54,8 +54,8 @@ public interface IOrchestrationState
     Task SetWorkflowPointersAsync(long workflowId, string? agentBranch, string? headSha, IOrchestrationUnitOfWork uow, CancellationToken ct);
 
     /// <summary>
-    /// Records the real PR number the Publisher captured on a successful PR
-    /// create/update (PrPublished) — resumed runs and review feedback post to it.
+    /// Records the Workflow's head PR number — fed by the agent's pr_reported report
+    /// (the direct-publication signal, T3). Resumed runs and review feedback post to it.
     /// </summary>
     Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct);
 

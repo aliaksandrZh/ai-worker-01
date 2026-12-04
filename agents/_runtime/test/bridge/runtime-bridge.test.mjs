@@ -339,7 +339,6 @@ test("stub agent answers one prompt with the mapped event set and settles", () =
     "tool_execution_start", "tool_execution_end", // bash — the ordinary work
     "tool_execution_start", "tool_execution_end", // mcp__github__get_file_contents — the context read
     "tool_execution_start", "tool_execution_update", "tool_execution_end", // report_progress (with the progress record)
-    "tool_execution_start", "tool_execution_end", // submit_pr_description
     "tool_execution_start", "tool_execution_end", // report_completion
     "turn_end", "agent_settled",
   ]);
@@ -361,10 +360,9 @@ test("stub agent answers one prompt with the mapped event set and settles", () =
     "bash",
     "mcp__github__get_file_contents",
     "mcp__communication__report_progress",
-    "mcp__communication__submit_pr_description",
     "mcp__communication__report_completion",
   ]);
-  assert.deepEqual(toolCalls[4].args, {}); // report_completion is parameterless
+  assert.deepEqual(toolCalls[3].args, {}); // report_completion is parameterless
   const ends = records.filter((record) => record.type === "tool_execution_end");
   assert.equal(ends.every((record) => record.isError === false && !("status" in record)), true);
   assert.equal(existsSync(join(workspace, "result.json")), false); // no manifest — ever
@@ -392,7 +390,6 @@ test("EventMapper over the stub succeed stream: the canonical records map withou
     "tool_started", "tool_completed", // bash
     "tool_started", "tool_completed", // mcp__github__get_file_contents
     "tool_started", "tool_progress", "tool_completed", // report_progress
-    "tool_started", "tool_completed", // submit_pr_description
     "tool_started", "tool_completed", // report_completion
     "turn_completed", "agent_settled",
   ]);
@@ -406,7 +403,6 @@ test("EventMapper over the stub succeed stream: the canonical records map withou
     "get_file_contents",
     "report_completion",
     "report_progress",
-    "submit_pr_description",
   ]);
   rmSync(workspace, { recursive: true, force: true });
 });
@@ -489,7 +485,6 @@ test("stub bad_payload behavior: the isError end is observed but never a complet
     "get_file_contents",
     "report_completion",
     "report_progress", // the retry with the valid payload
-    "submit_pr_description",
   ]);
   assert.equal(isSuccessfulToolEnd(badEnd.payload), false); // no `tool` route event from it (ticket 06)
 });
@@ -717,7 +712,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
  * the bridge forwards nothing on route `events` unless the manifest lists the types) and the
  * `tools` array that gates the route-`tool` callbacks. */
 function spawnE2eBridge({ runId, dirs, port, behavior, forwardEvents = [],
-                          tools = ["report_progress", "submit_pr_description", "report_completion"],
+                          tools = ["report_progress", "report_pr_creation", "report_completion"],
                           manifest, extraEnv = {} }) {
   writeFileSync(join(dirs.profileDir, "agent.json"),
     JSON.stringify(manifest ?? { name: "stub", forward_progress_events: forwardEvents, tools }));
@@ -739,6 +734,9 @@ function spawnE2eBridge({ runId, dirs, port, behavior, forwardEvents = [],
       STUB_BEHAVIOR: behavior,
       PI_HEARTBEAT_SECONDS: "300",
       PI_EVENT_CADENCE_SECONDS: "1",
+      // the run pointer the worker exports in production: the stub derives its reported
+      // PR URL from it (the stand-in for the agent's `gh pr create`)
+      GIT_CLONE_REPO: "workflow-tests/fixture",
       ...extraEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -768,9 +766,8 @@ function expectedToolRoute(runId) {
       status: "implementing",
       note: "pushing the branch",
     } },
-    { eventId: `${runId}-tool-call-4`, toolName: "submit_pr_description", args: {
-      title: "stub: the simulated run result",
-      body: "The stub agent completed the simulated run; the Orchestrator creates the PR.",
+    { eventId: `${runId}-tool-call-4`, toolName: "report_pr_creation", args: {
+      prUrl: "https://github.com/workflow-tests/fixture/pull/214",
     } },
   ];
 }
@@ -793,7 +790,7 @@ test("bridge end-to-end tool route: each completed communication call becomes on
   const received = fake.toolBodies.map(({ eventId, occurredAt, toolName, args }) =>
     ({ eventId, occurredAt, toolName, args }));
   assert.equal(received.length, 2);
-  assert.deepEqual(received.map((r) => r.toolName), ["report_progress", "submit_pr_description"]);
+  assert.deepEqual(received.map((r) => r.toolName), ["report_progress", "report_pr_creation"]);
   for (const [i, expected] of expectedToolRoute(runId).entries()) {
     assert.equal(received[i].eventId, expected.eventId);
     assert.equal(received[i].toolName, expected.toolName);
@@ -815,7 +812,7 @@ test("bridge end-to-end tool route: an isError-ended call produces NO `tool` cal
   assert.equal(exitCode, 0);
   assert.equal(fake.completedBodies.length, 1); // the retry confirms the mandates — the run settles
   // call-3 (the invalid report_progress, isError end) is absent; call-4/5 are the corrected
-  // report_progress and submit_pr_description — call-6 (report_completion) is the settle mandate,
+  // report_progress and report_pr_creation — call-6 (report_completion) is the settle mandate,
   // never a `tool` callback
   assert.deepEqual(fake.toolBodies.map((b) => b.eventId), [
     `${runId}-tool-call-4`,
@@ -849,7 +846,7 @@ test("bridge end-to-end tool route: ordinary tool calls stay on route `events` a
   // the tool route carries ONLY the manifest-listed tools — never the ordinary calls,
   // never the completion mandate (the settle signal renders as the terminal `completed` callback)
   assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(),
-    ["report_progress", "submit_pr_description"]);
+    ["report_pr_creation", "report_progress"]);
   assert.equal(fake.toolBodies.some((b) => b.toolName === "bash"
     || b.toolName === "get_file_contents"), false);
   e2eCleanup(dirs);
@@ -863,13 +860,13 @@ test("bridge end-to-end tool route: the manifest `tools` array gates the callbac
 
   const exitCode = await bridgeExit(spawnE2eBridge({
     runId, dirs, port, behavior: "succeed",
-    tools: ["report_progress", "report_completion"], // submit_pr_description deliberately unlisted
+    tools: ["report_progress", "report_completion"], // report_pr_creation deliberately unlisted
   }));
   fake.server.close();
 
   assert.equal(exitCode, 0);
   assert.equal(fake.completedBodies.length, 1); // the completion mandate is observed regardless of the gate
-  // only the listed tool produced the `tool` callback; the successful submit_pr_description call
+  // only the listed tool produced the `tool` callback; the successful report_pr_creation call
   // of the same run produced none — the manifest's `tools` array is the single source
   assert.deepEqual(fake.toolBodies.map((b) => b.toolName), ["report_progress"]);
   assert.equal(fake.toolBodies[0].eventId, `${runId}-tool-call-3`);
@@ -887,7 +884,7 @@ test("bridge end-to-end tool route: a manifest-LISTED context tool's call stays 
     // get_file_contents is the stub's ordinary context call (mcp__github__...) — listed here,
     // yet it is NOT a communication tool of agents/_runtime/tools.json: the pre-registry bug
     // routed it and failed the Run downstream as 'unknown communication tool'
-    tools: ["get_file_contents", "report_progress", "submit_pr_description", "report_completion"],
+    tools: ["get_file_contents", "report_progress", "report_pr_creation", "report_completion"],
   }));
   fake.server.close();
 
@@ -895,7 +892,7 @@ test("bridge end-to-end tool route: a manifest-LISTED context tool's call stays 
   assert.deepEqual(fake.failedBodies, []);
   assert.equal(fake.completedBodies.length, 1); // the run still settles completed
   // only the communication calls routed; the listed context call stayed on route `events`
-  assert.deepEqual(fake.toolBodies.map((b) => b.toolName), ["report_progress", "submit_pr_description"]);
+  assert.deepEqual(fake.toolBodies.map((b) => b.toolName), ["report_progress", "report_pr_creation"]);
   e2eCleanup(dirs);
 });
 
@@ -1060,7 +1057,7 @@ test("bridge end-to-end forward_progress_events: only the listed types reach rou
   assert.deepEqual([...new Set(fake.eventBodies.map((b) => b.type))].sort(),
     ["agent_settled", "tool_started"]);
   // the mapper kept running: the aggregate `tool` route and the terminal are unaffected
-  assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(), ["report_progress", "submit_pr_description"]);
+  assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(), ["report_pr_creation", "report_progress"]);
   e2eCleanup(dirs);
 });
 
@@ -1077,7 +1074,7 @@ test("bridge end-to-end forward_progress_events: an empty list forwards NOTHING 
   assert.equal(exitCode, 0);
   assert.deepEqual(fake.failedBodies, []);
   assert.deepEqual(fake.eventBodies, []); // nothing on route `events`
-  assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(), ["report_progress", "submit_pr_description"]);
+  assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(), ["report_pr_creation", "report_progress"]);
   assert.equal(fake.completedBodies.length, 1); // the terminal is out of scope for the filter
   e2eCleanup(dirs);
 });
@@ -1296,7 +1293,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
   // reads its stage from the persisted session file; the spec-approval gate is on (env
   // STUB_SPEC_APPROVAL simulates the profile setting `require_spec_approval`).
   const tools = ["report_progress", "request_clarification", "submit_specs",
-    "request_decision", "report_pr_creation", "submit_pr_description", "report_completion"];
+    "request_decision", "report_pr_creation", "report_completion"];
   const spawnLoopRun = (runId, command) => {
     writeFileSync(inputPath, JSON.stringify({ command }));
     return spawnE2eBridge({
@@ -1329,7 +1326,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
 
   // round 1 (/start): the grilling round parks on the clarification handoff
   // round 2 (/resume): the spec is published, then the decision request parks — the gate
-  // round 3 (/resume): the decision arrived — implement, report the created PR, describe it, complete
+  // round 3 (/resume): the decision arrived — implement, report the created PR, complete
   const byRun = (runId) => fake.toolBodies
     .filter((b) => b.eventId.startsWith(`${runId}-tool-`));
   assert.deepEqual(byRun("worker-loop-r1").map((b) => b.toolName),
@@ -1339,7 +1336,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
   assert.deepEqual(byRun("worker-loop-r2").map((b) => b.toolName),
     ["report_progress", "submit_specs", "request_decision"]);
   assert.deepEqual(byRun("worker-loop-r3").map((b) => b.toolName),
-    ["report_progress", "report_pr_creation", "submit_pr_description"]);
+    ["report_progress", "report_pr_creation"]);
   assert.equal(byRun("worker-loop-r3").find((b) => b.toolName === "report_pr_creation")
     .args.prUrl, "https://github.com/workflow-tests/fixture/pull/214");
   assert.equal(byRun("worker-loop-r2").find((b) => b.toolName === "submit_specs")

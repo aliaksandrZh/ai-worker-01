@@ -54,7 +54,7 @@
     "report_pr_creation": {
       "carrier": "communication",
       "kind": "ack",
-      "description": "Report the Pull Request you created yourself: push the branch, create the PR with your own description via `gh` (including `Closes #<issue>`), then report its URL. The Orchestrator validates the URL against the workflow's repository and records the PR number as the workflow's head PR. This call writes nothing to GitHub — the PR already exists; the URL is the signal.",
+      "description": "Report the Pull Request you created yourself: push the branch, create the PR with your own description via `gh` (including `Closes #<issue>`), then report its URL. The Orchestrator validates the URL against the workflow's repository and records the PR number as the workflow's head PR; when the Run completes, the workflow delivers. This call writes nothing to GitHub — the PR already exists; the URL is the signal.",
       "fields": [
         { "name": "prUrl", "type": "string", "required": true }
       ]
@@ -73,15 +73,6 @@
       "kind": "completion",
       "description": "Explicit, parameterless signal that your work is done — the MANDATORY final call of every Run; a Run that ends without it has failed. Payloads travel through the specific tools; this call only marks the end. It publishes nothing to GitHub — publication is the Orchestrator's act.",
       "fields": []
-    },
-    "submit_pr_description": {
-      "carrier": "communication",
-      "kind": "ack",
-      "description": "Carry your result to the Orchestrator: the title and body of the Pull Request the Orchestrator creates after report_completion. You never write to GitHub. This call publishes nothing — publication is the Orchestrator's act.",
-      "fields": [
-        { "name": "title", "type": "string", "required": true },
-        { "name": "body", "type": "string", "required": true }
-      ]
     },
     "issue_read": {
       "carrier": "github-mcp"

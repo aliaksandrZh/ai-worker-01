@@ -255,15 +255,21 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             events => $"RunScheduled count: {events.Length}",
             WaitTimeout);
 
-        // the run delivers: git facts pin the revision, the Publisher announces the real PR
+        // the run delivers: the agent reported its PR (run 1's pr_reported event), run
+        // completion records the head PR and flips delivered
+        await log.AppendAsync(new PrCreationReported
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
+            RunId = Assert.Single(scheduled).RunId, PrUrl = "https://github.com/workflow-tests/fixture/pull/28",
+        }, CancellationToken.None);
         await log.AppendAsync(new RunCompleted
         {
             Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
             RunId = Assert.Single(scheduled).RunId, Branch = "ai/1", CommitSha = "c0ffee",
         }, CancellationToken.None);
-        // the runs and agent consumers race on the issue stream: the PR announcement may
-        // only land after the run's git facts are recorded (a late completion delivers
-        // nothing), so the test waits for the pinned revision first
+        // the runs and agent consumers race on the issue stream: the delivery may only land
+        // after the run's git facts are recorded (a late completion delivers nothing), so
+        // the test waits for the pinned revision first
         await EventuallyAsync(
             async () =>
             {
@@ -276,10 +282,6 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             "the completed run's git facts to be recorded",
             headSha => $"head sha: {headSha}",
             WaitTimeout);
-        await log.AppendAsync(new PrPublished
-        {
-            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber, PrNumber = 28,
-        }, CancellationToken.None);
         await EventuallyAsync(
             async () =>
             {
@@ -335,6 +337,12 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             "one RunScheduled event",
             events => $"RunScheduled count: {events.Length}",
             WaitTimeout);
+        // the agent reported its PR (run 1's pr_reported event); run completion delivers
+        await log.AppendAsync(new PrCreationReported
+        {
+            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
+            RunId = 1, PrUrl = "https://github.com/workflow-tests/fixture/pull/28",
+        }, CancellationToken.None);
         await log.AppendAsync(new RunCompleted
         {
             Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber,
@@ -352,11 +360,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             "the completed run's git facts to be recorded",
             headSha => $"head sha: {headSha}",
             WaitTimeout);
-        await log.AppendAsync(new PrPublished
-        {
-            Owner = "workflow-tests", Repo = "fixture", ItemNumber = itemNumber, PrNumber = 28,
-        }, CancellationToken.None);
-        // the PR announcement rides the issue stream, the review the PR stream: the review
+        // the delivery rides the issue stream, the review the PR stream: the review
         // may only land once the workflow's linked PR is recorded
         await EventuallyAsync(
             async () =>

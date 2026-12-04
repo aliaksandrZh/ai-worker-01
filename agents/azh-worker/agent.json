@@ -9,7 +9,6 @@
     "report_progress",
     "report_pr_creation",
     "submit_specs",
-    "submit_pr_description",
     "report_completion",
     "issue_read",
     "pull_request_read"

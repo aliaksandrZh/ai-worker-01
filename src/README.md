@@ -127,9 +127,11 @@ locally via merge-base) → the Runtime Bridge launches pi in `--mode rpc` with 
 prompt → every communication tool call the bridge observes becomes one deterministic
 `tool` callback (`POST /events`, per-run token) → the worker translates it into the typed
 event on the root item's stream (dedup by `eventId`; the full payload is the JSONB audit)
-→ the Orchestrator reacts (publication via the Publisher, escalations parked
-`waiting_for_human`, retry policy) → `report_completion` observed → terminal `completed`
-(summary + git facts + session path) → `RunCompleted` (carries Branch/CommitSha) → the
-Orchestrator publishes the PR and, on `pr_published`, delivers the Workflow. A Run
+→ the Orchestrator reacts (Status labels + system notifications via the Publisher,
+escalations parked `waiting_for_human`, retry policy) → `report_completion` observed →
+terminal `completed` (summary + git facts + session path) → `RunCompleted` (carries
+Branch/CommitSha) → a Run that reported the PR it created itself (`pr_reported`) records
+the head PR and delivers the Workflow; a Run with pushed commits but no reported PR parks
+`waiting_for_human` with a system notification. A Run
 without the observed completion call settles `run_failed` (`outcome_missing`) — the
 retry policy takes over.
