@@ -50,7 +50,6 @@ function argvBehavior() {
 const comm = (name) => `mcp__communication__${name}`;
 const REPORT_PROGRESS = comm("report_progress");
 const REPORT_PR_CREATION = comm("report_pr_creation");
-const SUBMIT_PR_DESCRIPTION = comm("submit_pr_description");
 const REPORT_BLOCKER = comm("report_blocker");
 const REPORT_COMPLETION = comm("report_completion");
 // an ordinary context MCP tool (NOT in the communication vocabulary — its calls stay on the
@@ -160,7 +159,7 @@ function workerLoopRound() {
     say("the decision arrived (stub): implementing.");
   }
   toolCall(REPORT_PROGRESS, { status: "implementing", note: "pushing the branch" }, { progress: true });
-  // the T1 expand-phase signal: the stub's stand-in for `gh pr create` — the PR the agent
+  // the delivery signal (T3): the stub's stand-in for `gh pr create` — the PR the agent
   // created itself, its URL derived from the run's GIT_CLONE_REPO pointer (absent outside
   // the run environment, e.g. the Bridge's own tests, → no report)
   const cloneRepo = process.env.GIT_CLONE_REPO;
@@ -169,10 +168,6 @@ function workerLoopRound() {
       prUrl: `https://github.com/${cloneRepo}/pull/214`, // the fake PR number the scripted creation yields
     });
   }
-  toolCall(SUBMIT_PR_DESCRIPTION, {
-    title: "stub: the simulated run result",
-    body: "The stub worker loop implemented the spec; the Orchestrator creates the PR.",
-  });
 }
 
 function answerPrompt() {
@@ -245,11 +240,15 @@ function answerPrompt() {
         options: ["retry later", "restart the app host"],
       });
     } else if (behavior !== "no_completion") {
-      // the summary carrier (publication rule — the agent never writes to GitHub)
-      toolCall(SUBMIT_PR_DESCRIPTION, {
-        title: "stub: the simulated run result",
-        body: "The stub agent completed the simulated run; the Orchestrator creates the PR.",
-      });
+      // the delivery signal (T3): the stub's stand-in for `gh pr create` — the PR the agent
+      // created itself, its URL derived from the run's GIT_CLONE_REPO pointer (absent outside
+      // the run environment, e.g. the Bridge's own tests, → no report)
+      const cloneRepo = process.env.GIT_CLONE_REPO;
+      if (cloneRepo) {
+        toolCall(REPORT_PR_CREATION, {
+          prUrl: `https://github.com/${cloneRepo}/pull/214`,
+        });
+      }
     }
   }
   // the completion rule (docs/flows/tools.md): the mandatory final call of every Run;

@@ -22,8 +22,9 @@ namespace PiAgent.Workflow.Tests;
 /// <summary>
 /// Exercises the production EventLog, Orchestrator and Run Worker consumers against
 /// PostgreSQL. Only the external container engine is replaced; no agent process starts.
-/// The scenario is the worker loop (ADR-0007): /start → Run → PR published → delivered;
-/// escalations park the Workflow; /resume and retries start new Runs.
+/// The scenario is the worker loop (ADR-0007): /start → Run → the agent's reported PR
+/// → delivered at run completion; escalations park the Workflow; /resume and retries
+/// start new Runs.
 /// </summary>
 [Collection("PostgresLog")]
 public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
@@ -226,20 +227,25 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             "Orchestrator to settle the Run and park the Workflow without git facts",
             value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishPr);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>()
             .LoadUnfinishedAsync());
         Assert.Single(_provisioner.StoppedContainers);
     }
 
     [Fact]
-    public async Task Implement_run_publishes_a_pr_from_its_description_and_the_workflow_is_delivered()
+    public async Task Implement_run_reporting_its_pr_delivers_the_workflow_at_run_completion()
     {
         const long itemNumber = 205;
+        const long prNumber = 205;
         const string agentBranch = "agent/workflow-test-205";
         const string headSha = "c0ffee205";
         var log = _host!.Services.GetRequiredService<IEventLog>();
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        // the agent's direct writes are faked at the fake GitHub: the PR already exists there
+        // (created agent-side), the worker only reports its URL — the control plane never
+        // builds a PR
+        _github.PreCreatePullRequest(prNumber, "https://github.com/workflow-tests/fixture/pull/205");
 
         await log.AppendAsync(Command(itemNumber), CancellationToken.None);
 
@@ -254,74 +260,27 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal("azh-worker", run.Input.Profile);
         await WaitForRunProcessingAsync(run);
 
-        // the worker pushes its branch, describes the PR, then completes
-        await log.AppendAsync(new AgentCallback
-        {
-            RunId = run.RunId,
-            WorkflowId = run.WorkflowId,
-            Route = "tool",
-            EventId = "workflow-pr-description",
-            Body = JsonSerializer.Serialize(new
-            {
-                sessionId = run.Input.SessionId,
-                eventId = "workflow-pr-description",
-                toolName = "submit_pr_description",
-                args = new { title = "The PR title", body = "The PR body" },
-            }),
-        }, CancellationToken.None);
+        // the worker pushes its branch, reports the PR it created itself, then completes
+        await log.AppendAsync(ToolCallback(run, "workflow-pr-report", "report_pr_creation",
+            new { prUrl = "https://github.com/workflow-tests/fixture/pull/205" }), CancellationToken.None);
         await log.AppendAsync(
             CompletedCallback(run, "workflow-implement-completed", agentBranch, headSha),
             CancellationToken.None);
 
-        var publishedPrs = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
-                .Where(e => e.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "Orchestrator to request PR publication after completion",
-            events => $"PublishPr count: {events.Length}");
-
-        var publishPr = Assert.Single(publishedPrs);
-        Assert.Equal(agentBranch, publishPr.HeadBranch);
-        Assert.Equal("main", publishPr.BaseBranch);
-        Assert.Equal("The PR title", publishPr.Title);
-        Assert.Equal("The PR body", publishPr.Body);
-        Assert.Null(publishPr.PrNumber);
-
-        await EventuallyAsync(
-            () => Task.FromResult(_github.PullRequests.Count),
-            count => count == 1,
-            "Publisher to create the PR through the fake GitHub API",
-            count => $"GitHub PR creation calls: {count}");
-
-        var publishedPr = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
-                .Where(e => e.ItemNumber == itemNumber).ToArray(),
-            events => events.Length == 1,
-            "Publisher to announce the actual PR number",
-            events => $"PrPublished count: {events.Length}");
-        Assert.Equal(456, Assert.Single(publishedPr).PrNumber);
-        Assert.Single(_github.PullRequests);
-
-        // duplicate delivery of the publication intent does not repeat the side effect
-        await log.AppendAsync(publishPr, CancellationToken.None);
-        await EventuallyAsync(
-            () => ProcessedPublicationCountAsync(nameof(PublishPr), publishPr.IdempotencyKey),
-            count => count == 2,
-            "Publisher to acknowledge duplicate PR publication without repeating the side effect",
-            count => $"processed PublishPr count: {count}");
-        Assert.Single(_github.PullRequests);
-
+        // the reported PR is the one reviews arrive on: recorded at run completion
         var finalState = await EventuallyAsync(
             () => ReadStateAsync(state, run.RunId!.Value),
-            value => value.Workflow.Status == WorkflowStatuses.Delivered,
-            "Orchestrator to mark the Workflow delivered on PrPublished",
-            value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
+            value => value.Workflow.Status == WorkflowStatuses.Delivered
+                && value.Workflow.HeadPrNumber == prNumber,
+            "Orchestrator to record the reported PR and mark the Workflow delivered at run completion",
+            value => $"Workflow={value.Workflow.Status}, HeadPrNumber={value.Workflow.HeadPrNumber}, Run={value.Run.Status}");
         Assert.Equal(RunStatuses.Succeeded, finalState.Run.Status);
         Assert.Equal(agentBranch, finalState.Workflow.AgentBranch);
         Assert.Equal(headSha, finalState.Workflow.HeadSha);
-        Assert.Equal<long?>(456, finalState.Workflow.HeadPrNumber);
         Assert.Equal(WorkflowStatuses.Delivered, finalState.Workflow.Status);
         Assert.Single(_provisioner.Plans);
+        // the PR exists on the fake from the agent's own writes — the Publisher created nothing
+        Assert.Contains(prNumber, _github.ExistingPullRequests);
     }
 
     [Fact]
@@ -332,26 +291,17 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var state = _host.Services.GetRequiredService<IOrchestrationState>();
 
         var firstRun = await StartRunAsync(itemNumber);
+        // the agent reports the PR it created itself, then completes — the workflow delivers
+        await log.AppendAsync(ToolCallback(firstRun, "round-1-pr-report", "report_pr_creation",
+            new { prUrl = $"https://github.com/workflow-tests/fixture/pull/{itemNumber}" }), CancellationToken.None);
         await log.AppendAsync(
             CompletedCallback(firstRun, "round-1-completed", "agent/round-1", "sha-1"),
             CancellationToken.None);
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
-                .Count(e => e.ItemNumber == itemNumber),
-            count => count == 1,
-            "Orchestrator to request the round-1 PR publication",
-            count => $"PublishPr count: {count}");
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PrPublished>()
-                .Count(e => e.ItemNumber == itemNumber),
-            count => count == 1,
-            "Publisher to confirm the round-1 PR",
-            count => $"PrPublished count: {count}");
 
         var afterRound1 = await EventuallyAsync(
             () => ReadStateAsync(state, firstRun.RunId!.Value),
             value => value.Workflow.Status == WorkflowStatuses.Delivered,
-            "Orchestrator to mark the Workflow delivered on PrPublished",
+            "Orchestrator to mark the Workflow delivered at run completion with the reported PR",
             value => $"Workflow={value.Workflow.Status}, Run={value.Run.Status}");
 
         await log.AppendAsync(Command(itemNumber, commentId: itemNumber + 900), CancellationToken.None);
@@ -687,7 +637,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             "Orchestrator to complete the retried Run",
             value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Working, retryState.Workflow.Status);
+        // the retry succeeded but reported no PR — the incomplete-delivery park (T3)
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, retryState.Workflow.Status);
         Assert.Equal(2, _provisioner.Plans.Count);
     }
 
@@ -938,38 +889,33 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(clarify.RunId, implement.Input.ResumeRunId);
         await WaitForRunProcessingAsync(implement);
 
-        // implement: describe the PR, push the branch (git facts), complete — delivered
-        await log.AppendAsync(ToolCallback(implement, "worker-loop-pr", "submit_pr_description",
-            new { title = "The PR title", body = "The PR body" }), CancellationToken.None);
+        // implement: report the PR the agent created itself (the fake GitHub has it pre-created
+        // by test setup — agent-direct writes are faked at the fake, never driven through gh),
+        // push the branch (git facts), complete — delivered
+        _github.PreCreatePullRequest(itemNumber, $"https://github.com/workflow-tests/fixture/pull/{itemNumber}");
+        await log.AppendAsync(ToolCallback(implement, "worker-loop-pr", "report_pr_creation",
+            new { prUrl = $"https://github.com/workflow-tests/fixture/pull/{itemNumber}" }), CancellationToken.None);
         await log.AppendAsync(
             CompletedCallback(implement, "worker-loop-completed", "agent/214-slice", "sha214"),
             CancellationToken.None);
 
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishPr>()
-                .Count(e => e.ItemNumber == itemNumber),
-            count => count == 1,
-            "Orchestrator to request the PR publication",
-            count => $"PublishPr count: {count}");
         var delivered = await EventuallyAsync(
             () => ReadWorkflowAsync(state, parked.Workflow.Id),
             value => value.Status == WorkflowStatuses.Delivered,
-            "the PR publication to deliver the Workflow",
+            "the reported PR to deliver the Workflow at run completion",
             value => $"Workflow={value.Status}");
         Assert.Equal("agent/214-slice", delivered.AgentBranch);
         Assert.Equal("sha214", delivered.HeadSha);
+        Assert.Equal<long?>(itemNumber, delivered.HeadPrNumber); // the reported PR is the head PR
     }
 
     /// <summary>
-    /// The stub profile scripts the T1 expand-phase signal end to end: the agent reports a
-    /// PR it created itself (report_pr_creation), the Orchestrator validates the URL
-    /// structurally against the workflow's repository and records the number as the head
-    /// PR — no status change, no publication on the report itself. The old path stays
-    /// intact: the completion still publishes the PR from the description payload and the
-    /// PrPublished beat remains the delivered flip (and the head source of truth).
+    /// The agent's direct PR creation, scripted end to end through the real consumers: a
+    /// foreign-repo report is dropped, the workflow's own PR is recorded, and the Run that
+    /// reported it delivers at completion — the recorded head PR (215) is the delivery fact.
     /// </summary>
     [Fact]
-    public async Task A_reported_pr_becomes_the_head_pr_while_the_publication_path_stays_intact()
+    public async Task A_reported_pr_is_the_head_pr_and_its_run_delivers()
     {
         const long itemNumber = 215;
         var log = _host!.Services.GetRequiredService<IEventLog>();
@@ -989,29 +935,19 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             value => value.Workflow.HeadPrNumber == 215,
             "Orchestrator to record the reported PR as the workflow's head PR",
             value => $"HeadPrNumber={value.Workflow.HeadPrNumber}");
-        Assert.Equal(WorkflowStatuses.Working, reported.Workflow.Status); // delivery unchanged
-        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishPr); // no publication on the report
+        Assert.Equal(WorkflowStatuses.Working, reported.Workflow.Status); // the report alone delivers nothing
 
-        // the old path stays intact: completion publishes the PR from the description payload
-        await log.AppendAsync(ToolCallback(run, "pr-report-description", "submit_pr_description",
-            new { title = "The PR title", body = "The PR body" }), CancellationToken.None);
+        // the reported Run completes — the delivery flips with the recorded head PR
         await log.AppendAsync(
             CompletedCallback(run, "pr-report-completed", "agent/215-slice", "sha215"),
             CancellationToken.None);
 
-        var publishPr = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishPr>().SingleOrDefault(e => e.ItemNumber == itemNumber),
-            publish => publish is not null,
-            "Orchestrator to still publish the PR after run completion",
-            publish => $"PublishPr: {publish?.Title ?? "none"}");
-        Assert.Equal("The PR title", publishPr!.Title);
-
         var delivered = await EventuallyAsync(
             () => ReadStateAsync(state, run.RunId!.Value),
             value => value.Workflow.Status == WorkflowStatuses.Delivered,
-            "the PrPublished beat to deliver the Workflow",
+            "the run that reported the PR to deliver the Workflow",
             value => $"Workflow={value.Workflow.Status}");
-        Assert.Equal<long?>(456, delivered.Workflow.HeadPrNumber); // the published beat is the head source of truth
+        Assert.Equal<long?>(215, delivered.Workflow.HeadPrNumber); // the reported PR is the head source of truth
     }
 
     [Fact]
@@ -1169,20 +1105,6 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         return (bool)(await command.ExecuteScalarAsync())!;
     }
 
-    private async Task<int> ProcessedPublicationCountAsync(string type, string idempotencyKey)
-    {
-        await using var command = _fx.DataSource.CreateCommand("""
-            SELECT COUNT(*)
-            FROM events
-            WHERE type = @type
-              AND payload->>'idempotencyKey' = @key
-              AND processed_at IS NOT NULL
-            """);
-        command.Parameters.AddWithValue("type", type);
-        command.Parameters.AddWithValue("key", idempotencyKey);
-        return (int)(long)(await command.ExecuteScalarAsync())!;
-    }
-
     private async Task<int> ProcessedPublishCommentCountAsync()
     {
         await using var command = _fx.DataSource.CreateCommand(
@@ -1228,22 +1150,28 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             $"Timed out waiting for {description} after {WaitTimeout}. Last observation: {format(last)}");
     }
 
+    /// <summary>
+    /// The fake GitHub the Publisher writes through — labels and system notifications only
+    /// (T3). The agent's direct writes (the PR it creates itself) are faked at this fake's
+    /// level: test setup pre-creates the PR here and the stub reports its URL; no gh runs.
+    /// </summary>
     private sealed class RecordingGithubWriteApi : IGithubWriteApi
     {
         public ConcurrentQueue<PublishComment> Comments { get; } = new();
-        public ConcurrentQueue<PublishPr> PullRequests { get; } = new();
         public ConcurrentQueue<PublishLabel> Labels { get; } = new();
+
+        /// <summary>The PRs that exist on the fake GitHub — pre-created by test setup.</summary>
+        public List<long> ExistingPullRequests { get; } = [];
+
+        public void PreCreatePullRequest(long prNumber, string prUrl)
+        {
+            ExistingPullRequests.Add(prNumber);
+        }
 
         public Task<long> CreateCommentAsync(PublishComment evt, CancellationToken ct)
         {
             Comments.Enqueue(evt);
             return Task.FromResult(123L);
-        }
-
-        public Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
-        {
-            PullRequests.Enqueue(evt);
-            return Task.FromResult(456L);
         }
 
         public Task<long> SetLabelAsync(PublishLabel evt, CancellationToken ct)

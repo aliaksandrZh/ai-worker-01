@@ -158,7 +158,7 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             }, ct);
 
     public Task SetWorkflowHeadPrNumberAsync(long workflowId, long prNumber, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
-        // the real PR number of the workflow's current head pull request (PrPublished)
+        // the workflow's current head pull request (the agent's pr_reported report, T3)
         ExecAsync(uow, "UPDATE orch_workflow SET head_pr_number = @pr WHERE id = @id",
             p =>
             {

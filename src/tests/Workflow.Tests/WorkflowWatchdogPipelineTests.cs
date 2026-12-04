@@ -243,7 +243,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             "Orchestrator to complete the Run instead of accepting watchdog failure",
             value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
-        Assert.Equal(WorkflowStatuses.Working, final.Workflow.Status);
+        // the run delivered no reported PR — the incomplete-delivery park, not the failure (T3)
+        Assert.Equal(WorkflowStatuses.WaitingForHuman, final.Workflow.Status);
         Assert.Empty(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
         Assert.DoesNotContain(await _fx.AppendedAsync(),
             e => e is RunFailed failed && failed.RunId == scheduled.RunId);

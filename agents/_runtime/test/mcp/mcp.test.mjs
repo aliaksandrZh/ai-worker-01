@@ -54,16 +54,16 @@ const call = (name, args) => ({ jsonrpc: "2.0", id: 3, method: "tools/call", par
 test("registers only the manifest's communication tools; unlisted and unknown names are not registered", () => {
   const dir = tempDir("comm-");
   try {
-    // a worker-loop profile: context tools + 3 of the 8; submit_specs/request_decision are NOT
+    // a worker-loop profile: context tools + 3 of the 8; request_decision is NOT
     // listed, "stale_tool" is not in the vocabulary at all.
     const manifest = writeManifest(dir, [
       "issue_read", "add_issue_comment",          // context (GitHub MCP server's)
-      "report_completion", "submit_pr_description", "report_blocker",
+      "report_completion", "submit_specs", "report_blocker",
       "stale_tool",                               // not in the vocabulary — ignored
     ]);
     const replies = rpc(SRC_SERVER, manifest, [listRequest]);
     const names = replies[0].result.tools.map((t) => t.name);
-    assert.deepEqual(names, ["report_completion", "submit_pr_description", "report_blocker"]);
+    assert.deepEqual(names, ["report_completion", "submit_specs", "report_blocker"]);
     // every registered tool carries description + JSON Schema inputSchema, no internals
     for (const t of replies[0].result.tools) {
       assert.equal(typeof t.description, "string");
@@ -71,7 +71,7 @@ test("registers only the manifest's communication tools; unlisted and unknown na
       assert.equal(t.schema, undefined);
     }
     // calling an unlisted communication tool is rejected
-    const [denied] = rpc(SRC_SERVER, manifest, [call("submit_specs", { specs: "s" })]);
+    const [denied] = rpc(SRC_SERVER, manifest, [call("request_decision", { issue: "i", context: "c", options: ["o"] })]);
     assert.equal(denied.error.code, -32602);
     assert.match(denied.error.message, /not registered/);
   } finally {
@@ -180,12 +180,12 @@ test("every agent manifest lists only tools declared in the catalog (agents/_run
   }
 });
 
-test("the vocabulary is exactly the 9 bridge-route names of the expanded catalog (T1 expand)", () => {
+test("the vocabulary is exactly the 8 bridge-route names of the T3 delivery catalog", () => {
   assert.deepEqual(
     [...VOCABULARY].sort(),
     [
       "report_completion", "report_progress", "request_clarification", "report_blocker",
-      "request_decision", "report_env_issue", "submit_pr_description", "submit_specs",
+      "request_decision", "report_env_issue", "submit_specs",
       "report_pr_creation",
     ].sort(),
   );
@@ -197,9 +197,9 @@ test("the vocabulary is exactly the 9 bridge-route names of the expanded catalog
 test("generator: GITHUB_TOOLS = manifest context tools; communication entry runs the bundle with the manifest", () => {
   const json = generateMcpJson({
     name: "azh-worker",
-    tools: ["issue_read", "pull_request_read", "report_completion", "submit_pr_description", "report_blocker"],
+    tools: ["issue_read", "pull_request_read", "report_completion", "add_issue_comment", "report_blocker"],
   }, { bundle: "/opt/x/dist/mcp/server.mjs", manifestArg: "/opt/x/agent.json" });
-  assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,pull_request_read");
+  assert.equal(json.mcpServers.github.env.GITHUB_TOOLS, "issue_read,pull_request_read,add_issue_comment");
   assert.deepEqual(json.mcpServers.communication.args, ["/opt/x/dist/mcp/server.mjs", "/opt/x/agent.json"]);
   assert.equal(json.mcpServers.communication.command, "node");
 });
@@ -331,13 +331,13 @@ test("the guard passes a pushed agent branch and still validates the payload aft
   const dir = tempDir("comm-");
   const ws = gitWorkspace("guard-", { branch: "agent/1-fix" });
   try {
-    const manifest = writeManifest(dir, ["submit_pr_description", "report_completion"]);
+    const manifest = writeManifest(dir, ["report_pr_creation", "report_completion"]);
     const send = withEnv({ CC_COMPLETION_GUARD: ws, GIT_DEFAULT_BRANCH: "main" });
     const replies = send([
-      call("submit_pr_description", { title: "t", body: "b" }),
+      call("report_pr_creation", { prUrl: "https://github.com/o/r/pull/3" }),
       call("report_completion", {}),
     ], manifest);
-    assert.match(replies[0].result.content[0].text, /Recorded: submit_pr_description/);
+    assert.match(replies[0].result.content[0].text, /Recorded: report_pr_creation/);
     assert.match(replies[1].result.content[0].text, /Recorded: report_completion/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

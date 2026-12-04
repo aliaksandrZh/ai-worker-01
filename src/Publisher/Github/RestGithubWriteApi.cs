@@ -7,10 +7,11 @@ using PiAgent.Platform.GitHub;
 namespace PiAgent.Publisher.Github;
 
 /// <summary>
-/// The production GitHub write adapter: REST for comments, PRs and status labels
+/// The production GitHub write adapter: REST for comments and status labels
 /// (docs/publisher.md — the only label writes are the Status vocabulary + the
-/// awaiting-user overlay). Failure classification follows docs/publisher.md —
-/// 5xx/transport/rate-limit are transient; gone/permission/validation are permanent.
+/// awaiting-user overlay; PRs are the agent's own gh writes, T3). Failure classification
+/// follows docs/publisher.md — 5xx/transport/rate-limit are transient;
+/// gone/permission/validation are permanent.
 /// </summary>
 public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGithubWriteApi
 {
@@ -22,48 +23,6 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
             $"repos/{evt.Owner}/{evt.Repo}/issues/{evt.EntityNumber}/comments",
             new JsonObject { ["body"] = evt.Body }, ct);
         return (long)json!["id"]!;
-    }
-
-    /// <summary>
-    /// Create-or-get: a second round pushes the same workflow.AgentBranch (the agent profile's
-    /// branch rules: "a push to the same branch updates the same PR"), so GitHub answers 422 "a pull request
-    /// already exists for this head and base". That is not a failure of intent — resolve the open
-    /// PR by head and return it. A plain invalid-head 422 (branch truly absent) still fails
-    /// permanently. Submission race: two creates for one head resolve to the same PR either way.
-    /// Returns the PR's <c>number</c> (the repository-wide number reviews post against),
-    /// not the object id.
-    /// </summary>
-    public async Task<long> CreateOrUpdatePrAsync(PublishPr evt, CancellationToken ct)
-    {
-        if (evt.Kind is PublishPrKind.Update && evt.PrNumber is { } pr)
-        {
-            await SendAsync(HttpMethod.Patch, $"repos/{evt.Owner}/{evt.Repo}/pulls/{pr}",
-                new JsonObject
-                {
-                    ["title"] = evt.Title,
-                    ["body"] = evt.Body,
-                }, ct);
-            return pr;
-        }
-
-        try
-        {
-            var created = await SendAsync(HttpMethod.Post, $"repos/{evt.Owner}/{evt.Repo}/pulls",
-                new JsonObject
-                {
-                    ["title"] = evt.Title,
-                    ["body"] = evt.Body,
-                    ["head"] = evt.HeadBranch,
-                    ["base"] = evt.BaseBranch,
-                }, ct);
-            return (long)created!["number"]!;
-        }
-        catch (GithubPermanentException ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-        {
-            return await FindOpenPrByHeadAsync(evt.Owner, evt.Repo, evt.HeadBranch, ct)
-                ?? throw new GithubPermanentException(
-                    $"github {evt.Owner}/{evt.Repo}: 422 already-exists but no open PR found for head {evt.HeadBranch}");
-        }
     }
 
     /// <summary>
@@ -93,15 +52,6 @@ public sealed class RestGithubWriteApi(HttpClient httpClient, string pat) : IGit
         }
 
         return 0;
-    }
-
-    private async Task<long?> FindOpenPrByHeadAsync(string owner, string repo, string headBranch, CancellationToken ct)
-    {
-        var existing = await SendAsync(HttpMethod.Get,
-            $"repos/{owner}/{repo}/pulls?head={owner}:{headBranch}&state=open", null, ct);
-        return existing is JsonArray list && list.Count > 0 && list[0] is { } openPr
-            ? (long)openPr!["number"]!
-            : null;
     }
 
     private async Task<JsonNode> SendAsync(HttpMethod method, string path, JsonObject? body, CancellationToken ct)

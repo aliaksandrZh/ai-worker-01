@@ -74,27 +74,12 @@ public sealed record ProgressReported : RepositoryEvent
 }
 
 /// <summary>
-/// submit_pr_description → the worker's PR title/body carrier (publication rule: the
-/// Orchestrator creates the PR after run_completed — a PR cannot exist before its head
-/// branch, so the number is known only for later updates).
-/// </summary>
-public sealed record PrDescriptionSubmitted : RepositoryEvent
-{
-    public required long ItemNumber { get; init; }
-    public required long? PrNumber { get; init; }
-    public required string Title { get; init; }
-    public required string Body { get; init; }
-
-    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
-}
-
-/// <summary>
 /// report_pr_creation → the worker reports a Pull Request it created itself (the
 /// direct-publication signal, docs name `pr_reported`): the Orchestrator validates the URL
 /// structurally against the workflow's repository and records the PR number as the
-/// Workflow's head PR (the pointer the Review wake consumes, fed by PrPublished today).
-/// No status, delivery or publication change — the old submit_pr_description path keeps
-/// publishing the PR after run completion (T1 expand phase).
+/// Workflow's head PR — the pointer the Review wake and review-revision pinning consume.
+/// Delivery itself keys on the Run's report: a run completion with a reported PR flips the
+/// Workflow `delivered` (T3 — the Publisher no longer creates PRs).
 /// </summary>
 public sealed record PrCreationReported : RepositoryEvent
 {
@@ -149,13 +134,6 @@ public sealed record EnvIssuePayload
     public required string Description { get; init; }
     public required string WhatIsNeeded { get; init; }
     public string? CommentUrl { get; init; }
-}
-
-/// <summary>submit_pr_description args.</summary>
-public sealed record PrDescription
-{
-    public required string Title { get; init; }
-    public required string Body { get; init; }
 }
 
 /// <summary>report_pr_creation args — the URL of the PR the agent created itself.</summary>

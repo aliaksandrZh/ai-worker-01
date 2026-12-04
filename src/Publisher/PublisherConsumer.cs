@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 
@@ -8,17 +7,17 @@ namespace PiAgent.Publisher;
 /// <summary>
 /// The publication consumer (docs/publisher.md): key-once, one atomic GitHub mutation
 /// per event; transient failures throw (EventLog redelivery), permanent ones poison
-/// straight to dead-letter.
+/// straight to dead-letter. Two write kinds only (T3): Status labels and system
+/// notifications — the agent publishes its own content (comments, the PR) via gh.
 /// </summary>
 public sealed class PublisherConsumer(
     IPublishMarkerStore markers,
     IGithubWriteApi github,
-    IEventLog log,
     ILogger<PublisherConsumer> logger) : IEventConsumer
 {
     public Type[] Consumes { get; } =
     [
-        typeof(PublishComment), typeof(PublishPr), typeof(PublishLabel)
+        typeof(PublishComment), typeof(PublishLabel)
     ];
 
     public string Name => "Publisher";
@@ -29,43 +28,18 @@ public sealed class PublisherConsumer(
         {
             case PublishComment comment:
                 await PublishOnceAsync(comment, comment.IdempotencyKey,
-                    () => github.CreateCommentAsync(comment, ct), causationId, ct);
+                    () => github.CreateCommentAsync(comment, ct), ct);
                 break;
 
             case PublishLabel label:
                 await PublishOnceAsync(label, label.IdempotencyKey,
-                    () => github.SetLabelAsync(label, ct), causationId, ct);
+                    () => github.SetLabelAsync(label, ct), ct);
                 break;
-
-            case PublishPr pr:
-                await PublishOnceAsync(pr, pr.IdempotencyKey,
-                    async () =>
-                    {
-                        var prNumber = await github.CreateOrUpdatePrAsync(pr, ct);
-                        // the PR's real number is a fact of the workflow: announce it before
-                        // the marker is written — a crash before the marker replays the
-                        // (idempotent) publish and the announcement; a crash after the
-                        // marker would drop PrPublished forever (docs/eventlog.md invariant 2)
-                        await log.AppendAsync(
-                            new PrPublished
-                            {
-                                Owner = pr.Owner,
-                                Repo = pr.Repo,
-                                ItemNumber = pr.ItemNumber,
-                                PrNumber = prNumber,
-                                WorkflowId = pr.WorkflowId,
-                                RunId = pr.RunId,
-                                CausationId = causationId,
-                            }, ct);
-                        return prNumber;
-                    }, causationId, ct);
-                break;
-
         }
     }
 
     private async Task PublishOnceAsync<TEvent>(
-        TEvent evt, string idempotencyKey, Func<Task<long>> publish, long causationId, CancellationToken ct)
+        TEvent evt, string idempotencyKey, Func<Task<long>> publish, CancellationToken ct)
         where TEvent : IEvent
     {
         if (await markers.ExistsAsync(idempotencyKey, ct))
@@ -84,22 +58,6 @@ public sealed class PublisherConsumer(
         catch (GithubPermanentException ex)
         {
             logger.LogError("permanent publication failure for {key}: {error}", idempotencyKey, ex.Message);
-            // a dead PR announces its own death: the Orchestrator parks the Workflow
-            // waiting on it instead of leaving it processing forever (docs/eventlog.md —
-            // the dead-letter store alone carries no identity to react on)
-            if (evt is PublishPr pr)
-                await log.AppendAsync(
-                    new PublishFailed
-                    {
-                        Owner = pr.Owner,
-                        Repo = pr.Repo,
-                        ItemNumber = pr.ItemNumber,
-                        IdempotencyKey = pr.IdempotencyKey,
-                        Cause = ex.Message,
-                        WorkflowId = pr.WorkflowId,
-                        RunId = pr.RunId,
-                        CausationId = causationId,
-                    }, ct);
             throw new PermanentDeliveryException($"{ex.Message} (artifact state unknown — verify on GitHub before replay)");
         }
     }
