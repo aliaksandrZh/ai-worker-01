@@ -16,8 +16,9 @@ public sealed record ToolCallback(string EventId, string ToolName, JsonElement A
 
 /// <summary>
 /// The static tool→event map (docs/run-worker.md "Communication tool callbacks (route
-/// tool)"): each of the seven payload-carrying communication tools of the trimmed worker-loop
-/// manifest (agents/_runtime/tools.json, T3) translates into exactly one typed event — the
+/// tool)"): each of the payload-carrying communication tools of the worker-loop
+/// manifest (agents/_runtime/tools.json — the trimmed T3 set plus the T1 expand-phase
+/// additions) translates into exactly one typed event — the
 /// payload record from the call's args plus the envelope from the Run context — appended to
 /// the root item's stream (not Global). The agent's tool manifest is not dragged into .NET:
 /// the map is contract-checked against tools.json by a test. report_completion is
@@ -127,13 +128,13 @@ public static class ToolEventAdapter
             {
                 var p = Payload<ClarificationPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new ClarificationRequested { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Question = p.Question, Context = p.Context };
+                return new ClarificationRequested { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Question = p.Question, Context = p.Context, CommentUrl = p.CommentUrl };
             },
             ["report_blocker"] = (args, entry) =>
             {
                 var p = Payload<BlockerPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new BlockerReported { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Description = p.Description, Cause = p.Cause, Options = p.Options };
+                return new BlockerReported { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Description = p.Description, Cause = p.Cause, Options = p.Options, CommentUrl = p.CommentUrl };
             },
             ["request_decision"] = (args, entry) =>
             {
@@ -148,13 +149,14 @@ public static class ToolEventAdapter
                     Issue = p.Issue,
                     Context = p.Context,
                     Options = p.Options,
+                    CommentUrl = p.CommentUrl,
                 };
             },
             ["report_env_issue"] = (args, entry) =>
             {
                 var p = Payload<EnvIssuePayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, Description = p.Description, WhatIsNeeded = p.WhatIsNeeded };
+                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, Description = p.Description, WhatIsNeeded = p.WhatIsNeeded, CommentUrl = p.CommentUrl };
             },
             ["report_progress"] = (args, entry) =>
             {
@@ -183,6 +185,19 @@ public static class ToolEventAdapter
                     RunId = entry.RunId,
                     Title = p.Title,
                     Body = p.Body,
+                };
+            },
+            ["report_pr_creation"] = (args, entry) =>
+            {
+                var p = Payload<PrCreationPayload>(args);
+                var (owner, repo, item) = Envelope(entry);
+                return new PrCreationReported
+                {
+                    Owner = owner,
+                    Repo = repo,
+                    ItemNumber = item,
+                    RunId = entry.RunId,
+                    PrUrl = p.PrUrl,
                 };
             },
         };
