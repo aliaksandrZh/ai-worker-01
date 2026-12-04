@@ -26,13 +26,14 @@ export const TOOLS = Object.freeze(Object.fromEntries(
 
 export const VOCABULARY = Object.freeze(new Set(Object.keys(TOOLS)));
 
-/** The catalog's carrier classification: only the `communication` carrier's calls ride the
- * route-tool wire and register here; `github-mcp` entries are the GitHub MCP server's context
- * tools. */
+/** The catalog's carrier classification: the communication carrier is the only one left (T4 —
+ * the GitHub MCP carrier and its read tools are gone), so every catalog entry's calls ride the
+ * route-tool wire and register here. */
 export const isCommunicationTool = (name) => CATALOG[name]?.carrier === "communication";
 
-// The escalation pattern of docs/flows/tools.md: what happened, context, options -> the flow
-// resumes on a user event as a NEW Run.
+// The escalation pattern of docs/flows/tools.md: a pure park signal (the agent's gh comment
+// before the call carries the user-visible content) — the flow resumes on a user event as a
+// NEW Run.
 export const ESCALATION_TOOLS = Object.freeze(
   new Set(communicationEntries.filter(([, t]) => t.kind === "escalation").map(([n]) => n)),
 );
@@ -113,5 +114,5 @@ export function hint(name) {
     );
   if (kind === "completion")
     return "Recorded: report_completion. The run can settle.";
-  return `Recorded: ${name}. This call published nothing to GitHub — publication is the Orchestrator's act; the payload travels with the event.`;
+  return `Recorded: ${name}. This call is a signal only — it writes nothing to GitHub; the content the user reads is your own gh comment.`;
 }

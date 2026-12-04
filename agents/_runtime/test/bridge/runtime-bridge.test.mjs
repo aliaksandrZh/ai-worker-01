@@ -337,7 +337,7 @@ test("stub agent answers one prompt with the mapped event set and settles", () =
     "response", // the prompt acceptance disposition (pi-shape response record)
     "agent_start", "turn_start", "message_update",
     "tool_execution_start", "tool_execution_end", // bash — the ordinary work
-    "tool_execution_start", "tool_execution_end", // mcp__github__get_file_contents — the context read
+    "tool_execution_start", "tool_execution_end", // mcp__reference__read_doc — the context read
     "tool_execution_start", "tool_execution_update", "tool_execution_end", // report_progress (with the progress record)
     "tool_execution_start", "tool_execution_end", // report_completion
     "turn_end", "agent_settled",
@@ -352,13 +352,13 @@ test("stub agent answers one prompt with the mapped event set and settles", () =
   assert.equal(streamRecords.every((record) => !("data" in record)), true);
   const delta = records.find((record) => record.type === "message_update");
   assert.deepEqual(delta.assistantMessageEvent, { type: "text_delta", contentIndex: 0,
-    delta: "Analyzing the received prompt and publishing the result (stub)." });
+    delta: "Analyzing the received prompt and working the result (stub)." });
   // the communication tools of the simulated run (docs/flows/tools.md), normalized names,
   // error-free ends carrying pi's `isError` (never the stub's old `status`)
   const toolCalls = records.filter((record) => record.type === "tool_execution_start");
   assert.deepEqual(toolCalls.map((record) => record.toolName), [
     "bash",
-    "mcp__github__get_file_contents",
+    "mcp__reference__read_doc",
     "mcp__communication__report_progress",
     "mcp__communication__report_completion",
   ]);
@@ -388,19 +388,19 @@ test("EventMapper over the stub succeed stream: the canonical records map withou
   assert.deepEqual(emitted.map((e) => e.type), [
     "agent_started", "turn_started", "assistant_output",
     "tool_started", "tool_completed", // bash
-    "tool_started", "tool_completed", // mcp__github__get_file_contents
+    "tool_started", "tool_completed", // mcp__reference__read_doc
     "tool_started", "tool_progress", "tool_completed", // report_progress
     "tool_started", "tool_completed", // report_completion
     "turn_completed", "agent_settled",
   ]);
   assert.deepEqual(
     emitted.find((e) => e.type === "assistant_output").payload,
-    { text: "Analyzing the received prompt and publishing the result (stub)." });
+    { text: "Analyzing the received prompt and working the result (stub)." });
   // the observed completed calls under their bare names — the completion mandate's set:
   // every successful tool call of the run, server prefix normalized
   assert.deepEqual([...observedToolNames(emitted)].sort(), [
     "bash",
-    "get_file_contents",
+    "read_doc",
     "report_completion",
     "report_progress",
   ]);
@@ -430,7 +430,7 @@ test("stub no_completion behavior: the work settles WITHOUT report_completion (t
   assert.deepEqual(records.filter((record) => record.type === "tool_execution_start")
     .map((record) => record.toolName), [
     "bash",
-    "mcp__github__get_file_contents",
+    "mcp__reference__read_doc",
     "mcp__communication__report_progress",
   ]);
   assert.equal(records.some((record) => record.toolName === "mcp__communication__report_completion"), false);
@@ -451,15 +451,15 @@ test("stub escalate behavior: report_blocker, then the mandatory report_completi
   assert.deepEqual(records.filter((record) => record.type === "tool_execution_start")
     .map((record) => record.toolName), [
     "bash",
-    "mcp__github__get_file_contents",
+    "mcp__reference__read_doc",
     "mcp__communication__report_progress",
     "mcp__communication__report_blocker",
     "mcp__communication__report_completion",
   ]);
-  // the escalation carries cause and options; every end stays error-free
+  // the escalation marker is parameterless plus the commentUrl of the posted comment; every end stays error-free
   const blocker = records.find((record) => record.type === "tool_execution_start"
     && record.toolName === "mcp__communication__report_blocker");
-  assert.deepEqual(Object.keys(blocker.args).sort(), ["cause", "description", "options"]);
+  assert.deepEqual(Object.keys(blocker.args).sort(), ["commentUrl"]);
   assert.equal(records.filter((record) => record.type === "tool_execution_end")
     .every((record) => record.isError === false), true);
 });
@@ -482,7 +482,7 @@ test("stub bad_payload behavior: the isError end is observed but never a complet
   // ...but it joins no correlation set: only the corrected retry (and the completion) count
   assert.deepEqual([...observedToolNames(emitted)].sort(), [
     "bash",
-    "get_file_contents",
+    "read_doc",
     "report_completion",
     "report_progress", // the retry with the valid payload
   ]);
@@ -764,7 +764,6 @@ function expectedToolRoute(runId) {
   return [
     { eventId: `${runId}-tool-call-3`, toolName: "report_progress", args: {
       status: "implementing",
-      note: "pushing the branch",
     } },
     { eventId: `${runId}-tool-call-4`, toolName: "report_pr_creation", args: {
       prUrl: "https://github.com/workflow-tests/fixture/pull/214",
@@ -819,7 +818,7 @@ test("bridge end-to-end tool route: an isError-ended call produces NO `tool` cal
     `${runId}-tool-call-5`,
   ]);
   assert.equal(fake.toolBodies[0].toolName, "report_progress"); // the corrected retry, with the valid args
-  assert.deepEqual(Object.keys(fake.toolBodies[0].args).sort(), ["note", "status"]);
+  assert.deepEqual(Object.keys(fake.toolBodies[0].args).sort(), ["status"]);
   e2eCleanup(dirs);
 });
 
@@ -840,15 +839,15 @@ test("bridge end-to-end tool route: ordinary tool calls stay on route `events` a
   const started = fake.eventBodies.filter((b) => b.type === "tool_started").map((b) => b.payload.toolName);
   const completed = fake.eventBodies.filter((b) => b.type === "tool_completed").map((b) => b.payload.toolName);
   assert.ok(started.includes("bash"));
-  assert.ok(started.includes("mcp__github__get_file_contents"));
+  assert.ok(started.includes("mcp__reference__read_doc"));
   assert.ok(completed.includes("bash"));
-  assert.ok(completed.includes("mcp__github__get_file_contents"));
+  assert.ok(completed.includes("mcp__reference__read_doc"));
   // the tool route carries ONLY the manifest-listed tools — never the ordinary calls,
   // never the completion mandate (the settle signal renders as the terminal `completed` callback)
   assert.deepEqual(fake.toolBodies.map((b) => b.toolName).sort(),
     ["report_pr_creation", "report_progress"]);
   assert.equal(fake.toolBodies.some((b) => b.toolName === "bash"
-    || b.toolName === "get_file_contents"), false);
+    || b.toolName === "read_doc"), false);
   e2eCleanup(dirs);
 });
 
@@ -881,10 +880,10 @@ test("bridge end-to-end tool route: a manifest-LISTED context tool's call stays 
 
   const exitCode = await bridgeExit(spawnE2eBridge({
     runId, dirs, port, behavior: "succeed",
-    // get_file_contents is the stub's ordinary context call (mcp__github__...) — listed here,
+    // read_doc is the stub's ordinary context call (mcp__reference__...) — listed here,
     // yet it is NOT a communication tool of agents/_runtime/tools.json: the pre-registry bug
     // routed it and failed the Run downstream as 'unknown communication tool'
-    tools: ["get_file_contents", "report_progress", "report_pr_creation", "report_completion"],
+    tools: ["read_doc", "report_progress", "report_pr_creation", "report_completion"],
   }));
   fake.server.close();
 
@@ -1292,7 +1291,7 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
   // SHARED across the Runs (session continuation — the resumed Run inherits it), so the stub
   // reads its stage from the persisted session file; the spec-approval gate is on (env
   // STUB_SPEC_APPROVAL simulates the profile setting `require_spec_approval`).
-  const tools = ["report_progress", "request_clarification", "submit_specs",
+  const tools = ["report_progress", "request_clarification",
     "request_decision", "report_pr_creation", "report_completion"];
   const spawnLoopRun = (runId, command) => {
     writeFileSync(inputPath, JSON.stringify({ command }));
@@ -1331,16 +1330,15 @@ test("bridge end-to-end worker loop: clarify → spec + decision gate → implem
     .filter((b) => b.eventId.startsWith(`${runId}-tool-`));
   assert.deepEqual(byRun("worker-loop-r1").map((b) => b.toolName),
     ["report_progress", "request_clarification"]);
-  assert.deepEqual(byRun("worker-loop-r1")[0].args,
-    { status: "grilling", note: "starting the requirements interview" });
+  assert.deepEqual(byRun("worker-loop-r1")[0].args, { status: "grilling" });
   assert.deepEqual(byRun("worker-loop-r2").map((b) => b.toolName),
-    ["report_progress", "submit_specs", "request_decision"]);
+    ["report_progress", "request_decision"]);
   assert.deepEqual(byRun("worker-loop-r3").map((b) => b.toolName),
     ["report_progress", "report_pr_creation"]);
   assert.equal(byRun("worker-loop-r3").find((b) => b.toolName === "report_pr_creation")
     .args.prUrl, "https://github.com/workflow-tests/fixture/pull/214");
-  assert.equal(byRun("worker-loop-r2").find((b) => b.toolName === "submit_specs")
-    .args.specs.includes("stub worker loop"), true);
+  assert.equal(byRun("worker-loop-r2").find((b) => b.toolName === "request_decision")
+    .args.commentUrl, "https://github.com/stub/fake/issues/1#issuecomment-2");
 
   for (const dir of [workspace, sessionDir, profileDir, dirname(tokenFile)])
     rmSync(dir, { recursive: true, force: true });

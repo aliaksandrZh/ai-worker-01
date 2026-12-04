@@ -11,7 +11,6 @@ RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
       --bundle /opt/agent-runtime/mcp/server.mjs \
       --manifest-arg /opt/pi-agent/profile/agent.json \
-      --github-token-file /run/secrets/github-read-pat.txt \
       -o /opt/pi-agent/profile/mcp.json
 
 COPY stub-agent/ /opt/agent-runtime/stub-agent/

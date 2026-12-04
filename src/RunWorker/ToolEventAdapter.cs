@@ -16,9 +16,9 @@ public sealed record ToolCallback(string EventId, string ToolName, JsonElement A
 
 /// <summary>
 /// The static tool→event map (docs/run-worker.md "Communication tool callbacks (route
-/// tool)"): each of the payload-carrying communication tools of the worker-loop
-/// manifest (agents/_runtime/tools.json — the T3 delivery set, the PR-description
-/// carrier removed) translates into exactly one typed event — the
+/// tool)"): each of the seven communication signals of the worker-loop
+/// manifest (agents/_runtime/tools.json — the T4 set, no payload prose: the agent's own
+/// gh content is the user-visible text) translates into exactly one typed event — the
 /// payload record from the call's args plus the envelope from the Run context — appended to
 /// the root item's stream (not Global). The agent's tool manifest is not dragged into .NET:
 /// the map is contract-checked against tools.json by a test. report_completion is
@@ -118,27 +118,21 @@ public static class ToolEventAdapter
     private static readonly IReadOnlyDictionary<string, Func<JsonElement, RunEntry, IEvent>> Map =
         new Dictionary<string, Func<JsonElement, RunEntry, IEvent>>(StringComparer.Ordinal)
         {
-            ["submit_specs"] = (args, entry) =>
-            {
-                var p = Payload<SpecsPayload>(args);
-                var (owner, repo, item) = Envelope(entry);
-                return new SpecsSubmitted { Owner = owner, Repo = repo, ItemNumber = item, Specs = p.Specs };
-            },
             ["request_clarification"] = (args, entry) =>
             {
-                var p = Payload<ClarificationPayload>(args);
+                var p = Payload<EscalationPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new ClarificationRequested { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Question = p.Question, Context = p.Context, CommentUrl = p.CommentUrl };
+                return new ClarificationRequested { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, CommentUrl = p.CommentUrl };
             },
             ["report_blocker"] = (args, entry) =>
             {
-                var p = Payload<BlockerPayload>(args);
+                var p = Payload<EscalationPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new BlockerReported { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, Description = p.Description, Cause = p.Cause, Options = p.Options, CommentUrl = p.CommentUrl };
+                return new BlockerReported { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, CommentUrl = p.CommentUrl };
             },
             ["request_decision"] = (args, entry) =>
             {
-                var p = Payload<DecisionPayload>(args);
+                var p = Payload<EscalationPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
                 return new ReviewDecisionRequested
                 {
@@ -146,17 +140,14 @@ public static class ToolEventAdapter
                     Repo = repo,
                     ItemNumber = item,
                     RunId = entry.RunId,
-                    Issue = p.Issue,
-                    Context = p.Context,
-                    Options = p.Options,
                     CommentUrl = p.CommentUrl,
                 };
             },
             ["report_env_issue"] = (args, entry) =>
             {
-                var p = Payload<EnvIssuePayload>(args);
+                var p = Payload<EscalationPayload>(args);
                 var (owner, repo, item) = Envelope(entry);
-                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, Description = p.Description, WhatIsNeeded = p.WhatIsNeeded, CommentUrl = p.CommentUrl };
+                return new EnvIssueReported { Owner = owner, Repo = repo, ItemNumber = item, RunId = entry.RunId, CommentUrl = p.CommentUrl };
             },
             ["report_progress"] = (args, entry) =>
             {
@@ -169,7 +160,6 @@ public static class ToolEventAdapter
                     ItemNumber = item,
                     RunId = entry.RunId,
                     Status = p.Status,
-                    Note = p.Note,
                 };
             },
             ["report_pr_creation"] = (args, entry) =>
