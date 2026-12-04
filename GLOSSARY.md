@@ -81,6 +81,12 @@ A set of text instructions (`SKILL.md`) the worker reads and applies when its cu
 work calls for it. A Skill is not an agent, process, or running activity.
 _Avoid_: stage, plugin
 
+**Agent package**:
+A Pi package the **azh-worker** profile declares, loaded into every session of it —
+extension code, **Skills**, and prompt templates. A version change is always an explicit,
+deliberate edit, never an automatic update.
+_Avoid_: plugin, extension list
+
 **Status label**:
 A label from a fixed vocabulary (`grilling`, `writing-spec`, `implementing`,
 `verifying`, `delivered`) that the Orchestrator puts on the Issue from
