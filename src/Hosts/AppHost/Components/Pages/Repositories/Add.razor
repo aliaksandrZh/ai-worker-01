@@ -1,0 +1,54 @@
+@page "/ui/repositories/add"
+@using PiAgent.AppHost.Repositories
+@inject RegisteredRepositoryDirectory Directory
+@inject NavigationManager Navigation
+
+<h2>Add a registered repository</h2>
+
+<EditForm method="post" FormName="AddRepository" model="Model!" OnValidSubmit="AddAsync">
+    <p>
+        <label>Owner <InputText @bind-Value="Model!.Owner" /></label>
+    </p>
+    <p>
+        <label>Name <InputText @bind-Value="Model!.Name" /></label>
+    </p>
+    <p>
+        <label>Default branch (empty = main) <InputText @bind-Value="Model!.DefaultBranch" /></label>
+    </p>
+    <p>
+        <label>Enabled <InputCheckbox @bind-Value="Model!.Enabled" /></label>
+    </p>
+    <button type="submit">Add</button>
+</EditForm>
+
+@if (error is not null)
+{
+    <p role="alert" class="error">@error</p>
+}
+
+@code {
+    [SupplyParameterFromForm] private AddRepositoryForm? Model { get; set; }
+
+    private string? error;
+
+    private sealed class AddRepositoryForm
+    {
+        public string Owner { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string? DefaultBranch { get; set; }
+        public bool Enabled { get; set; } = true;
+    }
+
+    protected override void OnInitialized() => Model ??= new AddRepositoryForm();
+
+    private async Task AddAsync()
+    {
+        var form = Model!;
+        var result = await Directory.AddAsync(
+            new RegisteredRepositoryDirectory.Entry(form.Owner, form.Name, form.DefaultBranch, form.Enabled));
+        if (result.Persisted)
+            Navigation.NavigateTo("/ui/repositories");
+        else
+            error = result.Error;
+    }
+}

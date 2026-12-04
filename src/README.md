@@ -23,10 +23,10 @@ node test suite on every pull request.
 | `Persistence/` | central EF Core model, PostgreSQL mapping, and versioned schema migrations |
 | `Events/` | the EventLog module: typed event vocabulary (`Events/`), `IEventLog` + Postgres adapter (SKIP LOCKED claim, per-stream order, visibility timeout, dead-letter + replay), in-memory adapter, consumer runner (`Delivery/`) |
 | `Orchestration/` | the Orchestrator — a pure event reactor: Workflow → Run state machines, command admission and wake rules, one active Run per Workflow, retry/cancel policy, publication routing; Postgres + in-memory state adapters |
-| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command` |
+| `GithubSync/` | the Poller — cursor-diff GitHub polling; command parsing at the edge (`start` / `stop` / `resume`; author permission travels in the payload); emits sync events + `user_command`; the working-set seam (registered repositories resolve from the DB per cycle, ADR-0010) |
 | `Publisher/` | the only GitHub write path: a consumer of `publish_*` events, key-once idempotent; rate-limit handling lives here, nowhere else |
 | `RunWorker/` | container provisioning + supervision: claims `run_scheduled`, writes the run tree (input.json pointers, secret binds), per-run tokens, the `POST /events` egress endpoint, the watchdog |
-| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) |
+| `Hosts/AppHost/` | the single executable wiring all consumers behind worker gates (`Workers:*:Enabled`) + the registered-repositories Blazor UI (`/ui/repositories`, ADR-0010) |
 | `Hosts/Migrator/` | one-shot executable that applies EF Core migrations before AppHost starts |
 | `tests/` | `Architecture.Tests` (module boundaries), `Events.Tests`, `RunWorker.Tests`, `Platform.Tests` |
 | `Dockerfile` | one multi-stage build for AppHost and Migrator (`--build-arg SERVICE=AppHost` or `Migrator`) |

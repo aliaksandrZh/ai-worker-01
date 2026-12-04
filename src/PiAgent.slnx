@@ -8,6 +8,7 @@
   <Project Path="Publisher/PiAgent.Publisher.csproj" />
   <Project Path="RunWorker/PiAgent.RunWorker.csproj" />
   <Project Path="Platform/PiAgent.Platform.csproj" />
+  <Project Path="tests/AppHost.Tests/PiAgent.AppHost.Tests.csproj" />
   <Project Path="tests/Events.Tests/PiAgent.Events.Tests.csproj" />
   <Project Path="tests/Architecture.Tests/PiAgent.Architecture.Tests.csproj" />
   <Project Path="tests/Platform.Tests/PiAgent.Platform.Tests.csproj" />

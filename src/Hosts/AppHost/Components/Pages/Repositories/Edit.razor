@@ -1,0 +1,79 @@
+@page "/ui/repositories/edit/{owner}/{name}"
+@using PiAgent.AppHost.Repositories
+@inject RegisteredRepositoryDirectory Directory
+@inject NavigationManager Navigation
+
+<h2>Edit @Owner/@Name</h2>
+
+<EditForm method="post" FormName="EditRepository" model="Model!" OnValidSubmit="UpdateAsync">
+    <p>
+        <label>Owner <InputText @bind-Value="Model!.Owner" /></label>
+    </p>
+    <p>
+        <label>Name <InputText @bind-Value="Model!.Name" /></label>
+    </p>
+    <p>
+        <label>Default branch (empty = main) <InputText @bind-Value="Model!.DefaultBranch" /></label>
+    </p>
+    <p>
+        <label>Enabled <InputCheckbox @bind-Value="Model!.Enabled" /></label>
+    </p>
+    <button type="submit">Save</button>
+</EditForm>
+
+@if (error is not null)
+{
+    <p role="alert" class="error">@error</p>
+}
+
+@code {
+    [Parameter] public string Owner { get; set; } = "";
+    [Parameter] public string Name { get; set; } = "";
+
+    [SupplyParameterFromForm] private EditRepositoryForm? Model { get; set; }
+
+    private string? error;
+
+    private sealed class EditRepositoryForm
+    {
+        public string Owner { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string? DefaultBranch { get; set; }
+        public bool Enabled { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // POST: the form binding already populated the model — never overwrite it;
+        // GET: prefill from the registered row
+        if (Model is not null)
+            return;
+
+        var entry = await Directory.FindAsync(Owner, Name);
+        if (entry is null)
+        {
+            error = $"{Owner}/{Name} is not registered";
+            return;
+        }
+
+        Model = new EditRepositoryForm
+        {
+            Owner = entry.Owner,
+            Name = entry.Name,
+            DefaultBranch = entry.DefaultBranch,
+            Enabled = entry.Enabled,
+        };
+    }
+
+    private async Task UpdateAsync()
+    {
+        var form = Model!;
+        var result = await Directory.UpdateAsync(
+            new RegisteredRepositoryDirectory.Entry(Owner, Name, null, Enabled: true),
+            new RegisteredRepositoryDirectory.Entry(form.Owner, form.Name, form.DefaultBranch, form.Enabled));
+        if (result.Persisted)
+            Navigation.NavigateTo("/ui/repositories");
+        else
+            error = result.Error;
+    }
+}

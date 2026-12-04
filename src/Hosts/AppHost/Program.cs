@@ -4,6 +4,7 @@ using PiAgent.Events.Postgres;
 using PiAgent.GithubSync;
 using PiAgent.Orchestration;
 using PiAgent.Persistence;
+using PiAgent.AppHost.Repositories;
 using PiAgent.RunWorker;
 using PiAgent.Publisher;
 using PiAgent.Platform.Http;
@@ -22,10 +23,12 @@ builder.Services.AddPublisher(builder.Configuration);
 builder.Services.AddGithubSync(builder.Configuration);
 
 builder.Services.AddRunWorker(builder.Configuration);
+builder.Services.AddRepositoriesUi(builder.Configuration);
 
 var app = builder.Build();
 app.MapPiEndpoints();
 app.MapRunWorker();
+app.MapRepositoriesUi();
 app.Run();
 
 
