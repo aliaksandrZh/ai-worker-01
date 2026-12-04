@@ -226,4 +226,20 @@ public sealed class PostgresOrchestrationState : IOrchestrationState
             runs.Add(MapRun(reader));
         return runs;
     }
+
+    public async Task<string?> FindDefaultBranchAsync(string owner, string repo, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        var connection = ((PgUnitOfWork)uow).Connection;
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT default_branch FROM orch_repository
+            WHERE lower(owner) = lower(@owner) AND lower(name) = lower(@name)
+            """,
+            connection, ((PgUnitOfWork)uow).Transaction);
+        cmd.Parameters.AddWithValue("owner", owner);
+        cmd.Parameters.AddWithValue("repo", repo);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) && !reader.IsDBNull(0) ? reader.GetString(0) : null;
+    }
 }

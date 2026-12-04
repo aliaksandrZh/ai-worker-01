@@ -11,6 +11,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<DeadLetterEntity> DeadLetters => Set<DeadLetterEntity>();
     public DbSet<RunContainerEntity> RunContainers => Set<RunContainerEntity>();
     public DbSet<PublishMarkerEntity> PublishMarkers => Set<PublishMarkerEntity>();
+    public DbSet<RepositoryEntity> Repositories => Set<RepositoryEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
 
@@ -154,6 +155,24 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasForeignKey(x => x.RunId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("fk_run_container_orch_run_run_id");
+        });
+
+        modelBuilder.Entity<RepositoryEntity>(entity =>
+        {
+            entity.ToTable("orch_repository");
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            entity.Property(x => x.Owner).HasColumnName("owner");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.DefaultBranch).HasColumnName("default_branch");
+            entity.Property(x => x.Enabled).HasColumnName("enabled");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasKey(x => x.Id).HasName("pk_orch_repository");
+            entity.Property(x => x.Owner).IsRequired();
+            entity.Property(x => x.Name).IsRequired();
+            entity.Property(x => x.Enabled).IsRequired().HasDefaultValue(true);
+            entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
+            entity.HasAlternateKey(x => new { x.Owner, x.Name })
+                .HasName("orch_repository_owner_name_key");
         });
 
         modelBuilder.Entity<PublishMarkerEntity>(entity =>

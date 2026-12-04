@@ -454,7 +454,8 @@ public sealed class Orchestrator(
             Command = string.IsNullOrWhiteSpace(text) ? command : text,
             Profile = Options.WorkerProfile,
             AgentBranch = resume ? workflow.AgentBranch : null,
-            DefaultBranch = DefaultBranchFor(workflow.Owner, workflow.Repo),
+            DefaultBranch = await state.FindDefaultBranchAsync(workflow.Owner, workflow.Repo, uow, ct)
+                ?? Options.DefaultBranchFallback,
             ReviewHeadSha = resume ? workflow.HeadSha : null,
         };
         // the globally unique pi session id (docs/run-session-id.md): generated here, persisted
@@ -520,11 +521,6 @@ public sealed class Orchestrator(
         Options.ProfileSecrets.TryGetValue(profile, out var names)
             ? names
             : [];
-
-    private string DefaultBranchFor(string owner, string repo) =>
-        Options.DefaultBranches.TryGetValue($"{owner}/{repo}", out var branch)
-            ? branch
-            : Options.DefaultBranchFallback;
 
     private bool ContinuesPreviousSession(string profile) =>
         Options.ProfileResumeSession.TryGetValue(profile, out var cont) && cont;
