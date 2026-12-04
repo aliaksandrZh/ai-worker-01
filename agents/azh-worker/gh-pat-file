@@ -1,0 +1,20 @@
+#!/bin/sh
+# gh credential wrapper: authenticates gh from the ONE host-managed mounted repo-scoped write
+# PAT (GIT_CLONE_TOKEN_FILE — the same baked path pointer the git credential helper reads). The
+# token is injected into THIS gh invocation only (GH_TOKEN for the exec'd child): it never
+# enters a remote URL, persisted git config, or a long-lived environment. Fails closed when the
+# file is absent or empty (same discipline as git-credential-pat-file). Repo/host context comes
+# from the run environment the Run Worker exports (GIT_CLONE_REPO = owner/repo), so a plain gh
+# call inside the container targets the Workflow's repository without interactive auth.
+# The upstream binary is /usr/bin/gh (the pinned .deb); this wrapper shadows it at
+# /usr/local/bin/gh.
+set -eu
+: "${GIT_CLONE_TOKEN_FILE:?GIT_CLONE_TOKEN_FILE is not set}"
+[ -f "${GIT_CLONE_TOKEN_FILE}" ] || { echo "gh: token file ${GIT_CLONE_TOKEN_FILE} is missing — cannot authenticate" >&2; exit 1; }
+token="$(tr -d '\r' < "${GIT_CLONE_TOKEN_FILE}" | head -n1)"
+[ -n "$token" ] || { echo "gh: ${GIT_CLONE_TOKEN_FILE} holds no token" >&2; exit 1; }
+export GH_TOKEN="$token"
+if [ -n "${GIT_CLONE_REPO:-}" ]; then
+  export GH_REPO="${GIT_CLONE_REPO}"
+fi
+exec /usr/bin/gh "$@"

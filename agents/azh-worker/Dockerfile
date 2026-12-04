@@ -18,11 +18,27 @@ ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 FROM ${DOTNET_SDK_IMAGE} AS dotnet
 
 FROM agent-runtime-base:latest
+# gh CLI: the worker's one GitHub API interface (it already holds the push carve-out credential).
+# Pinned upstream .deb from the official cli/cli release, checksum-verified at build — never a
+# curl|bash of an unversioned script. A new gh feature the worker needs = bump this ARG.
+ARG GH_VERSION=2.106.1
+ARG TARGETARCH
 # The .NET runtime dependencies (libicu/ICU data, libstdc++, zlib) the copied SDK needs on
 # bookworm-slim (libssl3/libgcc-s1/libc6 already ship in the base).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libicu72 libstdc++6 zlib1g \
     && rm -rf /var/lib/apt/lists/*
+
+# gh CLI from the pinned official release .deb (dpkg, no unversioned scripts), verified against
+# the checksums file published in the same release. TARGETARCH is set by the builder.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
+    && curl -fsSL -o /tmp/gh.checksums "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_checksums.txt" \
+    && grep "  gh_${GH_VERSION}_linux_${TARGETARCH}.deb" /tmp/gh.checksums | (cd /tmp && sha256sum -c -) \
+    && dpkg -i "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
+    && rm -f "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" /tmp/gh.checksums
 
 COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 ENV DOTNET_ROOT=/usr/share/dotnet \
@@ -33,6 +49,7 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
 COPY agent.json APPEND_SYSTEM.md settings.json models.json /opt/pi-agent/profile/
 COPY skills/ /opt/pi-agent/profile/skills/
 COPY git-credential-pat-file /usr/local/bin/git-credential-pat-file
+COPY gh-pat-file /usr/local/bin/gh
 RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       /opt/pi-agent/profile/agent.json \
       --bundle /opt/agent-runtime/mcp/server.mjs \
@@ -41,9 +58,11 @@ RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
       -o /opt/pi-agent/profile/mcp.json
 
 # The token-file path pointer is non-secret configuration only — the token VALUE stays in the
-# host-managed read-only secret file. The worker holds the repo-scoped WRITE PAT, and it is a
-# GIT-push credential only: the GitHub MCP server reads the same file for context reads, the
-# branch push goes through the credential helper (never a remote URL, never persisted config).
+# host-managed read-only secret file. The worker holds the repo-scoped WRITE PAT, and it serves
+# every GitHub write the worker performs: the branch push goes through the credential helper,
+# the gh CLI goes through the gh-pat-file wrapper (both read this file per call — never a
+# remote URL, never persisted config, never a long-lived env var), and the GitHub MCP server
+# reads the same file for its read-only context tools.
 # CC_COMPLETION_GUARD is deliberately NOT set: the worker's clarify/spec Runs settle without
 # a pushed branch — the coder-era delivery guard would reject their report_completion.
 ENV GIT_CLONE_TOKEN_FILE=/run/secrets/github-write-pat.txt
@@ -51,6 +70,6 @@ ENV GIT_CLONE_TOKEN_FILE=/run/secrets/github-write-pat.txt
 # uid 1000 (`node`) is the user the Run Worker chowns the per-Run mounts to. /opt/pi-agent/profile
 # is chowned to `node` — the FILES remain image-baked (nothing mounts over them), the ownership
 # only lets pi write its own state files (mcp.log et al.) inside the ephemeral container layer.
-RUN chmod +x /usr/local/bin/git-credential-pat-file \
+RUN chmod +x /usr/local/bin/git-credential-pat-file /usr/local/bin/gh \
     && chown -R node:node /opt/pi-agent/profile
 USER node
