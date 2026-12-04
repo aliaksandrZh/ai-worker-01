@@ -15,7 +15,6 @@
   ],
   "require_spec_approval": true,
   "system_prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",
-  "initial_prompt": "/opt/pi-agent/profile/INITIAL_PROMPT.md",
   "forward_progress_events": [],
   "resources": { "cpu": 2.0, "memory": "2GiB" }
 }

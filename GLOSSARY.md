@@ -127,6 +127,16 @@ _Avoid_: done marker, finish signal
 
 ### Agent channel
 
+**Task prompt**:
+The single message that opens a Run. Rendered from run-input pointers only — Issue,
+Command, agent/default branch, PR, review head; everything else the agent reads itself.
+_Avoid_: run input (that is the data, not the rendered prompt), task description
+
+**System prompt**:
+The profile's behavioral contract, stable across the session: the publication rule, the
+delivery loop, and the completion rule live here.
+_Avoid_: append system, boot prompt
+
 **Communication tool**:
 The worker's only channel to the Orchestrator and the User; each call produces exactly
 one Event that carries the payload. Publication to GitHub is never part of a
