@@ -83,11 +83,18 @@ _Avoid_: stage, plugin
 
 **Status label**:
 A label from a fixed vocabulary (`grilling`, `writing-spec`, `implementing`,
-`delivered`) that the Orchestrator puts on the Issue from `report_progress` calls —
-the User's signal that work is moving. The `awaiting-user` label overlays the current
+`verifying`, `delivered`) that the Orchestrator puts on the Issue from
+`report_progress` calls — the User's signal that work is moving. The `awaiting-user`
+label overlays the current
 status label whenever the Workflow is `waiting_for_human` (added on the park, removed
 on the release).
 _Avoid_: triage labels, board column
+
+**Grilled label**:
+A User-applied marker label (`grilled`) stating the Issue's requirements are already
+settled (typically after a local grilling session); its presence lets the worker skip
+the grilling stage. It is not a Status label; the control plane does not read it.
+_Avoid_: ready-for-agent (a triage label)
 
 **Spec-approval flag**:
 A profile setting interpreted by the worker itself: after posting the Spec, request

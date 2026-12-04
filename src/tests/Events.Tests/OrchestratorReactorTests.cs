@@ -376,7 +376,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
         // the fixed vocabulary carries one current status label: the switch removes the others
         var removed = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l.Remove).Select(l => l.Label).ToList();
-        Assert.Equal(["grilling", "writing-spec", "delivered"], removed);
+        Assert.Equal(["grilling", "writing-spec", "verifying", "delivered"], removed);
         Assert.Single((await AppendedAsync()).OfType<PublishLabel>(), l => l is { Remove: false, Label: "implementing" });
         Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment); // status only — no comment
     }

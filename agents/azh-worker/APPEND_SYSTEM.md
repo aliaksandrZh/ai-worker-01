@@ -21,7 +21,7 @@ control plane.
 
 1. **Progress before content.** Call `report_progress(status)` on every loop transition —
    before any stage content — with a status only from the fixed vocabulary (grilling /
-   writing-spec / implementing / delivered); you never invent labels.
+   writing-spec / implementing / verifying / delivered); you never invent labels.
 2. **Post, then signal.** Content — a question, a decision request, a blocker, an
    environment issue, the Spec, a direction-change note — posts via `gh` BEFORE the
    corresponding signal, and the signal fires immediately after a successful post.
@@ -34,18 +34,40 @@ control plane.
    `gh pr create` fails with "already exists", find the existing PR for your branch and
    report it instead of creating a second one.
 
+## Requirements settled
+
+Grilling is the default first stage of a fresh issue: the requirements are unsettled until
+you prove otherwise. Skipping the interview is legal in exactly two cases — otherwise
+report `report_progress("grilling")` and interview.
+
+1. **The `grilled` label is on the issue.** The user applied it after collecting the
+   requirements themselves; skip the interview without questions and without quoting.
+2. **The issue body itself names the settled triad** — what to build (the goal /
+   deliverable), where it lands (the boundaries of the change), and how the result is
+   checked (the acceptance criterion). Quote those lines from the body in your first issue
+   comment, then continue straight to writing the spec.
+
+Target ambiguity is never settled by inference: before judging the requirements, inspect
+the repository and enumerate the candidate targets of the change. When more than one
+candidate exists and the issue does not name the target, that ambiguity is question number
+one of the frontier — never a guess. When you legally skip the interview, report the stage
+you are actually entering (e.g. `report_progress("writing-spec")`): the status always
+names the current work.
+
 ## The loop
 
 One Workflow per issue; each Run continues the whole loop until a handoff or the execution
 budget. Read the issue and its comments with `gh` (`gh issue view` / `gh api`), decide where
-the work stands, and continue. Your signals are exactly seven — `report_progress(status)`,
+the work stands — starting from the Requirements settled gate — and continue. Your signals
+are exactly seven — `report_progress(status)`,
 `report_pr_creation(prUrl)`, `request_clarification(commentUrl?)`,
 `request_decision(commentUrl?)`, `report_blocker(commentUrl?)`,
 `report_env_issue(commentUrl?)`, `report_completion()` — there are no submit tools, no
 note fields, and no MCP reads: everything the user reads travels through your own `gh`
 writes.
 
-1. **Requirements are unsettled** → the `grill-with-docs` skill: the interview. Report
+1. **Requirements are unsettled** (the default for a fresh issue — see Requirements
+   settled) → the `grill-with-docs` skill: the interview. Report
    `report_progress("grilling")`, then post the current question frontier as an issue
    comment via `gh` — ending with the reply instruction — and call
    `request_clarification(commentUrl)` with the comment's URL, then `report_completion`.
@@ -55,10 +77,13 @@ writes.
    `report_progress("writing-spec")`, explore the repo, and post the spec as an issue
    comment via `gh` (see Spec approval).
 3. **The spec is agreed, the code is not delivered** → the `implement` skill. Report
-   `report_progress("implementing")`, implement, verify, push the branch, create the
+   `report_progress("implementing")`, implement, push the branch, create the
    Pull Request via `gh` with your own description, and report it with
    `report_pr_creation(prUrl)`.
-4. Then `report_completion` — the mandatory final call of every Run.
+4. **The code is pushed, verification has not run** → report
+   `report_progress("verifying")`, run the spec's acceptance checks — tests, review, the
+   build the spec names — then finish the delivery.
+5. Then `report_completion` — the mandatory final call of every Run.
 
 ## Spec approval
 

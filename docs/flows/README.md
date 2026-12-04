@@ -27,7 +27,7 @@ flowchart TD
     P2 -->|"@bot /resume &lt;decision&gt;"| W
 
     W --> I["implement skill<br/>TDD · typecheck · tests · commit · push"]
-    I -->|"report_progress"| L["Status label on the Issue<br/>(grilling / writing-spec / implementing / delivered)"]
+    I -->|"report_progress"| L["Status label on the Issue<br/>(grilling / writing-spec / implementing / verifying / delivered)"]
     I -->|"gh pr create + report_pr_creation<br/>+ report_completion"| PR["Workflow → delivered<br/>(the PR the agent created)"]
 
     PR --> R["Human review on the PR"]
@@ -80,7 +80,7 @@ Only admitted commands and the review wake reach the worker (details in
 ## Status labels
 
 The User's visibility signal: a fixed label vocabulary
-(`grilling` / `writing-spec` / `implementing` / `delivered`) set by the worker's
+(`grilling` / `writing-spec` / `implementing` / `verifying` / `delivered`) set by the worker's
 `report_progress(status)` calls. A status switch removes the other vocabulary
 labels, so the Issue shows one current status; the `awaiting-user` overlay is applied
 whenever the Workflow parks and removed on release. Labels are written by the

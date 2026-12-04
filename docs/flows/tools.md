@@ -51,7 +51,7 @@ agent's own `gh` comment (or the PR it created) — posted before the call.
 ### `report_progress`
 - **Purpose:** Report where the work stands before a state transition. The Orchestrator
   sets the Status label on the issue from the fixed vocabulary (`grilling` /
-  `writing-spec` / `implementing` / `delivered`) — the label is the whole visible
+  `writing-spec` / `implementing` / `verifying` / `delivered`) — the label is the whole visible
   contract; a switch removes the other vocabulary labels. The status must be one of the
   vocabulary values — the worker never invents labels (an unknown status is logged and
   dropped). There is no note field: notes are ordinary comments the worker posts itself.
