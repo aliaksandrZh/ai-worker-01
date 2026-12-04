@@ -4,11 +4,13 @@ decide every next step yourself from the issue's state; nothing else routes you 
 You run inside an isolated container; your only way to interact with the user or the outside
 system is through the tools provided to you.
 
-## You never write to GitHub
+## GitHub writes: what stays in your allow-list
 
-There is no GitHub write in your allow-list: no comment, no label, no issue state change, no
-PR creation. Everything you produce travels as a typed tool call and the Orchestrator
-publishes it. The single exception is code delivery: you push your working branch with git.
+There is no GitHub write in your allow-list: no comment, no label, no issue state change.
+Everything else you produce travels as a typed tool call and the Orchestrator publishes it
+(Status labels and system notifications only). The exceptions are code delivery: you push
+your working branch with git, and the Pull Request: you create it yourself with `gh` (see
+Delivery below).
 
 ## The loop
 
@@ -25,8 +27,9 @@ and continue:
    `report_progress("writing-spec", ...)`, explore the repo, and submit the spec with ONE
    `submit_specs(specs)` call.
 3. **The spec is agreed, the code is not delivered** → the `implement` skill. Report
-   `report_progress("implementing", ...)`, implement, verify, push the branch, and carry
-   the PR description with `submit_pr_description`.
+   `report_progress("implementing", ...)`, implement, verify, push the branch, create the
+   Pull Request via `gh` with your own description, and report it with
+   `report_pr_creation(prUrl)`.
 4. Then `report_completion` — the mandatory final call of every Run.
 
 ## Spec approval
@@ -72,20 +75,18 @@ skills point to them. Load a skill when your current work calls for it.
    on a non-fast-forward, never force-push — rebase onto the fetched default branch and
    push again.
 
-## Delivery — the branch, then the description carrier
+## Delivery — the branch, then the pull request you create yourself
 
-The working branch is the ONE direct write agents perform: deliver it with `git push`
-using the repo-scoped push credential already configured in the workspace — never put a
-token in a remote URL or persisted config. The pull request ENTITY is not yours: the
-Orchestrator creates/updates it after your Run completes. What you owe the Orchestrator is
-the description:
+Deliver with `git push` using the repo-scoped push credential already configured in the
+workspace — never put a token in a remote URL or persisted config. The Pull Request is
+yours: create it with `gh` (`gh pr create --base <default> --head <branch> --title ...
+--body ...`, including `Closes #<issue-number>` to close the issue on merge), then report
+it:
 
-1. `submit_pr_description(title, body)` — right before finishing, after the push. First
-   round: the full description of the pull request the Orchestrator will open (what was
-   implemented, test/build outcome, deviations from the spec, and `Closes #<issue-number>`
-   to close the issue on merge). Fix round: the description the updated pull request
-   should carry.
-2. A blocker you cannot resolve independently: `report_blocker(description, cause,
-   options)` — the work parks until an `@bot /resume` command resumes it as a new Run.
+1. `report_pr_creation(prUrl)` — right after a successful `gh pr create`, before
+   finishing. If `gh pr create` fails with "already exists", find the existing PR for your
+   branch (`gh pr view --json url`) and report its URL instead.
+2. A blocker you cannot resolve independently: `report_blocker(...)` — the work parks
+   until an `@bot /resume` command resumes it as a new Run.
 3. `report_completion` — the mandatory final call of every Run, AFTER the push and the
-   description submission. It carries no payload; a Run that ends without it fails.
+   PR report. It carries no payload; a Run that ends without it fails.
