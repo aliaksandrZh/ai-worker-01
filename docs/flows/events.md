@@ -8,7 +8,7 @@
 > state change, or the worker's tool call. Only three things wake the worker
 > (GLOSSARY "Command"): an admitted `user_command` and the Review wake — a
 > `review_added` on an idle Workflow. Everything else is state bookkeeping
-> (status pins, publication routing) or is ignored outright.
+> (status pins, label/notification routing) or is ignored outright.
 >
 > Every accepted event goes through the Orchestrator, and exactly one of: it schedules
 > a Run (`run_scheduled` — the only way a Run ever starts), it changes Workflow state
@@ -46,38 +46,37 @@ root item, else the repo.
 Every communication tool call inside a Run produces exactly one event — the tool call
 is the mechanism, the event is what the Orchestrator consumes (mapping in
 [tools.md](tools.md), transport in [../run-worker.md](../run-worker.md) route `tool`).
-Escalation events park the Workflow in `waiting_for_human`, stop the waiting Run, and
-notify the User; the `/resume` reply releases it.
+The events carry **no content payloads** (ADR-0008: the agent's own `gh` comment is the
+user-visible content): the escalation events carry only the optional comment URL, the
+progress event the status, the PR event the PR URL. `report_completion` is deliberately
+absent from the table — its observed call is the terminal completion callback (the
+settle mandate), rendered as `run_completed`/`run_failed`, not a payload event.
 
 | Event | Produced by tool | Effect |
 |---|---|---|
-| `specs_submitted` | `submit_specs` | publishes the Spec as an issue comment; with `require_spec_approval` on, the worker requests a decision before implementing (a profile setting — the Orchestrator does not enforce it) |
-| `clarification_requested` | `request_clarification` | `waiting_for_human` |
-| `blocker_reported` | `report_blocker` | `waiting_for_human` |
-| `review_decision_requested` | `request_decision` | `waiting_for_human` |
-| `env_issue_reported` | `report_env_issue` | `waiting_for_human` |
-| `progress_reported` | `report_progress` | sets the Status label from the fixed vocabulary (a switch removes the other vocabulary labels) and publishes the note (when present) as a short comment; unknown statuses are logged, never published |
-| `pr_description_submitted` | `submit_pr_description` | carries the PR title/body the Orchestrator publishes after the Run completes |
+| `clarification_requested` | `request_clarification` | `waiting_for_human` (the run is stopped); carries only the optional `commentUrl` — the agent's own posted comment, recorded with no consumer yet |
+| `blocker_reported` | `report_blocker` | `waiting_for_human`; optional `commentUrl` only |
+| `review_decision_requested` | `request_decision` | `waiting_for_human`; optional `commentUrl` only |
+| `env_issue_reported` | `report_env_issue` | `waiting_for_human`; optional `commentUrl` only |
+| `progress_reported` | `report_progress` | sets the Status label from the fixed vocabulary (a switch removes the other vocabulary labels — the self-heal backstop); unknown statuses are logged, never published |
+| `pr_reported` | `report_pr_creation` | records the PR number as the Workflow's head PR (the URL is validated structurally against the Workflow's repository); no status change — delivery happens when the Run that reported the PR completes |
 
 ## Publication events (Orchestrator → Publisher)
 
 The Orchestrator's output channel to the Publisher consumer
-([../publisher.md](../publisher.md)): one event per artifact, a deterministic idempotency
+([../publisher.md](../publisher.md)): one event per write, a deterministic idempotency
 key derived from Workflow and Run ids (no task ids anywhere — the Task entity is
-deleted), riding the root item's stream.
+deleted), riding the root item's stream. Two kinds only (ADR-0008): Status labels and
+system notifications.
 
 | Event | Covers |
 |---|---|
-| `publish_comment` | the Spec, progress notes, notifications — an issue/PR comment |
-| `publish_pr` | PR create (and later update against the published PR) |
-| `publish_label` | one Status label mutation (fixed vocabulary): add or remove |
+| `publish_comment` | system notifications — Orchestrator-authored comments (rejections, run failures with exhausted retries, incomplete-delivery parks) |
+| `publish_label` | one Status label mutation (fixed vocabulary + the `awaiting-user` overlay): add or remove |
 
-Two Publisher-emitted beats close the loop:
-
-| Event | Produced by | Effect |
-|---|---|---|
-| `pr_published` | Publisher, after a successful PR create | the Orchestrator records the real PR number and sets the Workflow `delivered` |
-| `publish_failed` | Publisher, when a PR publication dies permanently | the Workflow parks `waiting_for_human` — processing must never be terminal |
+The PR is no longer published (it is agent-direct, ADR-0008): `publish_pr`,
+`pr_published`, and `publish_failed` are gone — delivery keys on the Run's
+`pr_reported` report, consumed at run completion.
 
 The only label writes are Status labels from the fixed vocabulary plus the
 `awaiting-user` overlay (added on every park, removed on release); AI-scope trigger
@@ -96,15 +95,16 @@ free capacity, missing image, unavailable environment), the worker refuses and e
 | `run_scheduled` | Orchestrator, after admitting | the Run is queued; the payload carries the pointer-only `RunInput` (item, PR, command text, profile, branch/review pins, session id) and the profile's secret NAMES |
 | `run_processing` | run worker, on claiming | the agent Run starts |
 | `run_stop_requested` | Orchestrator, on the cancel path | the run worker stops the container (see [../run-worker.md](../run-worker.md)) |
-| `run_completed` | run worker, on a Run settled **with** `report_completion` | carries the Run's git facts (branch, commit) — the Orchestrator records them as Workflow pointers and publishes the PR; a late completion after a park delivers nothing |
+| `run_completed` | run worker, on a Run settled **with** `report_completion` | carries the Run's git facts (branch, commit) — the Orchestrator records them as Workflow pointers and delivers on the Run's `pr_reported` report (present → head PR + `delivered`; absent with git facts → park + notification); a late completion after a park delivers nothing |
 | `run_failed` | run worker — never started, settled **without** `report_completion`, crashed, or watchdog timeout | auto-retry as a new Run (fresh session) while the retry budget lasts, else `waiting_for_human` + user notification |
 | `run_cancelled` | run worker, on stopping for `run_stop_requested` | the Run is terminal |
 | `agent_callback` | the Bridge's `POST /events` egress (terminal + `tool` routes) | the raw ingest rows the Run Worker translates into the events above; heartbeats and progress pings are recorded but carry no state |
 
 ## Not events
 
-- **Publication** (Spec comment, PR creation) is an Orchestrator action, not an event
-  the Orchestrator consumes — see the publication rule in [tools.md](tools.md).
+- **The agent's content writes** (comments, the PR it creates) are the worker's own
+  `gh` acts (ADR-0008) — no event announces them; the Orchestrator consumes only the
+  seven tool events above. See the publication rule in [tools.md](tools.md).
 - **User-facing notifications** (failures, rejections, cancellations) are Orchestrator
   output, never input events.
 - **Issue edits, ordinary comments, label changes** — not in the vocabulary at all;

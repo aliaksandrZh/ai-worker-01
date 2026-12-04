@@ -3,21 +3,24 @@
 > The deterministic execution supervisor around the worker loop
 > ([flows/README.md](flows/README.md)): it consumes events, admits commands, keeps
 > exactly one active Run per Workflow, owns retries, timeouts and cancellation, and
-> publishes agent output to GitHub. It never decides the next development step — that
-> is the worker's job ([ADR-0007](adr/0007-one-worker-agent-per-issue-no-project-tracking.md)).
+> writes the control plane's two GitHub artifacts (Status labels, system notifications)
+> through the Publisher. It never decides the next development step — that
+> is the worker's job ([ADR-0007](adr/0007-one-worker-agent-per-issue-no-project-tracking.md));
+> since ADR-0008 the agent authors and publishes its own content via `gh`.
 > The current codebase (`src/Orchestration/Orchestrator.cs`) is the reference; reference
 > symbols are cited inline as `(ref: …)`.
 
 ## 1. Responsibility and invariants
 
-The Orchestrator is the only writer of orchestration state and the only publisher to
-GitHub. It owns:
+The Orchestrator is the only writer of orchestration state and the only writer of the
+control plane's GitHub artifacts (Status labels, system notifications). It owns:
 
 - command admission and authorization (minimum permission tier);
 - the Workflow → Run hierarchy and all its transitions — **one active Run per Workflow**;
 - the retry, timeout and cancellation policy;
-- publication routing: turning agent tool events into `publish_*` events for the
-  Publisher ([publisher.md](publisher.md));
+- delivery: recording the agent-reported head PR and flipping `delivered` on run
+  completion, plus label/notification routing to the Publisher
+  ([publisher.md](publisher.md));
 - wake rules: what schedules a Run and what never does.
 
 Invariants:
@@ -26,8 +29,10 @@ Invariants:
    while it is `scheduled` or `processing` (ref: `ActiveRunStatuses`, the admission
    gate in `HandleUserCommandAsync`); duplicates are refused with a notification, not
    dropped silently.
-2. **Agents never write to GitHub** — publication goes through the Orchestrator
-   (ADR-0001); the sole exception is the worker's branch push.
+2. **The control plane writes only Status labels and system notifications** — the
+   agent authors its own content via `gh` (ADR-0008, superseding ADR-0001's
+   orchestrated-only rule); the Publisher is the sole writer of the two remaining
+   kinds ([publisher.md](publisher.md)).
 3. **No Task entity** — Runs belong to the Workflow directly; the run's workflow
    foreign key replaces the task foreign key. "What happened on this Issue" is one
    query over the Workflow's Runs.
@@ -44,7 +49,7 @@ Every event from [flows/events.md](flows/events.md) goes through the same pipeli
 ```
 event → admission → one of: schedule (run_scheduled) · change Workflow state · ignore
       → run worker dispatch → run settles (report_completion or not)
-      → terminal transition (publish PR · retry · park)
+      → terminal transition (deliver on the reported PR · retry · park)
 ```
 
 - **Admission** decides *is this for us, now*: for commands — the author's permission
@@ -66,8 +71,8 @@ event → admission → one of: schedule (run_scheduled) · change Workflow stat
 Exactly one Workflow per Issue; it carries the status and owns at most one active Run.
 
 ```
-working ──► waiting_for_human   (escalation, decision, retry budget spent; overlay label applied)
-        ──► delivered           (pr_published: the PR is up)
+working ──► waiting_for_human   (escalation, incomplete delivery, retry budget spent; overlay label applied)
+        ──► delivered           (run completion with a reported PR: the agent's PR is up)
         ──► cancelled           (/stop; in-flight Run stopped, no retry)
         ──► closed              (item_closed; in-flight Run stopped)
 waiting_for_human ──► working   (/resume, or the review wake)
@@ -103,35 +108,46 @@ changes nothing — a parked Workflow is not resurrected by a Run it already gav
 | `pr_updated` | never wakes; pins the head sha |
 | `item_closed` | never wakes; closes the Workflow, stops in-flight Runs |
 | Run failed | auto-retry while failed+cancelled attempts since the last success ≤ `MaxRunRetries` (ref: `TerminalAttemptsSinceLastSuccess`); the retry is a **new Run with a fresh session**; past the budget → `waiting_for_human` + user notification (a missing agent image parks silently — the notification would be noise) |
-| PR publication failed permanently (`publish_failed`) | park `waiting_for_human` + notify: processing must never be terminal |
 
 The stage routing registry, the plan-approval admission gate, the approve/changes
 decision grammar, and the review/fixing round caps are deleted: the worker decides the
 process; the Orchestrator only guards execution (ADR-0007).
 
-## 5. Publication and notifications
+## 5. Delivery, labels and notifications
 
-- **Spec** (`specs_submitted`) → `publish_comment` on the issue (ref:
-  `HandleSpecsSubmittedAsync`).
+The agent authors and publishes its own content via `gh` (ADR-0008); the Orchestrator
+writes only the two kinds below through the Publisher ([publisher.md](publisher.md)).
+
 - **Progress** (`progress_reported`) → remove the other status-vocabulary labels, add
-  the reported one, and publish the note (when present) as a short comment; an unknown
-  status is logged and dropped, never published (ref: `HandleProgressReportedAsync`).
-- **PR** (`run_completed` with git facts + `pr_description_submitted`) →
-  `publish_pr` (create; the head is the branch the Run pushed, the base comes from the
-  repositories config). `pr_published` flips the Workflow to `delivered` and records
-  the real PR number; a Run that completes without git facts parks for a human
-  (ref: `HandleRunCompletedAsync`).
+  the reported one (the self-heal backstop: the issue always shows one current
+  status); an unknown status is logged and dropped, never published (ref:
+  `HandleProgressReportedAsync`). There is no note publication — notes are ordinary
+  comments the agent posts itself.
+- **PR report** (`pr_reported`) → validate the URL structurally against the
+  Workflow's owner/repo and record the PR number as the Workflow's head PR — the
+  pointer the Review wake and review-revision pinning consume; no status change
+  (ref: `HandlePrCreationReportedAsync`). A URL that does not match the Workflow's
+  repository is logged and dropped, never recorded.
+- **Delivery** (`run_completed`) → the Run's git facts are recorded as Workflow
+  pointers; the Run's `pr_reported` event decides the flip: a reported PR (parsed to
+  the same owner/repo) records the head PR and flips `delivered`; pushed commits with
+  no reported PR park `waiting_for_human` + system notification (incomplete delivery
+  must be visible); no git facts parks + notifies the same way. A late completion
+  after a park delivers nothing (ref: `HandleRunCompletedAsync`). The Orchestrator
+  never creates a PR.
 - **Escalations** (`clarification_requested`, `blocker_reported`,
   `review_decision_requested`, `env_issue_reported`) → park `waiting_for_human`
   (the `awaiting-user` overlay label goes on, keyed on the causation id so a
-  redelivery cannot re-publish it), request the Run's stop, notify the User with the
-  instruction to reply `@bot /resume` (ref: `HandleEscalationAsync`,
-  `ParkForHumanAsync`).
+  redelivery cannot re-publish it) and request the Run's stop. They publish
+  NOTHING: the agent's own `gh` comment is the user-visible question — the marker is
+  a pure park signal, its `commentUrl` is recorded on the event only (no consumer
+  yet) (ref: `HandleEscalationAsync`, `ParkForHumanAsync`).
 - **Overlay release**: `/resume` (and a review wake on a `waiting_for_human`
   Workflow) removes the overlay — the status label underneath shows again.
-- **Notifications** (rejections, failures, cancellations) are `publish_comment`
-  outputs; a notification is output, never an input event — the Orchestrator's own
-  comments can never wake a parked Workflow.
+- **Notifications** (rejections, run failures with exhausted retries,
+  incomplete-delivery parks) are `publish_comment` outputs; a notification is output,
+  never an input event — the Orchestrator's own comments can never wake a parked
+  Workflow.
 
 ## 6. Cancellation and closure
 
@@ -160,5 +176,5 @@ about module seams, not processes.
 |---|---|---|
 | **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
 | **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested`, emits terminal events; it owns container execution, sessions, and the run watchdog ([run-worker.md](run-worker.md)) |
-| **Publisher** | out | consumes `publish_*`, reports back `pr_published` / `publish_failed` ([publisher.md](publisher.md)) |
+| **Publisher** | out | consumes `publish_comment` / `publish_label` — Status labels and system notifications; no publication beats come back (ADR-0008) ([publisher.md](publisher.md)) |
 | **Config plane** | in | JSON (`system.json`, `repositories.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, default branches, profile secrets/session maps; desired configuration lives in files, never in the DB |
