@@ -960,6 +960,60 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal("sha214", delivered.HeadSha);
     }
 
+    /// <summary>
+    /// The stub profile scripts the T1 expand-phase signal end to end: the agent reports a
+    /// PR it created itself (report_pr_creation), the Orchestrator validates the URL
+    /// structurally against the workflow's repository and records the number as the head
+    /// PR — no status change, no publication on the report itself. The old path stays
+    /// intact: the completion still publishes the PR from the description payload and the
+    /// PrPublished beat remains the delivered flip (and the head source of truth).
+    /// </summary>
+    [Fact]
+    public async Task A_reported_pr_becomes_the_head_pr_while_the_publication_path_stays_intact()
+    {
+        const long itemNumber = 215;
+        var log = _host!.Services.GetRequiredService<IEventLog>();
+        var state = _host.Services.GetRequiredService<IOrchestrationState>();
+
+        var run = await StartRunAsync(itemNumber);
+
+        // the agent's direct PR creation, scripted: a foreign-repo report is dropped, the
+        // workflow's own PR is recorded
+        await log.AppendAsync(ToolCallback(run, "pr-report-foreign", "report_pr_creation",
+            new { prUrl = "https://github.com/other/repo/pull/77" }), CancellationToken.None);
+        await log.AppendAsync(ToolCallback(run, "pr-report-mine", "report_pr_creation",
+            new { prUrl = "https://github.com/workflow-tests/fixture/pull/215" }), CancellationToken.None);
+
+        var reported = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId!.Value),
+            value => value.Workflow.HeadPrNumber == 215,
+            "Orchestrator to record the reported PR as the workflow's head PR",
+            value => $"HeadPrNumber={value.Workflow.HeadPrNumber}");
+        Assert.Equal(WorkflowStatuses.Working, reported.Workflow.Status); // delivery unchanged
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishPr); // no publication on the report
+
+        // the old path stays intact: completion publishes the PR from the description payload
+        await log.AppendAsync(ToolCallback(run, "pr-report-description", "submit_pr_description",
+            new { title = "The PR title", body = "The PR body" }), CancellationToken.None);
+        await log.AppendAsync(
+            CompletedCallback(run, "pr-report-completed", "agent/215-slice", "sha215"),
+            CancellationToken.None);
+
+        var publishPr = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishPr>().SingleOrDefault(e => e.ItemNumber == itemNumber),
+            publish => publish is not null,
+            "Orchestrator to still publish the PR after run completion",
+            publish => $"PublishPr: {publish?.Title ?? "none"}");
+        Assert.Equal("The PR title", publishPr!.Title);
+
+        var delivered = await EventuallyAsync(
+            () => ReadStateAsync(state, run.RunId!.Value),
+            value => value.Workflow.Status == WorkflowStatuses.Delivered,
+            "the PrPublished beat to deliver the Workflow",
+            value => $"Workflow={value.Workflow.Status}");
+        Assert.Equal<long?>(456, delivered.Workflow.HeadPrNumber); // the published beat is the head source of truth
+    }
+
     [Fact]
     public async Task A_callback_with_a_mismatched_session_is_ignored_while_the_run_is_active()
     {

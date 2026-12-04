@@ -144,6 +144,46 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal(new ItemRef("o", "r", 1).Key, submitted.StreamKey);
     }
 
+    [Fact]
+    public async Task Report_pr_creation_maps_to_the_registered_PrCreationReported()
+    {
+        Assert.Contains(nameof(PrCreationReported), EventRegistry.Types.Keys); // in the dictionary
+
+        await RegisterRun();
+        await DeliverToolAsync("report_pr_creation",
+            """{"prUrl":"https://github.com/o/r/pull/41"}""");
+
+        var reported = Assert.Single((await _fx.AppendedAsync()).OfType<PrCreationReported>());
+        Assert.Equal("https://github.com/o/r/pull/41", reported.PrUrl);
+        Assert.Equal(new ItemRef("o", "r", 1).Key, reported.StreamKey); // the root item's stream, not Global
+        Assert.Equal(2, reported.WorkflowId);
+        Assert.Equal(7, reported.RunId);
+    }
+
+    [Fact]
+    public async Task Escalation_callbacks_carry_the_optional_comment_url()
+    {
+        await RegisterRun();
+        await DeliverToolAsync("report_env_issue",
+            """{"description":"docker down","whatIsNeeded":"restart","commentUrl":"https://github.com/o/r/issues/1#issuecomment-9"}""");
+
+        var reported = Assert.Single((await _fx.AppendedAsync()).OfType<EnvIssueReported>());
+        Assert.Equal("https://github.com/o/r/issues/1#issuecomment-9", reported.CommentUrl);
+        Assert.Equal("docker down", reported.Description); // the payload fields survive the expansion
+    }
+
+    [Fact]
+    public async Task An_escalation_without_a_comment_url_maps_to_a_null_one()
+    {
+        await RegisterRun();
+        await DeliverToolAsync("request_decision",
+            """{"issue":"i","context":"c","options":["fixes"]}""");
+
+        var requested = Assert.Single((await _fx.AppendedAsync()).OfType<ReviewDecisionRequested>());
+        Assert.Null(requested.CommentUrl);
+        Assert.Equal("c", requested.Context);
+    }
+
     [Theory]
     [InlineData("submit_specs",
         """{"specs":"## Implementation spec"}""", nameof(SpecsSubmitted))]
@@ -174,11 +214,11 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Map_covers_the_communication_carrier_of_the_trimmed_tool_catalog()
+    public void Map_covers_the_communication_carrier_of_the_expanded_tool_catalog()
     {
         // the contract: agents/_runtime/tools.json carrier "communication" — the trimmed worker
-        // loop's eight names (T3); seven ride the map, report_completion is the Bridge's settle
-        // mandate (terminal route)
+        // loop's names (T3) plus the T1 expand-phase additions; all but report_completion ride
+        // the map, report_completion is the Bridge's settle mandate (terminal route)
         var docPath = Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "..", "agents", "_runtime", "tools.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(docPath));
@@ -191,6 +231,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
             {
                 "submit_specs", "request_clarification", "report_blocker", "request_decision",
                 "report_env_issue", "report_progress", "submit_pr_description", "report_completion",
+                "report_pr_creation",
             }.ToHashSet(), documented);
         Assert.Equal(documented, ToolEventMapKeys().Append("report_completion").ToHashSet());
     }
@@ -202,6 +243,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
                  {
                      "submit_specs", "request_clarification", "report_blocker",
                      "request_decision", "report_env_issue", "report_progress", "submit_pr_description",
+                     "report_pr_creation",
                  })
         {
             Assert.True(ToolEventAdapter.IsCommunicationTool(name), name);

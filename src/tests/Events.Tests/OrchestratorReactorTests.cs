@@ -221,6 +221,72 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pr_creation_reported_records_the_head_pr_without_status_or_publication_change()
+    {
+        var workflow = await RunCommandAsync(Command());
+
+        await _orchestrator.HandlePrCreationReportedAsync(
+            new PrCreationReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, PrUrl = "https://github.com/o/r/pull/33" },
+            0, CancellationToken.None);
+
+        workflow = await WorkflowAsync(workflow.Id);
+        Assert.Equal(33, workflow.HeadPrNumber); // the same storage PrPublished feeds
+        Assert.Equal(WorkflowStatuses.Working, workflow.Status); // delivered still only on PrPublished
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishPr or PublishComment or PublishLabel);
+        Assert.Single((await AppendedAsync()).OfType<RunScheduled>()); // no run chained
+    }
+
+    [Fact]
+    public async Task A_pr_report_url_not_pointing_at_the_workflow_is_not_recorded()
+    {
+        var workflow = await RunCommandAsync(Command());
+
+        foreach (var prUrl in new[]
+                 {
+                     "https://github.com/other/repo/pull/33",
+                     "https://gitlab.com/o/r/pull/33",
+                     "https://github.com/o/r/issues/33",
+                     "not a url at all",
+                 })
+        {
+            await _orchestrator.HandlePrCreationReportedAsync(
+                new PrCreationReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, PrUrl = prUrl },
+                0, CancellationToken.None);
+        }
+
+        Assert.Null((await WorkflowAsync(workflow.Id)).HeadPrNumber);
+        Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishPr or PublishComment or PublishLabel);
+    }
+
+    [Fact]
+    public async Task Run_completion_publishes_as_before_after_a_pr_report_and_pr_published_still_settles_the_head()
+    {
+        var workflow = await RunCommandAsync(Command());
+        await _orchestrator.HandlePrCreationReportedAsync(
+            new PrCreationReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, PrUrl = "https://github.com/o/r/pull/33" },
+            0, CancellationToken.None);
+
+        // the old path stays intact: the completion publishes the PR from the description
+        // payload, the beat records the real number and flips delivered
+        await _log.AppendAsync(new PrDescriptionSubmitted
+        {
+            Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, RunId = 1, Title = "The title", Body = "The body",
+        }, CancellationToken.None);
+        await _orchestrator.HandleRunCompletedAsync(
+            new RunCompleted { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1, Branch = "ai/task-1", CommitSha = "c0ffee" }, 0, CancellationToken.None);
+
+        var publish = Assert.Single((await AppendedAsync()).OfType<PublishPr>());
+        Assert.Equal("The title", publish.Title);
+
+        await _orchestrator.HandlePrPublishedAsync(
+            new PrPublished { Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = 28 }, 0, CancellationToken.None);
+        workflow = await WorkflowAsync(workflow.Id);
+        Assert.Equal(WorkflowStatuses.Delivered, workflow.Status);
+        Assert.Equal(28, workflow.HeadPrNumber); // the published beat is the source of truth
+    }
+
+    [Fact]
     public async Task Pr_published_records_the_real_pr_number_on_the_workflow()
     {
         var workflow = await RunCommandAsync(Command());
