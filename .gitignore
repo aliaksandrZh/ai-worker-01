@@ -37,6 +37,10 @@ deploy/.env
 /*.log
 # pi-agent control plane — host-managed secrets (read-only sync PAT etc., decisions 50/54)
 /secrets/
+# the LLM-provider credential travels as a profile secret (secrets/auth.json on the host);
+# an in-tree copy next to the Dockerfile is operator-local — the tracked template is
+# agents/azh-worker/auth.example.json
+agents/azh-worker/auth.json
 
 # pi-agent control plane — host-run debugging (Rider): per-host env files carry secrets,
 # keep dev/env/*.env.example tracked
