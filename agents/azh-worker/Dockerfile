@@ -63,7 +63,8 @@ RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \
 # stay byte-identical. Bump the pin here and in settings.json together: a divergence just falls
 # back to the per-Run network install (pi warns, skips the package, keeps running).
 RUN PI_CODING_AGENT_DIR=/opt/pi-agent/profile PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 \
-    pi install npm:modern-web-guidance@1.0.3
+    pi install npm:modern-web-guidance@1.0.3 \
+    && pi install npm:pi-subagents@0.90.0
 
 # The token-file path pointer is non-secret configuration only — the token VALUE stays in the
 # host-managed read-only secret file. The worker holds the repo-scoped WRITE PAT, and it serves
