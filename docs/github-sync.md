@@ -60,4 +60,4 @@ Stream key: the root item when derivable, otherwise a repo-level stream.
 |---|---|
 | `Workers:Poller:Enabled` | run the sync on this instance (standard consumer gating) |
 | `PollInterval` | per stream-type polling cadence |
-| repositories | config plane (`repositories.json`: registered repositories + default branch per repo) |
+| repositories | the `orch_repository` table (registered repositories, managed through the AppHost's `/ui` — ADR-0010): resolved from the database at the top of every cycle, so UI changes apply without restart |

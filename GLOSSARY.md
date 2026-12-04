@@ -114,6 +114,16 @@ A profile setting interpreted by the worker itself: after posting the Spec, requ
 a User decision before implementing. The Orchestrator does not enforce it.
 _Avoid_: plan approval gate
 
+### Registered repositories
+
+**Registered repository**:
+One entry in the `orch_repository` table (owner, name, optional `default_branch` —
+fallback `main` — and the enabled flag), managed through the AppHost's `/ui` Blazor
+pages. Registered repositories are runtime-managed state, not configuration-plane
+JSON (ADR-0010): the sync resolves its working set from them at the top of every poll
+cycle and the Orchestrator resolves the PR-base branch from them when scheduling a Run.
+_Avoid_: supported repository, repo config, repositories.json
+
 ### Signals
 
 **Event**:
