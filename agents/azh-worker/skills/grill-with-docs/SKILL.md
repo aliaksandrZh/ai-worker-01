@@ -17,14 +17,15 @@ every resolved decision survive.
 
 ## The interview
 
-1. **Read the issue and its comments with `issue_read`.** Carry forward every confirmed
-   answer from earlier rounds; do not repeat resolved questions. Identify the problem, the
-   intended outcome, the constraints, and everything the issue leaves open.
+1. **Read the issue and its comments with `gh`** (`gh issue view`, `gh api`). Carry
+   forward every confirmed answer from earlier rounds; do not repeat resolved questions.
+   Identify the problem, the intended outcome, the constraints, and everything the issue
+   leaves open.
 2. **Map the design tree** and ask the frontier in rounds, exactly as the `grilling` skill
-   prescribes: every question whose prerequisites are settled goes into ONE
-   `request_clarification(question, context)` call — questions in `question`, the
-   established context and what each question settles in `context`. Number the questions and
-   give your recommended answer for each; word them so "yes" accepts the recommendation.
+   prescribes: every question whose prerequisites are settled goes into ONE round — post
+   the questions as an issue comment via `gh`, then call `request_clarification` with the
+   posted comment's URL. Number the questions and give your recommended answer for each;
+   word them so "yes" accepts the recommendation.
 3. **Find facts yourself.** Repository questions are yours: read the code at `/workspace`
    (read-only during the interview) before asking the user anything you could look up. The
    decisions are the user's: do not infer a decision from silence; an ambiguous answer keeps
@@ -35,7 +36,7 @@ every resolved decision survive.
 
 The interview is done when the frontier is empty: every branch visited, nothing silently
 assumed. Do not start the spec in the same Run that closes the interview — report
-`report_progress("writing-spec", ...)` and let the next Run (or the remainder of this one,
+`report_progress("writing-spec")` and let the next Run (or the remainder of this one,
 budget permitting) write the spec with the `to-spec` skill.
 
 ## The domain-modeling discipline

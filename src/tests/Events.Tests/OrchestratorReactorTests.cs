@@ -348,20 +348,21 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     // ---- progress reports → status labels (T2) --------------------------------------
 
     [Fact]
-    public async Task A_progress_report_sets_the_status_label_and_publishes_the_note()
+    public async Task A_progress_report_sets_the_status_label_and_nothing_else()
     {
         var workflow = await RunCommandAsync(Command());
 
         await _orchestrator.HandleProgressReportedAsync(
-            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing", Note = "pushing the branch" },
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing" },
             0, CancellationToken.None);
 
         var labels = (await AppendedAsync()).OfType<PublishLabel>().ToList();
         Assert.Contains(labels, l => l is { Remove: false, Label: "implementing" });
-        Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment { Body: "pushing the branch" });
         Assert.Equal(workflow.Id, labels.Single(l => l.Label == "implementing").WorkflowId);
         Assert.Equal(1, labels.Single(l => l.Label == "implementing").RunId);
+        // the label is the whole visible contract: no comment is relayed (T4 — the agent
+        // authors its own content via gh)
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
     }
 
     [Fact]
@@ -370,14 +371,14 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await RunCommandAsync(Command());
 
         await _orchestrator.HandleProgressReportedAsync(
-            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing", Note = null },
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "implementing" },
             0, CancellationToken.None);
 
         // the fixed vocabulary carries one current status label: the switch removes the others
         var removed = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l.Remove).Select(l => l.Label).ToList();
         Assert.Equal(["grilling", "writing-spec", "delivered"], removed);
         Assert.Single((await AppendedAsync()).OfType<PublishLabel>(), l => l is { Remove: false, Label: "implementing" });
-        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment); // no note → no comment
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment); // status only — no comment
     }
 
     [Fact]
@@ -387,13 +388,12 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var labelsBefore = (await AppendedAsync()).OfType<PublishLabel>().Count();
 
         await _orchestrator.HandleProgressReportedAsync(
-            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "frobnicating", Note = "look ma" },
+            new ProgressReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Status = "frobnicating" },
             0, CancellationToken.None);
 
-        // the agent never invents labels: the whole report (note included) is dropped
+        // the agent never invents labels: the whole report is dropped
         Assert.Equal(labelsBefore, (await AppendedAsync()).OfType<PublishLabel>().Count());
-        Assert.DoesNotContain(await AppendedAsync(), e =>
-            e is PublishComment { Body: "look ma" });
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
     }
 
     [Fact]
@@ -440,8 +440,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // next round parks again too — the issue must show awaiting-user again
         var workflow = await RunCommandAsync(Command());
         await _orchestrator.HandleEscalationAsync(
-            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Question = "which scope?", Context = null },
-            "clarification needed", causationId: 11, CancellationToken.None);
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1 },
+            causationId: 11, CancellationToken.None);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
         await SettleParkedRunAsync(1);
 
@@ -449,8 +449,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.Working, (await WorkflowAsync(workflow.Id)).Status);
 
         await _orchestrator.HandleEscalationAsync(
-            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 2, Question = "which shape?", Context = null },
-            "clarification needed", causationId: 12, CancellationToken.None);
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 2 },
+            causationId: 12, CancellationToken.None);
 
         var overlayAdds = (await AppendedAsync()).OfType<PublishLabel>().Where(l => l is { Remove: false, Label: "awaiting-user" }).ToList();
         Assert.Equal(2, overlayAdds.Count); // distinct park occurrences, each applied once
@@ -466,13 +466,16 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Contains(await AppendedAsync(), e => e is RunStopRequested);
         workflow = await WorkflowAsync(workflow.Id);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, workflow.Status);
+        // the escalation publishes nothing (T4): the agent's own gh comment is the
+        // user-visible content — the control plane only parks, labels, and stops
+        Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
     }
 
     private async Task EscalateAsync(long workflowId, long runId)
     {
         await _orchestrator.HandleEscalationAsync(
-            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = runId, Question = "which scope?", Context = null },
-            "clarification needed", 0, CancellationToken.None);
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = runId, CommentUrl = "https://github.com/o/r/issues/1#issuecomment-9" },
+            0, CancellationToken.None);
     }
 
     /// <summary>The Run Worker's response to the stop request: the parked Run settles cancelled.</summary>
@@ -599,8 +602,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
 
         await orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
@@ -622,15 +625,15 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
 
         await orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
         var second = (await AppendedAsync()).OfType<RunScheduled>().Last();
 
         await orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = second.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = second.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(second.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
@@ -651,8 +654,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
         var workflow = await WorkflowAsync(first.WorkflowId!.Value);
         await orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume"), 0, CancellationToken.None);
 
@@ -677,8 +680,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
 
         await orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = first.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(first.RunId!.Value);
         await orchestrator.HandleUserCommandAsync(Command("/resume", text: "the answer"), 0, CancellationToken.None);
 
@@ -712,8 +715,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         await _orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None); // round 2
         var round2 = (await AppendedAsync()).OfType<RunScheduled>().Last();
         await _orchestrator.HandleEscalationAsync(
-            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = round2.RunId, Description = "db missing", Cause = "blocked", Options = ["answer"] },
-            "blocked", 0, CancellationToken.None);
+            new BlockerReported { Owner = "o", Repo = "r", ItemNumber = 1, RunId = round2.RunId },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(round2.RunId!.Value);
         // new commits on the linked PR (the workflow's head PR) pin the revision the resumed run reviews
         await _orchestrator.HandlePrUpdatedAsync(new PrUpdated { Owner = "o", Repo = "r", PrNumber = 28, HeadSha = "cafe01" }, 0, CancellationToken.None);
@@ -846,8 +849,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         var workflow = await DeliverAsync(await RunCommandAsync(Command()));
         await _orchestrator.HandleEscalationAsync(
-            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1, Question = "which scope?", Context = null },
-            "clarification needed", 0, CancellationToken.None);
+            new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = 1 },
+            0, CancellationToken.None);
         await SettleParkedRunAsync(1);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
 

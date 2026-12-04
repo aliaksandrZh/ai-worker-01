@@ -2,9 +2,10 @@ namespace PiAgent.Events;
 
 /// <summary>events.md "Publication events (Orchestrator → Publisher)".</summary>
 
-/// <summary>A system notification comment on the issue (rejections, escalations, progress notes,
-/// incomplete-delivery parks) — the Orchestrator-authored content the Publisher still
-/// publishes; the agent's own comments travel no more (T3: PR publication removed).</summary>
+/// <summary>A system notification comment on the issue (rejections, run failures with exhausted
+/// retries, incomplete-delivery parks) — the Orchestrator-authored content the Publisher still
+/// publishes; the agent's own content (comments, the PR) travels no more (T3/T4: the agent
+/// authors it via gh; escalations park, they do not relay).</summary>
 public sealed record PublishComment : RepositoryEvent
 {
     public required long EntityNumber { get; init; }

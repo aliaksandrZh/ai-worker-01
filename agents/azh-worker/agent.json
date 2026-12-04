@@ -8,10 +8,7 @@
     "report_env_issue",
     "report_progress",
     "report_pr_creation",
-    "submit_specs",
-    "report_completion",
-    "issue_read",
-    "pull_request_read"
+    "report_completion"
   ],
   "require_spec_approval": true,
   "system_prompt": "/opt/pi-agent/profile/APPEND_SYSTEM.md",

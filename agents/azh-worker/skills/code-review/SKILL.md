@@ -25,8 +25,8 @@ non-empty; an empty diff is nothing to review.
 
 ### 2. Identify the spec source
 
-The published spec: read the issue and its comments with `issue_read` — the spec is the
-Orchestrator-published comment (`submit_specs` payload). No spec comment and no
+The published spec: read the issue and its comments with `gh` — the spec is the worker's
+own posted comment. No spec comment and no
 spec-carrying round in the session → the issue body and its clarification rounds are the
 requirements source; note in the report that the review ran against requirements, not a
 spec.

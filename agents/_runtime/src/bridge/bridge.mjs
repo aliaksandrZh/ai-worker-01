@@ -119,8 +119,9 @@ process.stdout.write(bootLine);                        // and the container stdo
 //   intersection with the communication vocabulary of agents/_runtime/tools.json (the carrier
 //   classification: what the tool IS): each observed completed, error-free call of a listed
 //   COMMUNICATION tool becomes exactly one `tool` route callback (docs/run-worker.md
-//   'Communication tool callbacks'). A listed context tool (github-mcp carrier) or an unknown
-//   name never routes. Missing/invalid manifest or registry → empty: no route-`tool` callbacks.
+//   'Communication tool callbacks'). A listed tool outside the vocabulary (there are no other
+//   carriers left, T4) or an unknown name never routes. Missing/invalid manifest or registry →
+//   empty: no route-`tool` callbacks.
 //   report_completion is terminal-only, never a `tool` callback.
 // - `initial_prompt` — the profile's boot-instructions file (sent as the head of the ONE task
 //   prompt); absent/empty/unreadable → the pointers-only prompt goes out unchanged.

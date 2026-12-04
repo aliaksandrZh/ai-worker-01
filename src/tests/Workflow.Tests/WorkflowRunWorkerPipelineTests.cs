@@ -171,35 +171,30 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             {
                 sessionId = runInput.SessionId,
                 eventId = "workflow-test-tool-call",
-                toolName = "submit_specs",
-                args = new { specs = "## The spec" },
+                toolName = "report_progress",
+                args = new { status = "implementing" },
             }),
         }, CancellationToken.None);
 
-        var publishedComments = await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishComment>().ToArray(),
-            events => events.Length == 1,
-            "OrchestratorAgent to process SpecsSubmitted",
-            events => $"PublishComment count: {events.Length}");
-        Assert.Equal("## The spec", Assert.Single(publishedComments).Body);
-        Assert.Equal($"specs:{runScheduled.WorkflowId}:{runScheduled.RunId}",
-            Assert.Single(publishedComments).IdempotencyKey);
+        var labels = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<PublishLabel>().ToArray(),
+            events => events.Any(l => l is { Remove: false, Label: "implementing" }),
+            "OrchestratorAgent to process ProgressReported",
+            events => $"PublishLabel count: {events.Length}");
+        Assert.Contains(labels, l =>
+            l is { Remove: false, Label: "implementing", WorkflowId: var w, RunId: var r }
+            && w == runScheduled.WorkflowId && r == runScheduled.RunId);
 
         await EventuallyAsync(
-            () => Task.FromResult(_github.Comments.Count),
-            count => count == 1,
-            "Publisher to publish the spec comment through the fake GitHub API",
-            count => $"GitHub comment calls: {count}");
+            () => Task.FromResult(_github.Labels.Count),
+            count => count >= 1,
+            "Publisher to write the status label through the fake GitHub API",
+            count => $"GitHub label calls: {count}");
 
-        // Re-appending the same publication intent must pass through the real Publisher
-        // consumer but must not repeat the external side effect (marker-key idempotency).
-        await log.AppendAsync(publishedComments[0], CancellationToken.None);
-        await EventuallyAsync(
-            ProcessedPublishCommentCountAsync,
-            count => count == 2,
-            "Publisher to acknowledge the duplicate publication event",
-            count => $"processed PublishComment count: {count}");
-        Assert.Single(_github.Comments);
+        // The communication signals are agent-authored content only (T4): no comment
+        // publication intent ever rides a tool event.
+        Assert.Empty(_github.Comments);
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishComment);
 
         await log.AppendAsync(new AgentCallback
         {
@@ -728,9 +723,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 toolName = "report_blocker",
                 args = new
                 {
-                    description = "The agent needs a human decision",
-                    cause = "The required environment is unavailable",
-                    options = new[] { "Restore the environment", "Change the approach" },
+                    commentUrl = "https://github.com/workflow-tests/fixture/issues/204#issuecomment-1",
                 },
             }),
         }, CancellationToken.None);
@@ -750,10 +743,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
         Assert.Single(_provisioner.StoppedContainers);
-        Assert.Contains(await _fx.AppendedAsync(),
-            e => e is PublishComment notification
-                && notification.EntityNumber == itemNumber
-                && notification.Body.Contains("blocked", StringComparison.Ordinal));
+        // the escalation publishes NOTHING (T4): the agent's own gh comment is the
+        // user-visible content — the control plane only parks and stops
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is PublishComment);
 
         await log.AppendAsync(Command(itemNumber, command: "/resume",
             commentId: itemNumber + 1000, text: "the answer"), CancellationToken.None);
@@ -823,7 +815,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal("agent-azh-worker:latest", Assert.Single(_provisioner.Plans).Image);
 
         await log.AppendAsync(ToolCallback(clarify, "worker-loop-clarify", "request_clarification",
-            new { question = "Q1: the delivery shape — the minimal slice?", context = "grilling round 1" }),
+            new { commentUrl = "https://github.com/workflow-tests/fixture/issues/214#issuecomment-1" }),
             CancellationToken.None);
 
         await EventuallyAsync(
@@ -854,18 +846,10 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         Assert.Equal(clarify.RunId, spec.Input.ResumeRunId); // the anchor is the session home
         await WaitForRunProcessingAsync(spec);
 
-        // the spec is published as a comment, then the approval gate requests a decision
-        await log.AppendAsync(ToolCallback(spec, "worker-loop-specs", "submit_specs",
-            new { specs = "## The spec" }), CancellationToken.None);
-        await EventuallyAsync(
-            async () => (await _fx.AppendedAsync()).OfType<PublishComment>()
-                .Count(e => e.IdempotencyKey.StartsWith("specs:", StringComparison.Ordinal)),
-            count => count == 1,
-            "Orchestrator to publish the spec comment",
-            count => $"spec PublishComment count: {count}");
+        // the spec comment is the agent's own gh write (fake-GitHub content — test setup);
+        // the decision gate is a pure park signal carrying the posted comment's URL
         await log.AppendAsync(ToolCallback(spec, "worker-loop-decision", "request_decision",
-            new { issue = "approve the spec", context = "the spec is published",
-                options = new[] { "approve", "revise" } }), CancellationToken.None);
+            new { commentUrl = "https://github.com/workflow-tests/fixture/issues/214#issuecomment-2" }), CancellationToken.None);
 
         await EventuallyAsync(
             () => ReadStateAsync(state, spec.RunId!.Value),

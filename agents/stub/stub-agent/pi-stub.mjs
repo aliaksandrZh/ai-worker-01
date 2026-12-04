@@ -54,7 +54,7 @@ const REPORT_BLOCKER = comm("report_blocker");
 const REPORT_COMPLETION = comm("report_completion");
 // an ordinary context MCP tool (NOT in the communication vocabulary — its calls stay on the
 // `events` route and never become `tool` route callbacks)
-const GITHUB_CONTEXT = "mcp__github__get_file_contents";
+const CONTEXT_READ = "mcp__reference__read_doc";
 
 const sessionFile = join(sessionDir, `${sessionId}.jsonl`);
 mkdirSync(sessionDir, { recursive: true });
@@ -132,33 +132,28 @@ function workerLoopRound() {
   } catch { /* fresh session file — round 1 */ }
   say(`azh-worker stub: round ${round + 1}.`);
   if (round === 0) {
-    // the requirements interview: one grilling round, then the handoff
-    toolCall(REPORT_PROGRESS, { status: "grilling", note: "starting the requirements interview" },
-      { progress: true });
+    // the requirements interview: one grilling round, then the handoff — the question comment
+    // itself is the stub's stand-in for the agent's gh write; the marker carries its URL
+    toolCall(REPORT_PROGRESS, { status: "grilling" }, { progress: true });
     toolCall(comm("request_clarification"), {
-      question: "Q1: the issue leaves the delivery shape open — is the minimal slice intended?",
-      context: "grilling round 1 (stub): the design tree has one open frontier question",
+      commentUrl: `https://github.com/stub/fake/issues/1#issuecomment-${round + 1}`,
     });
     return;
   }
   if (round === 1) {
-    toolCall(REPORT_PROGRESS, { status: "writing-spec", note: "publishing the spec" }, { progress: true });
-    toolCall(comm("submit_specs"), {
-      specs: "## Scope Recap\n\nThe stub worker loop's spec, built from the resumed session.\n",
-    });
+    toolCall(REPORT_PROGRESS, { status: "writing-spec" }, { progress: true });
     if (specApproval) {
-      // the spec-approval gate: park on the decision request — the next /resume implements
+      // the spec-approval gate: park on the decision request — the next /resume implements.
+      // The spec comment is the stub's stand-in for the agent's gh write.
       toolCall(comm("request_decision"), {
-        issue: "approve the spec before implementation",
-        context: "the spec was published as an issue comment; implementation is next",
-        options: ["approve — implement as specified", "revise — reply with the changes"],
+        commentUrl: "https://github.com/stub/fake/issues/1#issuecomment-2",
       });
       return;
     }
   } else {
     say("the decision arrived (stub): implementing.");
   }
-  toolCall(REPORT_PROGRESS, { status: "implementing", note: "pushing the branch" }, { progress: true });
+  toolCall(REPORT_PROGRESS, { status: "implementing" }, { progress: true });
   // the delivery signal (T3): the stub's stand-in for `gh pr create` — the PR the agent
   // created itself, its URL derived from the run's GIT_CLONE_REPO pointer (absent outside
   // the run environment, e.g. the Bridge's own tests, → no report)
@@ -213,31 +208,23 @@ function answerPrompt() {
     // the shared tail below settles the run
     workerLoopRound();
   } else {
-    say("Analyzing the received prompt and publishing the result (stub).");
+    say("Analyzing the received prompt and working the result (stub).");
     // the ordinary tool work: never a `tool` route callback — only the communication vocabulary is
     toolCall("bash", { command: "git status --short" });
-    toolCall(GITHUB_CONTEXT, { path: "README.md" });
+    toolCall(CONTEXT_READ, { path: "README.md" });
     if (behavior === "bad_payload") {
       // the bad_payload lever: an invalid report_progress payload — the tool errors, the end is
       // isError:true and must produce NO `tool` route event; the corrected retry does
       toolCall(REPORT_PROGRESS, { note: "ship it" }, { isError: true }); // invalid: no status
-      toolCall(REPORT_PROGRESS, {
-        status: "implementing",
-        note: "pushing the branch",
-      }, { progress: true });
+      toolCall(REPORT_PROGRESS, { status: "implementing" }, { progress: true });
     } else {
-      toolCall(REPORT_PROGRESS, {
-        status: "implementing",
-        note: "pushing the branch",
-      }, { progress: true });
+      toolCall(REPORT_PROGRESS, { status: "implementing" }, { progress: true });
     }
     if (behavior === "escalate") {
-      // the escalate lever: the work hit a blocker the agent cannot resolve — report_blocker
-      // hands the User the cause and the options; the run still ends with report_completion
+      // the escalate lever: the work hit a blocker the agent cannot resolve — the blocker
+      // comment is the stub's stand-in for the agent's gh write; the marker parks the flow
       toolCall(REPORT_BLOCKER, {
-        description: "the spool delivery blocks the run",
-        cause: "the app host is unreachable",
-        options: ["retry later", "restart the app host"],
+        commentUrl: "https://github.com/stub/fake/issues/1#issuecomment-3",
       });
     } else if (behavior !== "no_completion") {
       // the delivery signal (T3): the stub's stand-in for `gh pr create` — the PR the agent

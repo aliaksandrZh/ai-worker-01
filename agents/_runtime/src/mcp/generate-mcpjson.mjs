@@ -2,10 +2,8 @@
 /**
  * CLI: read an agent.json manifest and emit the pi mcp.json.
  *   node src/generate-mcpjson.mjs <agent.json> [-o mcp.json]
- *       [--bundle <path>] [--manifest-arg <path>] [--github-command <cmd>]
- *       [--github-token-file <path>]
- * Default output is stdout (image build passes -o); the token-file default is the azh-worker's
- * write PAT — other profile image builds pass their own PAT path (ticket 08).
+ *       [--bundle <path>] [--manifest-arg <path>]
+ * Default output is stdout (image build passes -o).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { generateMcpJson } from "./mcpjson.mjs";
@@ -17,7 +15,7 @@ function fail(message) {
 
 const argv = process.argv.slice(2);
 const manifestPath = argv.find((a) => !a.startsWith("-"));
-if (!manifestPath) fail("usage: generate-mcpjson.mjs <agent.json> [-o mcp.json] [--bundle p] [--manifest-arg p] [--github-command c] [--github-token-file p]");
+if (!manifestPath) fail("usage: generate-mcpjson.mjs <agent.json> [-o mcp.json] [--bundle p] [--manifest-arg p]");
 
 const opt = (flag) => {
   const i = argv.indexOf(flag);
@@ -36,8 +34,6 @@ try {
   json = generateMcpJson(manifest, {
     bundle: opt("--bundle"),
     manifestArg: opt("--manifest-arg"),
-    githubCommand: opt("--github-command"),
-    tokenFile: opt("--github-token-file"),
   });
 } catch (e) {
   fail(e.message);
