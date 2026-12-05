@@ -1,5 +1,6 @@
 using System.Net;
 using PiAgent.Events;
+using PiAgent.Tests.Postgres;
 using PiAgent.Publisher;
 using PiAgent.Publisher.Github;
 using Xunit;
@@ -84,7 +85,7 @@ public sealed class RestGithubWriteApiTests
 
     private static PublishLabel Label(bool remove) => new()
     {
-        Owner = "o", Repo = "r", EntityNumber = 27, WorkflowId = new Guid("00000000-0000-0000-0000-000000000001"), RunId = 1,
+        Owner = "o", Repo = "r", EntityNumber = 27, WorkflowId = TestWorkflowIds.For(1), RunId = 1,
         IdempotencyKey = "label:1:1:add:implementing", Label = "implementing", Remove = remove,
     };
 

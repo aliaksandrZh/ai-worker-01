@@ -48,10 +48,16 @@ Considered options:
   destroyed on close/cancel; orphans reaped at worker startup against the registry), and
   pooled reuse would leak state between Runs and agents.
 
-Consequences: a **Workflow GUID** joins the model (Orchestrator-generated, a column on
-`orch_workflow`) and keys the VM's name — extending ADR-0009's GUID-keyed provisioning to
-two levels (VM by Workflow GUID, containers by Run GUID); the numeric workflow id remains
-an ordering key only. Two schema additions follow (the GUID column; registry fields for
-the VM name and daemon port). Incus becomes a dev-machine dependency, and VM startup cost
-is amortized over the Workflow's lifetime. The VM holds no authoritative state — run tree,
-session and secrets are host mounts — so any drift is repaired by re-provisioning.
+Consequences: a **Workflow GUID** joins the model and keys the VM's name — extending
+ADR-0009's GUID-keyed provisioning to two levels (VM by Workflow GUID, containers by Run
+GUID). _Amended (owner decision, at implementation of ticket #81):_ there is no separate
+GUID column — the Workflow's id IS the GUID: `orch_workflow.id` is an Orchestrator-
+generated uuid (no identity sequence), and every event carries it in its `WorkflowId`
+correlation column, so consumers read the Workflow's identity through the events they
+already consume. The earlier wording (a GUID column beside a numeric id that remains an
+ordering key) is superseded; the initial baseline was amended accordingly (dev database
+recreated — ADR-0004's persistence amendment, no data migration). Registry fields for
+the VM name and daemon port are still to come with the VM provisioning itself. Incus
+becomes a dev-machine dependency, and VM startup cost is amortized over the Workflow's
+lifetime. The VM holds no authoritative state — run tree, session and secrets are host
+mounts — so any drift is repaired by re-provisioning.

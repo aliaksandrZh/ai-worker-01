@@ -104,9 +104,9 @@ The Workflow above the Run carries its identity in the same event: the `run_sche
 uuid id of the workflow row (ADR-0010), shared by every run of the Workflow. The worker
 reads it through the event it already consumes; no new read path. (The run input has no
 separate Workflow field — the owning Workflow's identity is the event's correlation
-metadata.) The
-review base is deliberately
-absent: the pinned-review entry derives it locally
+metadata.)
+
+The review base is deliberately absent: the pinned-review entry derives it locally
 (`merge-base(head, origin/<DefaultBranch>)`) — the Orchestrator keeps zero GitHub
 knowledge. The worker exports the entry-facing subset as container env
 (`GIT_CLONE_REPO`, `GIT_CLONE_BRANCH`, `GIT_DEFAULT_BRANCH`, `REVIEW_HEAD_SHA`,

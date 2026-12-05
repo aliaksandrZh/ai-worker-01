@@ -104,14 +104,14 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
             new RunFailed
             {
                 Owner = "o", Repo = "r", ItemNumber = 1,
-                WorkflowId = new Guid("00000000-0000-0000-0000-000000000999"), Cause = "unknown workflow",
+                WorkflowId = TestWorkflowIds.For(999), Cause = "unknown workflow",
             },
             CancellationToken.None));
         await Assert.ThrowsAsync<PostgresException>(() => _store.AppendAsync(
             new RunFailed
             {
                 Owner = "o", Repo = "r", ItemNumber = 1,
-                WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"), RunId = 999, Cause = "unknown run",
+                WorkflowId = TestWorkflowIds.Two, RunId = 999, Cause = "unknown run",
             },
             CancellationToken.None));
     }
@@ -123,7 +123,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"), RunId = 7, Cause = "permanent",
+            WorkflowId = TestWorkflowIds.Two, RunId = 7, Cause = "permanent",
         }, CancellationToken.None);
 
         await using (var eventParent = _fx.DataSource.CreateCommand("DELETE FROM orch_run WHERE id = 7"))
@@ -168,7 +168,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"), RunId = 7, Cause = "boom",
+            WorkflowId = TestWorkflowIds.Two, RunId = 7, Cause = "boom",
         }, CancellationToken.None);
 
         await using (var payloadCommand = _fx.DataSource.CreateCommand("SELECT payload::text FROM events WHERE id = @id"))
@@ -181,7 +181,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
 
         var claimed = await _store.ClaimAsync([nameof(RunFailed)], 10, TimeSpan.FromMinutes(1), CancellationToken.None);
         var original = Assert.IsType<RunFailed>(Assert.Single(claimed).Event);
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), original.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, original.WorkflowId);
         Assert.Equal(7, original.RunId);
         await _store.FailAsync(id, "boom", 1, CancellationToken.None);
 
@@ -196,10 +196,10 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync());
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), reader.GetGuid(0));
+        Assert.Equal(TestWorkflowIds.Two, reader.GetGuid(0));
         Assert.Equal(7, reader.GetInt64(1));
         var replayedEvent = Assert.IsType<RunFailed>(replayed.Event);
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), replayedEvent.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, replayedEvent.WorkflowId);
         Assert.Equal(7, replayedEvent.RunId);
     }
 
@@ -211,7 +211,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var id = await _store.AppendAsync(new RunFailed
         {
             Owner = "o", Repo = "r", ItemNumber = 1,
-            WorkflowId = new Guid("00000000-0000-0000-0000-000000000012"), RunId = 17, Cause = "permanent",
+            WorkflowId = TestWorkflowIds.For(12), RunId = 17, Cause = "permanent",
         }, CancellationToken.None);
 
         await _store.PoisonAsync(id, "permanent", CancellationToken.None);
@@ -223,7 +223,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync());
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000012"), reader.GetGuid(0));
+        Assert.Equal(TestWorkflowIds.For(12), reader.GetGuid(0));
         Assert.Equal(17, reader.GetInt64(1));
     }
 
@@ -235,7 +235,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         // the event carries what it knows at creation (like StreamKey) — the columns follow
         var rootId = await _store.AppendAsync(new RunScheduled
         {
-            RunId = 7, WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"),
+            RunId = 7, WorkflowId = TestWorkflowIds.Two,
             Input = new RunInput
             {
                 Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null, Command = "/start",
@@ -249,7 +249,7 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         var childId = await _store.AppendAsync(new PublishComment
         {
             Owner = "o", Repo = "r", EntityNumber = 1,
-            IdempotencyKey = "correlation-test", Body = "b", WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"),
+            IdempotencyKey = "correlation-test", Body = "b", WorkflowId = TestWorkflowIds.Two,
         }, tx, CancellationToken.None);
         await tx.CommitAsync(CancellationToken.None);
 
@@ -259,12 +259,12 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
         await using var reader = await cmd.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync()); // run_scheduled: ids from the payload itself
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), reader.GetGuid(0));
+        Assert.Equal(TestWorkflowIds.Two, reader.GetGuid(0));
         Assert.Equal(7, reader.GetInt64(1));
         Assert.True(reader.IsDBNull(2)); // a root appended outside a transaction has no cause
 
         Assert.True(await reader.ReadAsync()); // publish_comment: workflow from the event
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), reader.GetGuid(0));
+        Assert.Equal(TestWorkflowIds.Two, reader.GetGuid(0));
         Assert.True(reader.IsDBNull(1));
         Assert.Equal(99, reader.GetInt64(2)); // causation from the transaction
     }

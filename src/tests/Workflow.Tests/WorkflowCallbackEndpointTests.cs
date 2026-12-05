@@ -147,7 +147,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
 
         var callback = Assert.Single((await _fx.AppendedAsync()).OfType<AgentCallback>());
         Assert.Equal(RunId, callback.RunId);
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), callback.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, callback.WorkflowId);
         Assert.Equal("tool", callback.Route);
         Assert.Equal("bridge-tool-call-1", callback.EventId);
         Assert.Contains("report_progress", callback.Body);

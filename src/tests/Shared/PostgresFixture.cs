@@ -71,8 +71,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             """))
         {
             // the Workflow's id IS its GUID (ADR-0010): a deterministic test GUID per row
-            workflow.Parameters.AddWithValue("id",
-                new Guid("00000000-0000-0000-0000-" + workflowId.ToString("000000000000")));
+            workflow.Parameters.AddWithValue("id", TestWorkflowIds.For(workflowId));
             workflow.Parameters.AddWithValue("number", workflowId);
             await workflow.ExecuteNonQueryAsync(ct);
         }
@@ -83,8 +82,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             ON CONFLICT (id) DO NOTHING
             """);
         run.Parameters.AddWithValue("id", runId);
-        run.Parameters.AddWithValue("workflow",
-            new Guid("00000000-0000-0000-0000-" + workflowId.ToString("000000000000")));
+        run.Parameters.AddWithValue("workflow", TestWorkflowIds.For(workflowId));
         await run.ExecuteNonQueryAsync(ct);
     }
 

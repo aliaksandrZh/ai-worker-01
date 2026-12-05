@@ -73,7 +73,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
         await RunContainerSchema.SeedRunAsync(_fx, runId,
             input: System.Text.Json.JsonSerializer.Serialize(input,
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"), Input = input, Secrets = null },
+        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = TestWorkflowIds.Two, Input = input, Secrets = null },
             attempt: 1, causationId: 0, CancellationToken.None);
     }
 
@@ -99,7 +99,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("without a terminal callback", failed.Cause);
-        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), failed.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, failed.WorkflowId);
         Assert.Equal(7, failed.RunId);
         Assert.Empty(await _store.LoadUnfinishedAsync());
     }
