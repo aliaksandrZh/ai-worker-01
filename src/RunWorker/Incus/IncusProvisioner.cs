@@ -14,9 +14,9 @@ public sealed class IncusOptions
     public string SocketPath { get; set; } = "/var/lib/incus/unix.socket";
 }
 
-/// <summary>Incus failure — the Runtime API surfaces it as a 502 (transient: retried by the dispatcher).
-/// Failure semantics mirror the Docker provisioning client: 404 = the VM is gone (idempotent paths),
-/// socket/daemon failures and unexpected statuses throw — desired state is preserved and the caller retries.</summary>
+/// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
+/// provisioning client: 404 = the VM is gone (idempotent paths), socket/daemon failures and
+/// unexpected statuses throw — desired state is preserved and the caller retries.</summary>
 public sealed class IncusProvisioningException(string message) : Exception(message);
 
 /// <summary>Observed VM snapshot; `gone` when Incus reports no such instance.</summary>
@@ -55,8 +55,10 @@ public interface IVmProvisioner
     Task<bool> StopAsync(string vm, CancellationToken cancellationToken);
     /// <summary>`incus delete`; true on deleted/already-gone — idempotent.</summary>
     Task<bool> DeleteAsync(string vm, CancellationToken cancellationToken);
-    /// <summary>Attaches one device (proxy or disk) to an existing VM's definition (PATCH);
-    /// gone or outage throws — the caller owns the failure path.</summary>
+    /// <summary>Attaches one device (proxy or disk) to an existing VM's definition (PATCH;
+    /// a same-name attach replaces a drifted device). Device removal is deferred — the VM
+    /// holds no authoritative state, so repairs re-provision instead of detaching.
+    /// Gone or outage throws — the caller owns the failure path.</summary>
     Task AttachDeviceAsync(string vm, VmDevice device, CancellationToken cancellationToken);
     /// <summary>Observed VM state; `gone` when Incus reports no such instance; throws on outage.</summary>
     Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken);
