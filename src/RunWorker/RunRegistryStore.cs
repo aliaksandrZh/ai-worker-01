@@ -108,7 +108,7 @@ public sealed class RunRegistryStore
     {
         var input = JsonSerializer.Deserialize<RunInput>(r.GetString(2), JsonOptions)!;
         return new RunEntry(
-            r.GetInt64(0), r.GetInt64(1), input,
+            r.GetInt64(0), r.GetGuid(1), input,
             // the container handle: the stored docker id addresses inspect/stop robustly
             // (the derived name would also work, the id is the stronger fact we hold)
             ContainerName: r.GetString(3),

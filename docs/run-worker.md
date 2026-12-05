@@ -97,9 +97,16 @@ provisioning by it — the run tree directory `run-<guid>`, the container
 terminal, tool and heartbeat eventIds). Numeric run ids remain the Event Log's
 ordering/settling keys and the registry's key; they name nothing on disk. Pre-guid rows
 fall back to the legacy `run-<numeric>` naming, and pre-guid run trees left on disk after
-deploying this change are unreachable garbage — the operator cleans them manually. The
-review base is deliberately
-absent: the pinned-review entry derives it locally
+deploying this change are unreachable garbage — the operator cleans them manually.
+
+The Workflow above the Run carries its identity in the same event: the `run_scheduled`
+`WorkflowId` correlation column IS the **Workflow GUID** — the Orchestrator-generated
+uuid id of the workflow row (ADR-0010), shared by every run of the Workflow. The worker
+reads it through the event it already consumes; no new read path. (The run input has no
+separate Workflow field — the owning Workflow's identity is the event's correlation
+metadata.)
+
+The review base is deliberately absent: the pinned-review entry derives it locally
 (`merge-base(head, origin/<DefaultBranch>)`) — the Orchestrator keeps zero GitHub
 knowledge. The worker exports the entry-facing subset as container env
 (`GIT_CLONE_REPO`, `GIT_CLONE_BRANCH`, `GIT_DEFAULT_BRANCH`, `REVIEW_HEAD_SHA`,

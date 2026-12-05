@@ -48,7 +48,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
     // reads go through a real unit of work; the handlers have already committed,
     // so an uncommitted (rolled-back) read transaction sees everything
-    private async Task<WorkflowRow> WorkflowAsync(long workflowId)
+    private async Task<WorkflowRow> WorkflowAsync(Guid workflowId)
     {
         await using var uow = await _state.Factory.BeginAsync(null, CancellationToken.None);
         return await _state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);
@@ -60,7 +60,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         return await _state.GetRunAsync(runId, uow, CancellationToken.None);
     }
 
-    private async Task<RunRow?> ActiveRunAsync(long workflowId)
+    private async Task<RunRow?> ActiveRunAsync(Guid workflowId)
     {
         await using var uow = await _state.Factory.BeginAsync(null, CancellationToken.None);
         return await _state.GetActiveRunAsync(workflowId, uow, CancellationToken.None);
@@ -290,6 +290,19 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_fresh_workflows_id_is_a_guid_its_first_run_carries_it()
+    {
+        // the Workflow's identity IS a GUID (ADR-0010): the Orchestrator generates it at
+        // workflow creation; the run_scheduled event carries it in its WorkflowId
+        // correlation column — the Run Worker's existing read path, no new one
+        var workflow = await RunCommandAsync(Command());
+
+        Assert.NotEqual(Guid.Empty, workflow.Id);
+        var scheduled = Assert.Single((await AppendedAsync()).OfType<RunScheduled>());
+        Assert.Equal(workflow.Id, scheduled.WorkflowId);
+    }
+
+    [Fact]
     public async Task A_retry_starts_a_fresh_session()
     {
         var workflow = await RunCommandAsync(Command());
@@ -304,6 +317,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // and spool identity must never be the failed run's
         Assert.NotEqual(first.Input.RunGuid, retry.Input.RunGuid);
         Assert.Null(retry.Input.ResumeRunGuid);
+        // the retry is a new Run row on the SAME Workflow: the Run GUID rotates, the
+        // Workflow's GUID identity must not (ADR-0010)
+        Assert.Equal(first.WorkflowId, retry.WorkflowId);
     }
 
     [Fact]
@@ -475,7 +491,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
     }
 
-    private async Task EscalateAsync(long workflowId, long runId)
+    private async Task EscalateAsync(Guid workflowId, long runId)
     {
         await _orchestrator.HandleEscalationAsync(
             new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = runId, CommentUrl = "https://github.com/o/r/issues/1#issuecomment-9" },
@@ -648,6 +664,8 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // name is inherited unchanged — the mount stays fixed on the anchor's tree
         Assert.Equal(first.Input.RunGuid, third.Input.ResumeRunGuid);
         Assert.NotEqual(first.Input.RunGuid, third.Input.RunGuid);
+        // every hop is a new Run row on the SAME Workflow: the Workflow's GUID is shared
+        Assert.Equal(first.WorkflowId, third.WorkflowId);
     }
 
     [Fact]

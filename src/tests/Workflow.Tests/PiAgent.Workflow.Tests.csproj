@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\PostgresFixture.cs" Link="PostgresFixture.cs" />
+    <Compile Include="..\Shared\TestWorkflowIds.cs" Link="TestWorkflowIds.cs" />
   </ItemGroup>
 
   <ItemGroup>

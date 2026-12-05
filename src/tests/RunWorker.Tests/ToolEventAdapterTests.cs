@@ -50,7 +50,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
     }
 
     private static RunEntry Entry() => new(
-        RunId: 7, WorkflowId: 2,
+        RunId: 7, WorkflowId: TestWorkflowIds.Two,
         Input: new RunInput
         {
             Owner = "o",
@@ -96,7 +96,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         var reported = Assert.Single((await _fx.AppendedAsync()).OfType<ProgressReported>());
         Assert.Equal("implementing", reported.Status); // status only — the note field died (T4)
         Assert.Equal(new ItemRef("o", "r", 1).Key, reported.StreamKey);
-        Assert.Equal(2, reported.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, reported.WorkflowId);
         Assert.Equal(7, reported.RunId);
     }
 
@@ -112,7 +112,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         var reported = Assert.Single((await _fx.AppendedAsync()).OfType<PrCreationReported>());
         Assert.Equal("https://github.com/o/r/pull/41", reported.PrUrl);
         Assert.Equal(new ItemRef("o", "r", 1).Key, reported.StreamKey); // the root item's stream, not Global
-        Assert.Equal(2, reported.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, reported.WorkflowId);
         Assert.Equal(7, reported.RunId);
     }
 
@@ -159,8 +159,7 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         Assert.Equal(expectedEventType, evt.GetType().Name);
         Assert.Equal(new ItemRef("o", "r", 1).Key, evt.StreamKey);
         var root = Assert.IsAssignableFrom<RootEvent>(evt);
-        Assert.Equal(2, root.WorkflowId);
-        Assert.Equal(2, root.WorkflowId);
+        Assert.Equal(TestWorkflowIds.Two, root.WorkflowId);
         Assert.Equal(7, root.RunId);
     }
 

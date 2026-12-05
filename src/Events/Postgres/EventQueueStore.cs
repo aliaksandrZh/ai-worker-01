@@ -170,7 +170,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             var evt = EventRegistry.Deserialize(
                 reader.GetString(2),
                 payload,
-                reader.IsDBNull(5) ? null : reader.GetInt64(5),
+                reader.IsDBNull(5) ? null : reader.GetGuid(5),
                 reader.IsDBNull(6) ? null : reader.GetInt64(6));
             claimed.Add(new ClaimedEvent(reader.GetInt64(0), evt, reader.GetInt32(4)));
         }
@@ -266,7 +266,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
             if (EventRegistry.Deserialize(
                     reader.GetString(0),
                     reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                    reader.IsDBNull(2) ? null : reader.GetGuid(2),
                     reader.IsDBNull(3) ? null : reader.GetInt64(3)) is T typed)
                 events.Add(typed);
         }

@@ -2,7 +2,9 @@ namespace PiAgent.Persistence.Entities;
 
 public sealed class WorkflowEntity
 {
-    public long Id { get; set; }
+    /// <summary>The Workflow GUID (ADR-0010): the Orchestrator generates it at creation.
+    /// </summary>
+    public Guid Id { get; set; }
     public required string Owner { get; set; }
     public required string Repo { get; set; }
     public long ItemNumber { get; set; }

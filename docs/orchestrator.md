@@ -172,6 +172,14 @@ every fresh run row — retry and resume alike — carries a globally unique `Ru
 all provisioning (run tree, container, spool eventIds) keys on it; the numeric run id
 stays the Event Log's ordering key only.
 
+The Workflow above the Runs has the same-shaped identity ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)):
+its id IS the **Workflow GUID** — the uuid the Orchestrator generates at workflow
+creation (`GetOrCreateWorkflowAsync`; on a conflict the existing row is returned, so
+retries and resumes share it). Every event the Orchestrator appends carries the GUID in
+its `WorkflowId` correlation column, so the worker and the publishers see the Workflow's
+identity through the events they already consume. A database reset's new numeric-id era
+therefore cannot remap Workflow-keyed provisioning onto a previous era's leftovers.
+
 ## 8. Boundaries
 
 All consumers (GithubSync, Orchestration, Run Worker, Publisher) are in-process

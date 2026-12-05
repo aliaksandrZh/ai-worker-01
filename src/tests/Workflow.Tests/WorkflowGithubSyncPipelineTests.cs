@@ -268,7 +268,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal(WorkflowStatuses.WaitingForHuman, finalWorkflow.Status);
     }
 
-    private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, long workflowId)
+    private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, Guid workflowId)
     {
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         return await state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);

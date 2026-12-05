@@ -8,7 +8,9 @@ namespace PiAgent.Orchestration.State;
 /// and no stage routing: the worker decides every next step itself.
 /// </summary>
 public sealed record WorkflowRow(
-    long Id,
+    /// <summary>The Workflow GUID (ADR-0010): the Orchestrator generates it at workflow
+    /// creation — the Workflow's primary identity, shared by every run and event.</summary>
+    Guid Id,
     string Owner,
     string Repo,
     long ItemNumber,
@@ -20,7 +22,7 @@ public sealed record WorkflowRow(
     public ItemRef Item => new(Owner, Repo, ItemNumber);
 }
 
-public sealed record RunRow(long Id, long WorkflowId, string Status, RunInput Input);
+public sealed record RunRow(long Id, Guid WorkflowId, string Status, RunInput Input);
 
 /// <summary>
 /// Workflow statuses (docs/flows events.md): working (a Run is active),

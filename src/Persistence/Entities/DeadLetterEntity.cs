@@ -9,6 +9,6 @@ public sealed class DeadLetterEntity
     public int Attempts { get; set; }
     public string? LastError { get; set; }
     public DateTime DeadAt { get; set; }
-    public long? WorkflowId { get; set; }
+    public Guid? WorkflowId { get; set; }
     public long? RunId { get; set; }
 }

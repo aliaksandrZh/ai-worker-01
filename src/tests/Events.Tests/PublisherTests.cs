@@ -146,7 +146,7 @@ public sealed class PublisherTests : IAsyncLifetime
             Owner = "o",
             Repo = "r",
             EntityNumber = 1,
-            WorkflowId = 2,
+            WorkflowId = TestWorkflowIds.Two,
             RunId = 7,
             IdempotencyKey = "label:2:7:add:implementing",
             Label = "implementing",
