@@ -25,6 +25,12 @@ database reset (a new numeric-id era) can never remap provisioning onto a previo
 leftovers. The numeric run id remains the Event Log's ordering key only.
 _Avoid_: run id (for provisioning), era id
 
+**Workflow GUID**:
+The Orchestrator-generated globally unique identity of a **Workflow** (ADR-0010,
+extending ADR-0009's GUID-keyed provisioning). It keys the **Incus VM**'s identity;
+Run-level provisioning stays keyed by the **Run GUID**.
+_Avoid_: workflow id (for provisioning), issue number (for provisioning)
+
 **Run lifecycle**:
 The state machine every Run passes through — scheduled, processing, succeeded, failed,
 cancelled — where each transition is an event the Orchestrator reacts to.
@@ -45,6 +51,16 @@ A worker's act of transferring control to the User (clarification, decision, blo
 the Run settles, the Workflow enters `waiting_for_human`, the reply starts a new Run
 with the same persisted session.
 _Avoid_: pause, parking
+
+### Provisioning
+
+**Incus VM**:
+The Incus virtual machine the **Run Worker** provisions per **Workflow**: it hosts that
+workflow's Docker world — the agent container and the project containers the agent
+creates — behind its own Docker daemon, isolated from the host daemon and from other
+Workflows. Its lifecycle follows the **Workflow status** (stopped when a Run settles,
+started on resume, destroyed when the Workflow closes).
+_Avoid_: guest, Incus Container, DinD
 
 ### Commands
 
