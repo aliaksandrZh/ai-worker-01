@@ -11,3 +11,7 @@ The five canonical triage roles, each label string equal to its role name. See `
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+### Git flow
+
+Main -> Feature Branch -> Pull Request
