@@ -163,3 +163,6 @@ POST /events        (Bridge → app host)
 | `Workers:RunWorker:Enabled` | run the worker on this instance (standard consumer gating) |
 | `RunTimeout` | watchdog ceiling per Run |
 | `StopGracePeriod` | how long a stop waits before the container is killed |
+| `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
+| `Incus:SocketPath` | Incus REST API unix socket (incus mode) |
+| `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
