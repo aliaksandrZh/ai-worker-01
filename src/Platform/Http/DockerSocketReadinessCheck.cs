@@ -62,14 +62,17 @@ public static class DockerRegistrationExtensions
 /// check, Build Worker engine client, Host Monitor observer) — one connect callback, no duplication.</summary>
 public static class SocketHttpClient
 {
-    public static HttpClient Create(IOptions<DockerOptions> options, int connectTimeoutSeconds = 5)
+    public static HttpClient Create(IOptions<DockerOptions> options, int connectTimeoutSeconds = 5) =>
+        Create(options.Value.SocketPath, connectTimeoutSeconds);
+
+    public static HttpClient Create(string socketPath, int connectTimeoutSeconds = 5)
     {
         var handler = new SocketsHttpHandler
         {
             ConnectCallback = async (_, token) =>
             {
                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.IP);
-                await socket.ConnectAsync(new UnixDomainSocketEndPoint(options.Value.SocketPath), token);
+                await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), token);
                 return new NetworkStream(socket, ownsSocket: true);
             },
             ConnectTimeout = TimeSpan.FromSeconds(connectTimeoutSeconds),
