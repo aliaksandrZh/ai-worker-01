@@ -8,6 +8,7 @@ using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Docker;
+using PiAgent.RunWorker.Incus;
 
 namespace PiAgent.RunWorker;
 
@@ -21,7 +22,15 @@ public static class RunWorkerServiceCollectionExtensions
     {
         services.AddOptions<RunWorkerOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
         services.AddDockerSocket(configuration);
+        services.AddOptions<IncusOptions>().Bind(configuration.GetSection(IncusOptions.SectionName));
         services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
+        // ADR-0010: incus mode is opt-in; direct (the default) keeps today's readiness set
+        // unchanged. In incus mode the app host's readiness set gains the Incus gate — daemon
+        // reachable, base VM image present — so misconfiguration fails fast, not mid-Run.
+        var provisionMode = configuration.GetValue(
+            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}", ProvisionMode.Direct);
+        if (provisionMode == ProvisionMode.Incus)
+            services.AddSingleton<IReadinessCheck, IncusReadinessCheck>();
         // the durable run registry; requires AddEventLog on the host (shares its connection)
         services.AddSingleton<RunRegistryStore>();
 

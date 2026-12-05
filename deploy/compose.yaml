@@ -71,6 +71,10 @@ services:
       RunWorker__StubSpecApproval: ${RUN_WORKER_STUB_SPEC_APPROVAL:-false}
       # Agent profile images are built at deploy time (task build-agents): base + agent-<profile>:latest
       RunWorker__ImageTag: latest
+      # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct:
+      # RunWorker__ProvisionMode: incus
+      # Incus__SocketPath: /var/lib/incus/unix.socket
+      # Incus__BaseImageFingerprint: <sha256 fingerprint of the manually built base VM image>
     volumes:
       # The Run Worker provisions agent containers — the Docker socket, read-write.
       - /var/run/docker.sock:/var/run/docker.sock

@@ -2,6 +2,15 @@ using PiAgent.Events;
 
 namespace PiAgent.RunWorker;
 
+/// <summary>The provisioning posture (ADR-0010): `direct` uses the host Docker daemon —
+/// the default, keeping CI and stub runs unchanged; `incus` provisions one VM per Workflow,
+/// gated by the Incus readiness check.</summary>
+public enum ProvisionMode
+{
+    Direct,
+    Incus,
+}
+
 /// <summary>Run Worker configuration (docs/run-worker.md knobs + provisioning posture).</summary>
 public sealed class RunWorkerOptions
 {
@@ -63,6 +72,10 @@ public sealed class RunWorkerOptions
 
     /// <summary>The uid agent containers run as — the per-Run tree's writable dirs are chowned to it.</summary>
     public long ContainerUserId { get; set; } = 1000;
+
+    /// <summary>`direct` (default) or `incus` — Incus mode is opt-in per dev machine and adds
+    /// the Incus readiness gate to the app host's readiness set.</summary>
+    public ProvisionMode ProvisionMode { get; set; } = ProvisionMode.Direct;
 }
 
 /// <summary>In-flight Run state for the worker (recovered lazily by container labels).</summary>

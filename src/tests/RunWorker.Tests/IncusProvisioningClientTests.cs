@@ -1,8 +1,8 @@
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using PiAgent.RunWorker.Incus;
+using static PiAgent.RunWorker.Tests.IncusResponses;
 using Xunit;
 
 namespace PiAgent.RunWorker.Tests;
@@ -17,54 +17,6 @@ public sealed class IncusProvisioningClientTests
 {
     private static IncusProvisioningClient Client(FakeIncusHandler handler) =>
         new(new HttpClient(handler), NullLogger<IncusProvisioningClient>.Instance);
-
-    private static HttpResponseMessage Json(HttpStatusCode status, string json)
-    {
-        var message = new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-        return message;
-    }
-
-    private static HttpResponseMessage SyncEnvelope(string metadataJson) => Json(HttpStatusCode.OK,
-        $$"""{"type":"sync","status":"Success","status_code":200,"metadata":{{metadataJson}}}""");
-
-    private static HttpResponseMessage AsyncOperation(string operationUrl) => Json(HttpStatusCode.Accepted,
-        $$"""{"type":"async","status":"OK","status_code":100,"operation":"{{operationUrl}}"}""");
-
-    private static HttpResponseMessage OperationWait(string status, string err = "") => SyncEnvelope(
-        $$"""{"status":"{{status}}","status_code":{{(status == "Success" ? 200 : 400)}},"err":"{{err}}"}""");
-
-    private static HttpResponseMessage InstanceState(string state) => SyncEnvelope(
-        $$"""{"status":"{{state}}","status_code":{{(state == "Running" ? 103 : 102)}}}""");
-
-    /// <summary>A request snapshot: HttpClient disposes request content after sending, so the
-    /// body is captured eagerly, inside the handler.</summary>
-    private sealed record RecordedRequest(HttpMethod Method, string PathAndQuery, string Body);
-
-    /// <summary>A fake Incus daemon: requests are routed through predicates in registration
-    /// order; an unrouted request fails the test loudly instead of faking a response.</summary>
-    private sealed class FakeIncusHandler : HttpMessageHandler
-    {
-        public List<RecordedRequest> Requests { get; } = new();
-        private readonly List<Func<HttpRequestMessage, HttpResponseMessage?>> _routes = [];
-
-        public FakeIncusHandler Route(Func<HttpRequestMessage, HttpResponseMessage?> route)
-        {
-            _routes.Add(route);
-            return this;
-        }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(new RecordedRequest(
-                request.Method,
-                request.RequestUri!.PathAndQuery,
-                request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
-            var response = _routes.Select(route => route(request)).FirstOrDefault(matched => matched is not null);
-            if (response is null)
-                throw new InvalidOperationException($"unrouted request: {request.Method} {request.RequestUri}");
-            return response;
-        }
-    }
 
     [Fact]
     public async Task GetVmState_maps_200_to_the_incus_status()

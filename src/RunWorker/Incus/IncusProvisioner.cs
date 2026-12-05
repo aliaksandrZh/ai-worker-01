@@ -10,8 +10,14 @@ namespace PiAgent.RunWorker.Incus;
 /// <summary>Incus configuration (ADR-0010: the daemon is a dev-machine dependency).</summary>
 public sealed class IncusOptions
 {
+    public const string SectionName = "Incus";
+
     /// <summary>Incus REST API unix socket.</summary>
     public string SocketPath { get; set; } = "/var/lib/incus/unix.socket";
+
+    /// <summary>The base VM image (Ubuntu with Docker preinstalled), version-pinned — built
+    /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).</summary>
+    public string BaseImageFingerprint { get; set; } = "";
 }
 
 /// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
