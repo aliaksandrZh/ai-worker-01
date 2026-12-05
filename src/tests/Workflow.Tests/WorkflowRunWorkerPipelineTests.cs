@@ -160,6 +160,12 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             "Orchestrator to observe RunProcessing",
             value => $"Run={value.Run.Status}, Workflow={value.Workflow.Status}");
 
+        // the Workflow's GUID id rides the run_scheduled event the worker already
+        // consumes (ADR-0010): it matches the workflow row the Orchestrator created —
+        // no new read path
+        Assert.NotEqual(Guid.Empty, current.Workflow.Id);
+        Assert.Equal(current.Workflow.Id, runScheduled.WorkflowId);
+
         // Simulate the callback row produced by the Bridge. The event then traverses
         // the real Run Worker consumer and the real OrchestratorAgent consumer.
         await log.AppendAsync(new AgentCallback
@@ -1106,7 +1112,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         return (workflow, run);
     }
 
-    private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, long workflowId)
+    private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, Guid workflowId)
     {
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
         return await state.GetWorkflowAsync(workflowId, uow, CancellationToken.None);

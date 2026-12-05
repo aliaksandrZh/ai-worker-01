@@ -38,7 +38,7 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
     }
 
     private static RunEntry Entry(long runId = 7, string token = "tok-7") => new(
-        RunId: runId, WorkflowId: 2,
+        RunId: runId, WorkflowId: new Guid("00000000-0000-0000-0000-000000000002"),
         Input: new RunInput
         {
             Owner = "o",

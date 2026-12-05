@@ -68,7 +68,7 @@ public sealed class RunWorkerOptions
 /// <summary>In-flight Run state for the worker (recovered lazily by container labels).</summary>
 public sealed record RunEntry(
     long RunId,
-    long WorkflowId,
+    Guid WorkflowId,
     RunInput Input,
     string ContainerName,
     string Token,

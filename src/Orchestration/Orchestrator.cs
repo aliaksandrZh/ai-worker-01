@@ -290,11 +290,11 @@ public sealed class Orchestrator(
                 {
                     if (label == evt.Status) continue;
                     await LabelAsync(evt.Owner, evt.Repo, evt.ItemNumber, workflow.Id, evt.RunId,
-                        $"label:{workflow.Id}:{evt.RunId}:remove:{label}", label, remove: true, uow, ct);
+                        $"label:{workflow.Id:N}:{evt.RunId}:remove:{label}", label, remove: true, uow, ct);
                 }
 
                 await LabelAsync(evt.Owner, evt.Repo, evt.ItemNumber, workflow.Id, evt.RunId,
-                    $"label:{workflow.Id}:{evt.RunId}:add:{evt.Status}", evt.Status, remove: false, uow, ct);
+                    $"label:{workflow.Id:N}:{evt.RunId}:add:{evt.Status}", evt.Status, remove: false, uow, ct);
             }
         }
 
@@ -510,7 +510,7 @@ public sealed class Orchestrator(
             // the release from waiting_for_human removes the awaiting-user overlay: the
             // status label the handoff overlaid shows again (T2)
             await LabelAsync(workflow.Owner, workflow.Repo, workflow.ItemNumber, workflow.Id, runId,
-                $"label:{workflow.Id}:{runId}:remove:{Options.AwaitingUserLabel}",
+                $"label:{workflow.Id:N}:{runId}:remove:{Options.AwaitingUserLabel}",
                 Options.AwaitingUserLabel, remove: true, uow, ct);
         }
     }
@@ -533,7 +533,7 @@ public sealed class Orchestrator(
     /// Failed-run attempts per Workflow: the terminal runs (failed + cancelled) after the
     /// most recent succeeded run — a fresh admission (a new round) resets the budget.
     /// </summary>
-    private static int TerminalAttemptsSinceLastSuccess(long workflowId, IReadOnlyList<RunRow> runs)
+    private static int TerminalAttemptsSinceLastSuccess(Guid workflowId, IReadOnlyList<RunRow> runs)
     {
         var lastSuccess = -1;
         for (var i = runs.Count - 1; i >= 0; i--)
@@ -565,7 +565,7 @@ public sealed class Orchestrator(
     {
         await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.WaitingForHuman, uow, ct);
         await LabelAsync(workflow.Owner, workflow.Repo, workflow.ItemNumber, workflow.Id, runId,
-            $"label:{workflow.Id}:park:{causationId}:add:{Options.AwaitingUserLabel}",
+            $"label:{workflow.Id:N}:park:{causationId}:add:{Options.AwaitingUserLabel}",
             Options.AwaitingUserLabel, remove: false, uow, ct);
     }
 
@@ -573,7 +573,7 @@ public sealed class Orchestrator(
     /// key-once guard deduplicates the GitHub mutation under redelivery. Labels and the
     /// system notifications are the Publisher's only writes left (T3: the agent creates
     /// its PR itself; the PR-publication machinery is gone).</summary>
-    private Task LabelAsync(string owner, string repo, long itemNumber, long workflowId, long? runId,
+    private Task LabelAsync(string owner, string repo, long itemNumber, Guid workflowId, long? runId,
         string idempotencyKey, string label, bool remove, IOrchestrationUnitOfWork uow, CancellationToken ct) =>
         log.AppendAsync(new PublishLabel
         {
@@ -640,7 +640,7 @@ public sealed class Orchestrator(
             Body = body,
         }, uow.Events, ct);
 
-    private async Task RejectAsync(long workflowId, string owner, string repo, long itemNumber, string reason, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task RejectAsync(Guid workflowId, string owner, string repo, long itemNumber, string reason, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
         logger.LogInformation("command rejected on {owner}/{repo}#{number}: {reason}", owner, repo, itemNumber, reason);
         await log.AppendAsync(new PublishComment

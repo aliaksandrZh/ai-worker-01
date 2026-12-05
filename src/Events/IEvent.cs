@@ -27,9 +27,10 @@ public abstract record RootEvent : IEvent
     // Correlation columns of the log row (docs/event-correlation.md) — the event carries
     // what it knows at creation, the way StreamKey carries the stream. Delivery supplies
     // causation through the unit of work when the event itself cannot know it.
-    /// <summary>The Workflow this event belongs to; stored in the event row, not the JSON payload.</summary>
+    /// <summary>The Workflow this event belongs to — the Workflow GUID (ADR-0010); stored
+    /// in the event row, not the JSON payload.</summary>
     [JsonIgnore]
-    public long? WorkflowId { get; init; }
+    public Guid? WorkflowId { get; init; }
     /// <summary>The Run this event belongs to, when known at creation.</summary>
     [JsonIgnore]
     public long? RunId { get; init; }

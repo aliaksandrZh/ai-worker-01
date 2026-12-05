@@ -26,6 +26,9 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
     private const string RunToken = "workflow-callback-test-token";
     private const long RunId = 7;
 
+    // the seeded Workflow GUID (ADR-0010): the fixture seeds a deterministic test uuid
+    private static readonly Guid WorkflowId = new("00000000-0000-0000-0000-000000000002");
+
     private readonly PostgresFixture _fx;
     private WebApplication? _app;
     private HttpClient? _client;
@@ -68,9 +71,10 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
 
         await using (var insert = _fx.DataSource.CreateCommand("""
             INSERT INTO run_container (run_id, container_id, callback_token, workflow_id, started_at)
-            VALUES (@run, 'fake-container-7', @token, 2, now())
+            VALUES (@run, 'fake-container-7', @token, @workflow, now())
             """))
         {
+            insert.Parameters.AddWithValue("workflow", WorkflowId);
             insert.Parameters.AddWithValue("run", RunId);
             insert.Parameters.AddWithValue("token", RunToken);
             await insert.ExecuteNonQueryAsync();
@@ -143,7 +147,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
 
         var callback = Assert.Single((await _fx.AppendedAsync()).OfType<AgentCallback>());
         Assert.Equal(RunId, callback.RunId);
-        Assert.Equal(2, callback.WorkflowId);
+        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), callback.WorkflowId);
         Assert.Equal("tool", callback.Route);
         Assert.Equal("bridge-tool-call-1", callback.EventId);
         Assert.Contains("report_progress", callback.Body);

@@ -19,7 +19,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<WorkflowEntity>(entity =>
         {
             entity.ToTable("orch_workflow");
-            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            // the Workflow GUID (ADR-0010): the Orchestrator generates the id at workflow creation
+            entity.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(x => x.Owner).HasColumnName("owner");
             entity.Property(x => x.Repo).HasColumnName("repo");
             entity.Property(x => x.ItemNumber).HasColumnName("item_number");

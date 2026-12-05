@@ -33,7 +33,7 @@ public static class EventRegistry
             : throw new InvalidOperationException($"unknown event type: {typeName}");
 
     public static IEvent Deserialize(
-        string typeName, string json, long? workflowId, long? runId)
+        string typeName, string json, Guid? workflowId, long? runId)
     {
         var evt = Deserialize(typeName, json);
         return evt is RootEvent root

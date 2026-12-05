@@ -18,6 +18,10 @@ namespace PiAgent.RunWorker.Tests;
 [Collection("PostgresLog")]
 public sealed class RunWorkerConsumerTests : IAsyncLifetime
 {
+
+    // the test Workflow GUID (ADR-0010): the correlation column is a uuid now
+    internal static readonly Guid Wf2 = new("00000000-0000-0000-0000-000000000002");
+
     private readonly PostgresFixture _fx;
     private readonly EventQueueStore _log;
 
@@ -82,7 +86,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         // same input the Orchestrator would have written at run_scheduled
         await RunContainerSchema.SeedRunAsync(_fx, runId,
             input: JsonSerializer.Serialize(input, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = 2, Input = input, Secrets = secrets },
+        await _consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = Wf2, Input = input, Secrets = secrets },
             attempt: 1, causationId: 0, CancellationToken.None);
     }
 
@@ -208,7 +212,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             new RunScheduled
             {
                 RunId = 7,
-                WorkflowId = 2,
+                WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"),
                 Input = StubInput(),
                 Secrets = ["github-write-pat.txt"],
             },
@@ -235,7 +239,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
             new RunScheduled
             {
                 RunId = 7,
-                WorkflowId = 2,
+                WorkflowId = new Guid("00000000-0000-0000-0000-000000000002"),
                 Input = StubInput(),
                 Secrets = ["github-write-pat.txt"],
             },
@@ -244,7 +248,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("secret_missing", failed.Cause);
         Assert.Contains("github-write-pat.txt", failed.Cause);
-        Assert.Equal(2, failed.WorkflowId);
+        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), failed.WorkflowId);
         Assert.Equal(7, failed.RunId);
         Assert.Null(_docker.LastPlan);      // fail closed: nothing was provisioned
         Assert.Empty(await _store.LoadUnfinishedAsync()); // nothing in flight
@@ -272,7 +276,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         var consumer = ConsumerWith(stubBehavior: "no_completion");
 
         await consumer.HandleAsync(
-            new RunScheduled { RunId = 7, WorkflowId = 2, Input = StubInput() with { Profile = "stub" } },
+            new RunScheduled { RunId = 7, WorkflowId = Wf2, Input = StubInput() with { Profile = "stub" } },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Contains("STUB_BEHAVIOR=no_completion", _docker.LastPlan!.Env);
@@ -359,8 +363,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
 
         var completed = Assert.Single((await _fx.AppendedAsync()).OfType<RunCompleted>());
         Assert.Equal("ai/task-1", completed.Branch);
-        Assert.Equal(2, completed.WorkflowId);
-        Assert.Equal(2, completed.WorkflowId);
+        Assert.Equal(new Guid("00000000-0000-0000-0000-000000000002"), completed.WorkflowId);
         Assert.Equal(7, completed.RunId);
     }
 

@@ -66,11 +66,14 @@ public sealed class PostgresFixture : IAsyncLifetime
     {
         await using (var workflow = DataSource.CreateCommand("""
             INSERT INTO orch_workflow (id, owner, repo, item_number, status)
-            VALUES (@id, 'test', 'test', @id, 'working')
+            VALUES (@id, 'test', 'test', @number, 'working')
             ON CONFLICT (id) DO NOTHING
             """))
         {
-            workflow.Parameters.AddWithValue("id", workflowId);
+            // the Workflow's id IS its GUID (ADR-0010): a deterministic test GUID per row
+            workflow.Parameters.AddWithValue("id",
+                new Guid("00000000-0000-0000-0000-" + workflowId.ToString("000000000000")));
+            workflow.Parameters.AddWithValue("number", workflowId);
             await workflow.ExecuteNonQueryAsync(ct);
         }
 
@@ -80,7 +83,8 @@ public sealed class PostgresFixture : IAsyncLifetime
             ON CONFLICT (id) DO NOTHING
             """);
         run.Parameters.AddWithValue("id", runId);
-        run.Parameters.AddWithValue("workflow", workflowId);
+        run.Parameters.AddWithValue("workflow",
+            new Guid("00000000-0000-0000-0000-" + workflowId.ToString("000000000000")));
         await run.ExecuteNonQueryAsync(ct);
     }
 
@@ -95,7 +99,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             appended.Add(EventRegistry.Deserialize(
                 reader.GetString(0),
                 reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                reader.IsDBNull(2) ? null : reader.GetGuid(2),
                 reader.IsDBNull(3) ? null : reader.GetInt64(3)));
         return appended;
     }

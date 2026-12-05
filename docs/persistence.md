@@ -6,7 +6,10 @@ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persisten
 
 - `orch_workflow`, `orch_run` — the Workflow (one per Issue, carries the lifecycle
   status and the agent-branch/review-pin pointers) owns its Runs directly; the Task
-  entity of the pipeline model is deleted (ADR-0007)
+  entity of the pipeline model is deleted (ADR-0007). The Workflow's id IS its
+  **Workflow GUID** — an Orchestrator-generated uuid (ADR-0010), so a database reset's
+  new numeric era can never remap downstream provisioning onto old rows; the id column
+  carries no identity sequence and no separate GUID column exists
 - `events`, `dead_letter`
 - `run_container`
 - `publish_marker`

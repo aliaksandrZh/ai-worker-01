@@ -92,7 +92,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
         await RunContainerSchema.SeedRunAsync(_fx, runId: 7,
             input: System.Text.Json.JsonSerializer.Serialize(input,
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        await store.InsertAsync(new RunEntry(7, WorkflowId: 2,
+        await store.InsertAsync(new RunEntry(7, WorkflowId: new Guid("00000000-0000-0000-0000-000000000002"),
             Input: input,
             ContainerName: "pi-session-7", Token: "t", StartedUtc: DateTime.UtcNow),
             containerId: "pi-session-7", CancellationToken.None);

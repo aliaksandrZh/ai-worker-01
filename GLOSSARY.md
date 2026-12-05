@@ -27,9 +27,11 @@ _Avoid_: run id (for provisioning), era id
 
 **Workflow GUID**:
 The Orchestrator-generated globally unique identity of a **Workflow** (ADR-0010,
-extending ADR-0009's GUID-keyed provisioning). It keys the **Incus VM**'s identity;
-Run-level provisioning stays keyed by the **Run GUID**.
-_Avoid_: workflow id (for provisioning), issue number (for provisioning)
+extending ADR-0009's GUID-keyed provisioning) — it IS the workflow row's id (a uuid),
+not a column beside a numeric id. It keys the **Incus VM**'s identity; Run-level
+provisioning stays keyed by the **Run GUID**.
+_Avoid_: workflow id (for provisioning), issue number (for provisioning),
+workflow GUID column
 
 **Run lifecycle**:
 The state machine every Run passes through — scheduled, processing, succeeded, failed,
