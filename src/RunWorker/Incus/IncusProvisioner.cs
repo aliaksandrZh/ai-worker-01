@@ -1,0 +1,254 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PiAgent.Platform.Http;
+
+namespace PiAgent.RunWorker.Incus;
+
+/// <summary>Incus configuration (ADR-0010: the daemon is a dev-machine dependency).</summary>
+public sealed class IncusOptions
+{
+    /// <summary>Incus REST API unix socket.</summary>
+    public string SocketPath { get; set; } = "/var/lib/incus/unix.socket";
+}
+
+/// <summary>Incus failure — the Runtime API surfaces it as a 502 (transient: retried by the dispatcher).
+/// Failure semantics mirror the Docker provisioning client: 404 = the VM is gone (idempotent paths),
+/// socket/daemon failures and unexpected statuses throw — desired state is preserved and the caller retries.</summary>
+public sealed class IncusProvisioningException(string message) : Exception(message);
+
+/// <summary>Observed VM snapshot; `gone` when Incus reports no such instance.</summary>
+public sealed record VmSnapshot(string State);
+
+/// <summary>The VM parameters one Workflow needs (provisioning from Orchestrator-owned rows).</summary>
+public sealed record VmPlan(string Name, string ImageFingerprint, IReadOnlyList<VmDevice> Devices);
+
+/// <summary>An Incus device attached to a VM's definition.</summary>
+public abstract record VmDevice(string Name);
+
+/// <summary>A proxy device publishing a VM-side TCP endpoint on the host (`tcp:127.0.0.1:<port>` → VM daemon).</summary>
+public sealed record VmProxyDevice(string Name, string ListenAddress, string ConnectAddress) : VmDevice(Name);
+
+/// <summary>A disk device mounting a host directory at an in-VM path (host run tree, secrets).</summary>
+public sealed record VmDiskDevice(string Name, string HostPath, string VmPath) : VmDevice(Name);
+
+/// <summary>
+/// The minimal Incus REST API surface this system needs: one VM per Workflow (ADR-0010) —
+/// create → start → stop → delete over the unix socket (same raw-HTTP posture as the Docker
+/// provisioning client). The VM name keys on the Workflow GUID; the VM holds no authoritative
+/// state (run tree, session and secrets are host mounts), so any drift is repaired by
+/// re-provisioning. Library seam: no consumer wires it up yet.
+/// </summary>
+public interface IVmProvisioner
+{
+    /// <summary>Creates the VM with its devices; a 409 (the Workflow-GUID-keyed name already
+    /// exists) is success — the VM holds no authoritative state, so the existing one is reused
+    /// and any drift is repaired by re-provisioning, never by destroying its Docker cache.</summary>
+    Task CreateAsync(VmPlan plan, CancellationToken cancellationToken);
+    /// <summary>Starts the VM then polls its state until `Running`; false on boot failure/timeout.
+    /// Already-running is success; gone or outage throws — the caller owns the failure path.</summary>
+    Task<bool> StartAndWaitRunningAsync(string vm, TimeSpan timeout, CancellationToken cancellationToken);
+    /// <summary>`incus stop`; true on stopped/already-stopped/already-gone — idempotent. An outage
+    /// or a stop that leaves the VM running throws — the caller retries.</summary>
+    Task<bool> StopAsync(string vm, CancellationToken cancellationToken);
+    /// <summary>`incus delete`; true on deleted/already-gone — idempotent.</summary>
+    Task<bool> DeleteAsync(string vm, CancellationToken cancellationToken);
+    /// <summary>Attaches one device (proxy or disk) to an existing VM's definition (PATCH);
+    /// gone or outage throws — the caller owns the failure path.</summary>
+    Task AttachDeviceAsync(string vm, VmDevice device, CancellationToken cancellationToken);
+    /// <summary>Observed VM state; `gone` when Incus reports no such instance; throws on outage.</summary>
+    Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken);
+}
+
+public sealed class IncusProvisioningClient : IVmProvisioner
+{
+    /// <summary>How long the daemon may take to finish one VM operation (create/start/stop/delete).
+    /// The wait blocks on the daemon's own `/wait` endpoint, so this bounds the block, not the poll.</summary>
+    private const int OperationWaitSeconds = 600;
+
+    private readonly HttpClient _http;
+    private readonly ILogger<IncusProvisioningClient> _logger;
+
+    public IncusProvisioningClient(IOptions<IncusOptions> incusOptions, ILogger<IncusProvisioningClient> logger)
+        : this(SocketHttpClient.Create(incusOptions.Value.SocketPath), logger) { }
+
+    internal IncusProvisioningClient(HttpClient http, ILogger<IncusProvisioningClient> logger)
+    {
+        _http = http;
+        _logger = logger;
+    }
+
+    public async Task CreateAsync(VmPlan plan, CancellationToken cancellationToken)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["name"] = plan.Name,
+            ["type"] = "virtual-machine",
+            ["source"] = new Dictionary<string, object?> { ["type"] = "image", ["fingerprint"] = plan.ImageFingerprint },
+            ["devices"] = DeviceDefinitions(plan.Devices),
+        };
+        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync("http://localhost/1.0/instances", content, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            return; // already created — idempotent (see IVmProvisioner.CreateAsync)
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus create '{plan.Name}' answered {response.StatusCode:D}: {body}");
+        await WaitOperationAsync(response, "create", plan.Name, body, cancellationToken);
+    }
+
+    public async Task AttachDeviceAsync(string vm, VmDevice device, CancellationToken cancellationToken)
+    {
+        var payload = new Dictionary<string, object?> { ["devices"] = DeviceDefinitions([device]) };
+        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var response = await _http.PatchAsync(
+            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", content, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new IncusProvisioningException($"incus device attach '{vm}': VM not found");
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus device attach '{vm}' answered {response.StatusCode:D}: {body}");
+        await WaitOperationAsync(response, "device attach", vm, body, cancellationToken);
+    }
+
+    /// <summary>The Incus `devices` block for a set of VM devices (proxy and disk shapes).</summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> DeviceDefinitions(IEnumerable<VmDevice> devices) =>
+        devices.ToDictionary(
+            device => device.Name,
+            device => device switch
+            {
+                VmProxyDevice proxy => (IReadOnlyDictionary<string, string>)new Dictionary<string, string>
+                {
+                    ["type"] = "proxy",
+                    ["listen"] = proxy.ListenAddress,
+                    ["connect"] = proxy.ConnectAddress,
+                },
+                VmDiskDevice disk => new Dictionary<string, string>
+                {
+                    ["type"] = "disk",
+                    ["source"] = disk.HostPath,
+                    ["path"] = disk.VmPath,
+                },
+                _ => throw new IncusProvisioningException($"unknown VM device '{device.Name}'"),
+            });
+
+    /// <summary>202 responses carry an async operation URL; the operation's final state decides
+    /// success (a 200/sync response is already final and passes through).</summary>
+    private async Task WaitOperationAsync(HttpResponseMessage response, string what, string vm, string body, CancellationToken cancellationToken)
+    {
+        if (response.StatusCode != HttpStatusCode.Accepted)
+            return; // sync success
+        using var accepted = JsonDocument.Parse(body);
+        var operation = accepted.RootElement.TryGetProperty("operation", out var url) && url.ValueKind == JsonValueKind.String
+            ? url.GetString()!
+            : response.Headers.Location?.ToString()
+                ?? throw new IncusProvisioningException($"incus {what} '{vm}' answered 202 without an operation");
+        using var wait = await _http.GetAsync($"http://localhost{operation}/wait?timeout={OperationWaitSeconds}", cancellationToken);
+        var waitBody = await wait.Content.ReadAsStringAsync(cancellationToken);
+        if (!wait.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus {what} '{vm}' wait answered {wait.StatusCode:D}: {waitBody}");
+        using var document = JsonDocument.Parse(waitBody);
+        var metadata = document.RootElement.GetProperty("metadata");
+        var status = metadata.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+        var err = metadata.TryGetProperty("err", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+        if (status != "Success")
+            throw new IncusProvisioningException($"incus {what} '{vm}' operation ended {status ?? "unknown"}: {err}");
+    }
+
+    public async Task<bool> StartAndWaitRunningAsync(string vm, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var snapshot = await GetVmStateAsync(vm, cancellationToken);
+        if (snapshot.State == "Running")
+            return true; // already running — idempotent
+        if (snapshot.State == "gone")
+            throw new IncusProvisioningException($"incus start '{vm}': VM not found");
+        await ChangeStateAsync(vm, "start", after => after.State == "Running", cancellationToken);
+
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            snapshot = await GetVmStateAsync(vm, cancellationToken);
+            switch (snapshot.State)
+            {
+                case "Running":
+                    return true;
+                case "Stopped" or "Error":
+                    _logger.LogWarning("incus VM {vm} is {state} while waiting for start", vm, snapshot.State);
+                    return false;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        }
+        _logger.LogWarning("incus VM {vm} did not reach Running within {timeout}", vm, timeout);
+        return false;
+    }
+
+    public async Task<bool> StopAsync(string vm, CancellationToken cancellationToken)
+    {
+        var snapshot = await GetVmStateAsync(vm, cancellationToken);
+        if (snapshot.State is "Stopped" or "gone")
+            return true; // already stopped / already gone — idempotent
+        await ChangeStateAsync(vm, "stop", after => after.State is "Stopped" or "gone", cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> DeleteAsync(string vm, CancellationToken cancellationToken)
+    {
+        using var response = await _http.DeleteAsync(
+            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return true; // already gone — idempotent
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus delete '{vm}' answered {response.StatusCode:D}: {body}");
+        await WaitOperationAsync(response, "delete", vm, body, cancellationToken);
+        return true;
+    }
+
+    /// <summary>PUTs `action` to the VM's state and waits for the operation; `settled` decides
+    /// whether a refused PUT or a failed operation is a concurrent caller's win (idempotent)
+    /// or a real failure. Gone is never settled here — the caller's check decides first.</summary>
+    private async Task ChangeStateAsync(string vm, string action, Func<VmSnapshot, bool> settled, CancellationToken cancellationToken)
+    {
+        using var content = new StringContent(
+            JsonSerializer.Serialize(new Dictionary<string, object?> { ["action"] = action }), Encoding.UTF8, "application/json");
+        using var response = await _http.PutAsync(
+            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/state", content, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var raced = await GetVmStateAsync(vm, cancellationToken); // a concurrent action may have won between our check and the PUT
+            if (settled(raced))
+                return;
+            throw new IncusProvisioningException($"incus {action} '{vm}' answered {response.StatusCode:D}: {body}");
+        }
+        try
+        {
+            await WaitOperationAsync(response, action, vm, body, cancellationToken);
+        }
+        catch (IncusProvisioningException)
+        {
+            var raced = await GetVmStateAsync(vm, cancellationToken); // the operation failed; a concurrent action may still have settled it
+            if (settled(raced))
+                return;
+            throw;
+        }
+    }
+
+    public async Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync($"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/state", cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return new VmSnapshot("gone");
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus state '{vm}' answered {response.StatusCode:D}: {body}");
+        using var document = JsonDocument.Parse(body);
+        var metadata = document.RootElement.GetProperty("metadata");
+        return new VmSnapshot(
+            metadata.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
+                ? status.GetString()!
+                : "unknown");
+    }
+}
