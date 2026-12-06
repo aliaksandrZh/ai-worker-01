@@ -29,6 +29,10 @@ public sealed class IncusOptions
     /// <summary>How long one VM's start may take (booting Ubuntu + Docker is the slow part).</summary>
     public int VmStartTimeoutSeconds { get; set; } = 120;
 
+    /// <summary>How long the VM's Docker daemon may take to come back after the config restart's
+    /// /_ping verification (the poll goes through the VM's NAT proxy — real liveness, not hope).</summary>
+    public int DaemonRestartTimeoutSeconds { get; set; } = 30;
+
     /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
     /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses.</summary>
     public string BridgeNetwork { get; set; } = "incusbr0";

@@ -44,6 +44,8 @@ public static class RunWorkerServiceCollectionExtensions
             // seam, and the worker's startup reaps registry-unknown VMs. Container provisioning
             // follows the substrate (ticket #85): the workflow VM's daemon, from the registry.
             services.AddSingleton<IVmProvisioner, IncusProvisioningClient>();
+            // the daemon-config restart's liveness verification (ticket #85) — the manager polls it
+            services.AddSingleton<IVmDaemonProbe, VmDaemonProbe>();
             services.AddSingleton<IWorkflowVmManager, WorkflowVmManager>();
             services.AddSingleton<IContainerProvisionerSource, IncusContainerProvisionerSource>();
             services.AddHostedService<VmStartupReaper>();

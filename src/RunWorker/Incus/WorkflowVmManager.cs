@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -81,6 +82,7 @@ public sealed record VmEndpoint(string BridgeIp, int Port, string VmIp)
 
 public sealed class WorkflowVmManager(
     IVmProvisioner vm,
+    IVmDaemonProbe daemonProbe,
     RunRegistryStore registryStore,
     IOptions<IncusOptions> incusOptions,
     IOptions<RunWorkerOptions> runOptions,
@@ -166,33 +168,21 @@ public sealed class WorkflowVmManager(
     /// Exec surfaces no exit code without a websocket, so the effect is the verification.</summary>
     private async Task WaitForDaemonAsync(VmAddresses addresses, CancellationToken ct)
     {
-        using var http = SocketHttpClient.CreateTcp(addresses.BridgeIp, addresses.Port);
-        var deadline = DateTime.UtcNow + DaemonRestartTimeout;
+        var timeout = TimeSpan.FromSeconds(_incus.DaemonRestartTimeoutSeconds);
+        var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
-            try
-            {
-                using var response = await http.GetAsync("http://localhost/_ping", ct);
-                if (response.IsSuccessStatusCode)
-                    return;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // the daemon is mid-restart — keep polling until the deadline
-            }
+            if (await daemonProbe.PingAsync(addresses.BridgeIp, addresses.Port, ct))
+                return;
             await Task.Delay(TimeSpan.FromSeconds(1), ct);
         }
         throw new IncusProvisioningException(
-            $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {DaemonRestartTimeout.TotalSeconds:s}s of the config restart");
+            $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {timeout.TotalSeconds:s}s of the config restart");
     }
 
     internal const string DaemonJsonPath = "/etc/docker/daemon.json";
     internal const string DaemonDropInDir = "/etc/systemd/system/docker.service.d";
     internal const string DaemonDropInPath = DaemonDropInDir + "/40-tcp-listener.conf";
-
-    /// <summary>How long the daemon may take to come back after the config restart (the poll
-    /// goes through the VM's NAT proxy, so it is bounded by real liveness, not hope).</summary>
-    private static readonly TimeSpan DaemonRestartTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>The daemon.json mirror block: the host's local registry as the pull-through
     /// mirror (HTTP — marked insecure), so `agent-<profile>:latest` (a Docker Hub-shaped
@@ -350,4 +340,38 @@ public sealed class VmStartupReaper(IWorkflowVmManager vmManager) : IHostedServi
     public Task StartAsync(CancellationToken cancellationToken) => vmManager.ReapOrphansAsync(cancellationToken);
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// The VM daemon's liveness probe (ticket #85): one `/_ping` attempt against the workflow
+/// VM's daemon endpoint (the NAT proxy's listen). `false` — never a throw — means "not
+/// yet": the manager polls it after the daemon-config restart, and exec surfaces no exit
+/// code without a websocket, so the effect is the verification.
+/// </summary>
+public interface IVmDaemonProbe
+{
+    Task<bool> PingAsync(string bridgeIp, int port, CancellationToken ct);
+}
+
+/// <summary>The production probe: HTTP over plain TCP through the NAT proxy, one client per
+/// endpoint (cached — the manager polls). Connect/read failures answer false, so a
+/// connection timeout can never leak as a cancellation out of the provisioning flow.</summary>
+public sealed class VmDaemonProbe : IVmDaemonProbe
+{
+    private readonly ConcurrentDictionary<string, HttpClient> _clients = [];
+
+    public async Task<bool> PingAsync(string bridgeIp, int port, CancellationToken ct)
+    {
+        try
+        {
+            var client = _clients.GetOrAdd($"{bridgeIp}:{port}",
+                _ => SocketHttpClient.CreateTcp(bridgeIp, port));
+            using var response = await client.GetAsync("http://localhost/_ping", ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false; // the daemon is mid-restart or unreachable — keep polling
+        }
+    }
 }

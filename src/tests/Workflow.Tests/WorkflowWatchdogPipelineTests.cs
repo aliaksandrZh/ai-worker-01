@@ -99,8 +99,11 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     .Bind(context.Configuration.GetSection(RunWorkerOptions.SectionName));
                 WorkflowTestServices.UseSharedRunRegistry(services, _fx);
                 services.AddSingleton<IContainerProvisioner>(_provisioner);
-                // the consumer runs in the direct posture here: the VM manager seam no-ops
+                // the consumer runs in the direct posture here: the VM manager seam no-ops, and the
+                // substrate source answers the host daemon for every workflow (ADR-0010, #85)
                 services.AddSingleton<IWorkflowVmManager>(NullWorkflowVmManager.Instance);
+                services.AddSingleton<IContainerProvisionerSource>(sp =>
+                    new DirectContainerProvisionerSource(sp.GetRequiredService<IContainerProvisioner>()));
                 services.AddSingleton<RunWorkerConsumer>();
                 services.AddHostedService<RunWatchdog>();
             })

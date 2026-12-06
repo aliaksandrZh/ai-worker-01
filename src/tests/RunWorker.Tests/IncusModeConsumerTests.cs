@@ -24,6 +24,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     private readonly EventQueueStore _log;
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
+    private readonly FakeVmDaemonProbe _probe = new();
     private readonly RecordingProvisioner _docker = new();
     private readonly string _workspace;
     private readonly WorkflowVmManager _manager;
@@ -36,7 +37,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _workspace = Path.Combine(Path.GetTempPath(), "pi-incus-consumer-tests", Guid.NewGuid().ToString("N"));
         _manager = new WorkflowVmManager(
-            _vm, _store,
+            _vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", RegistryPort = 5000 }),
             Options.Create(new RunWorkerOptions
             {

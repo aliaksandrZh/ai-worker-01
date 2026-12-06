@@ -58,6 +58,20 @@ public sealed class RecordingProvisioner : IContainerProvisioner
     }
 }
 
+/// <summary>The VM daemon's liveness probe fake: answers `Alive` (default true — a healthy
+/// restart), records the ping attempts; `false` drives the manager's wait into its timeout.</summary>
+public sealed class FakeVmDaemonProbe : IVmDaemonProbe
+{
+    public bool Alive { get; set; } = true;
+    public List<string> Pings { get; } = [];
+
+    public Task<bool> PingAsync(string bridgeIp, int port, CancellationToken ct)
+    {
+        Pings.Add($"{bridgeIp}:{port}");
+        return Task.FromResult(Alive);
+    }
+}
+
 /// <summary>The substrate seam's fixed answer: one provisioner for every workflow — the
 /// direct posture's shape (and every consumer test's shape).</summary>
 public sealed class StaticProvisionerSource(IContainerProvisioner provisioner) : IContainerProvisionerSource

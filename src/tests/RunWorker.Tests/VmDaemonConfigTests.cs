@@ -20,6 +20,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
     private readonly PostgresFixture _fx;
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
+    private readonly FakeVmDaemonProbe _probe = new();
     private readonly WorkflowVmManager _manager;
     private readonly string _workspace;
     private static readonly Guid Workflow = TestWorkflowIds.Two;
@@ -35,7 +36,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
             RegistryPort = 5000,
         });
         _manager = new WorkflowVmManager(
-            _vm, _store, incusOptions,
+            _vm, _probe, _store, incusOptions,
             Options.Create(new RunWorkerOptions
             {
                 WorkspaceRoot = _workspace,
@@ -115,6 +116,38 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         Assert.Equal("10.154.34.1", endpoint.BridgeIp);
         Assert.Equal(port, endpoint.Port);
         Assert.Equal($"tcp://10.154.34.{10 + port % 245}:2375", endpoint.DockerHost); // the agent's DOCKER_HOST
+    }
+
+    [Fact]
+    public async Task The_restart_verification_polls_the_probe_through_the_proxy()
+    {
+        await EnsureRunningAsync();
+        var port = RegisteredPort();
+
+        // the effect verification after the docker restart: the probe answered the
+        // NAT-proxy endpoint (the registry-keyed daemon URL), not the unix socket
+        Assert.Contains($"10.154.34.1:{port}", _probe.Pings);
+    }
+
+    [Fact]
+    public async Task A_daemon_that_never_comes_back_fails_the_ensure()
+    {
+        // the probe answers false forever → the bounded wait throws — provisioning fails
+        // with a named cause, never wedges (the consumer turns it into RunFailed)
+        _probe.Alive = false;
+        var incusOptions = Options.Create(new IncusOptions
+        {
+            BaseImageFingerprint = "base-fingerprint",
+            DaemonRestartTimeoutSeconds = 1,
+        });
+        var manager = new WorkflowVmManager(
+            _vm, _probe, _store, incusOptions,
+            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            NullLogger<WorkflowVmManager>.Instance);
+        await _fx.SeedCorrelationAsync(2, 7);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => manager.EnsureRunningAsync(Workflow, CancellationToken.None));
     }
 
     [Fact]
