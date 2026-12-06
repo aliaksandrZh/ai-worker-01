@@ -17,7 +17,7 @@
 #
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
+cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relative
 
 PROJECT="${PROJECT:-azh}"
 SECRETS_DIR="${SECRETS_DIR:-secrets}"

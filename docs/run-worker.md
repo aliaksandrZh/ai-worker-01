@@ -209,7 +209,7 @@ container up → callbacks through the bridge publication → terminal event):
 1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
    TCP listener and the registry mirror are repaired by provisioning, so no special baking
    is needed), then pin its fingerprint: `Incus:BaseImageFingerprint`.
-2. The hardened transport (ticket #92): `bash deploy/images/setup-azh-project.sh` — creates
+2. The hardened transport (ticket #92): `bash deploy/incus/projects/setup-azh-project.sh` — creates
    the `azh` project (a pure instance sandbox: every `features.*` off, so the project
    shares the base image, the profiles and the bridge network from the default project),
    generates the client certificate into the host-managed secrets dir (the PEM bundle
@@ -258,7 +258,7 @@ container up → callbacks through the bridge publication → terminal event):
 | `StopGracePeriod` | how long a stop waits before the container is killed |
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
 | `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` — correct for a host-run app host (`task dev-app`); the containerized app host must override it (`INCUS_ENDPOINT` in `deploy/.env`) because its loopback is not the host |
-| `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/images/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
+| `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/projects/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
 | `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). Default `azh` |
 | `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |
 | `Incus:ServerFingerprint` | optional SHA-256 pin of the daemon's self-signed server certificate; empty = accept as-is (host-loopback endpoint; the trust anchor is the client certificate) |

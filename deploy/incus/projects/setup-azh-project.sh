@@ -34,7 +34,7 @@
 #
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
+cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relative
 
 PROJECT="${PROJECT:-azh}"
 ENDPOINT="${INCUS_ENDPOINT:-https://127.0.0.1:8443}"
