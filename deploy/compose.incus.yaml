@@ -9,7 +9,7 @@
 #   INCUS_BRIDGE_IP=<the managed bridge's host-side IPv4, e.g. 10.154.34.1 — `incus network get incusbr0`>
 #
 # Requires the one-time hardened-transport setup (ticket #92):
-#   bash deploy/incus/setup-azh-project.sh — creates the project `azh`, generates the client
+#   bash deploy/images/setup-azh-project.sh — creates the project `azh`, generates the client
 #   certificate into the host-managed secrets dir and adds it to the Incus trust store
 #   restricted to the project. The app host speaks HTTPS to the daemon with that certificate
 #   (Incus__CertificateFile below, delivered through the existing secrets mount — the same
