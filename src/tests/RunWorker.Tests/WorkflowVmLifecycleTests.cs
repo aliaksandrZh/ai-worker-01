@@ -35,7 +35,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _log = fx.Log;
         _store = RunContainerSchema.Store(fx);
         _workspace = Path.Combine(Path.GetTempPath(), "pi-vm-lifecycle-tests", Guid.NewGuid().ToString("N"));
-        var incusOptions = Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint" });
+        var incusOptions = Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" });
         var runOptions = Options.Create(new RunWorkerOptions
         {
             WorkspaceRoot = _workspace,
@@ -327,7 +327,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
-            Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint" }),
+            Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" }),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
     }
@@ -355,7 +355,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.For(3), "pi-vm-other", 23000));
 
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr" });
+        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" });
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
@@ -365,10 +365,12 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     [Fact]
     public async Task A_bridge_without_an_ipv4_address_fails_the_provisioning_closed()
     {
-        _vm.NetworkIpv4 = null;
-
+        // the bridge IP is configuration (Incus:BridgeIp, compose's INCUS_BRIDGE_IP): a
+        // restricted certificate sees a redacted network config, so the manager has no
+        // daemon-side fallback — empty configuration is the misconfigured case
         await Assert.ThrowsAsync<IncusProvisioningException>(
-            () => _manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None));
+            () => Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "" })
+                .EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None));
         Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
     }
 
@@ -411,7 +413,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     [Fact]
     public async Task The_device_plan_omits_secrets_when_none_are_configured()
     {
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr" },
+        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
             run: new RunWorkerOptions { WorkspaceRoot = "/host/runs", SecretsHostDir = "", SecretsDir = "" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
@@ -425,7 +427,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         // the worker's own container view differs from the host path (ADR-0010): the disk
         // device must carry the HOST path the VM's daemon resolves the binds from
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr" },
+        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
             run: new RunWorkerOptions { WorkspaceRoot = "/var/lib/pi-agent/runs", WorkspaceHostRoot = "/host/runs" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
@@ -467,7 +469,7 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
 
     private WorkflowVmManager Manager() =>
         new(_vm, _probe, _store,
-            Options.Create(new IncusOptions { BaseImageFingerprint = "fpr", DaemonPortBase = 23790, DaemonPortRange = 20 }),
+            Options.Create(new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1", DaemonPortBase = 23790, DaemonPortRange = 20 }),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
 

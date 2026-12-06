@@ -77,3 +77,29 @@ gains `docker-cli` and `docker-compose-plugin` (same version family as the VM im
 daemon, docker-ce 26.0.0): projects the agent serves may drive `docker compose` against
 their VM's daemon via `DOCKER_HOST`; compose-created containers and networks live on the
 same VM daemon, other agents' VMs stay unreachable — the boundary above holds.
+
+_Amended (owner decision, at implementation of ticket #92, the hardened transport):_ the
+Run Worker's Incus transport stops being a host-admin unix-socket client and becomes a
+**restricted TLS client confined to a dedicated Incus project**. The `azh` project is
+created as a pure instance sandbox (every `features.*` off: it shares the base VM image,
+the profiles and the bridge network from the default project, and can hold nothing but
+instances); the client certificate is generated once into the host-managed secrets
+directory (a PEM bundle, the same delivery pattern as the GitHub PAT files — never baked,
+never an environment value) and added to the trust store restricted to the project
+(`incus config trust add-certificate --restricted --projects azh`). The app host speaks
+HTTPS to the daemon's listener (`Incus:Endpoint`, `https://127.0.0.1:8443`) with that
+certificate; its compose service mounts **no** Incus socket and adds **no** host group,
+so the blast radius of a compromised app host shrinks to the `azh` project's instances —
+it can neither touch other projects' instances nor host storage/network configuration
+(the daemon enforces the confinement: a restricted certificate is refused 403 outside
+its project — the negative check runs at setup and gates the mode's readiness posture).
+The transport scopes every request to the project with the `?project=azh` query param
+(observed on Incus 6.0.7: the `X-Incus-project` header is not honored on instance
+create). Two mechanics follow from the restriction: the bridge's host-side IPv4 becomes
+configuration (`Incus:BridgeIp`, wired from `INCUS_BRIDGE_IP`) because a restricted
+certificate sees a redacted network config (an empty config map — observed), and the
+network-read call is retired from the provisioning client; and the daemon's self-signed
+server certificate is accepted as-is (host-loopback endpoint, the trust anchor is the
+client certificate itself) with an optional SHA-256 pin (`Incus:ServerFingerprint`).
+The readiness check (#83) answers over the same transport and still fails closed without
+the base image — now also without a configured or loadable client certificate.

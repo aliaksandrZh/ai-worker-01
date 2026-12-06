@@ -106,9 +106,6 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     /// <summary>Whether a start reaches Running (false simulates a boot failure).</summary>
     public bool StartSucceeds { get; set; } = true;
 
-    /// <summary>The managed bridge network's IPv4 (null = unset bridge, the misconfigured case).</summary>
-    public string? NetworkIpv4 { get; set; } = "10.154.34.1/24";
-
     private readonly Dictionary<string, FakeVm> _vms = new();
 
     public Task CreateAsync(VmPlan plan, CancellationToken cancellationToken)
@@ -187,9 +184,6 @@ public sealed class FakeVmProvisioner : IVmProvisioner
 
     public Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>>([.. _vms.Keys]);
-
-    public Task<string?> GetNetworkIpv4Async(string network, CancellationToken cancellationToken) =>
-        Task.FromResult(network == "incusbr0" ? NetworkIpv4 : null);
 
     public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>?> GetInstanceDevicesAsync(
         string vmName, CancellationToken cancellationToken) =>

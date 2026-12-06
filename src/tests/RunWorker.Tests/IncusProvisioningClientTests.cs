@@ -10,14 +10,17 @@ namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
 /// The IncusProvisioningClient's raw-API status mapping over a fake HTTP handler (the same
-/// raw-HTTP surface as the unix socket, no Incus daemon): 200/sync → the mapped outcome,
+/// raw-HTTP surface, no Incus daemon): 200/sync → the mapped outcome,
 /// 404 → already-gone, 409 → the caller's collision policy, anything else keeps the
 /// failure semantics (IncusProvisioningException). Prior art: DockerProvisioningClientTests.
 /// </summary>
 public sealed class IncusProvisioningClientTests
 {
-    private static IncusProvisioningClient Client(FakeIncusHandler handler) =>
-        new(new HttpClient(handler), NullLogger<IncusProvisioningClient>.Instance);
+    private static IncusProvisioningClient Client(FakeIncusHandler handler, int agentBootTimeoutMs = 5_000)
+    {
+        var http = new HttpClient(handler) { BaseAddress = new Uri("https://127.0.0.1:8443") };
+        return new(http, agentBootTimeoutMs, NullLogger<IncusProvisioningClient>.Instance);
+    }
 
     [Fact]
     public async Task GetVmState_maps_200_to_the_incus_status()
@@ -377,38 +380,6 @@ public sealed class IncusProvisioningClientTests
     }
 
     [Fact]
-    public async Task GetNetworkIpv4_reads_the_bridge_config()
-    {
-        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
-            """{"name":"incusbr0","config":{"ipv4.address":"10.154.34.1/24"}}"""));
-        var client = Client(handler);
-
-        var ipv4 = await client.GetNetworkIpv4Async("incusbr0", CancellationToken.None);
-
-        Assert.Equal("10.154.34.1/24", ipv4);
-    }
-
-    [Fact]
-    public async Task GetNetworkIpv4_maps_a_missing_network_to_null()
-    {
-        var handler = new FakeIncusHandler().Route(_ =>
-            Json(HttpStatusCode.NotFound, """{"type":"error","error":"not found","error_code":404}"""));
-        var client = Client(handler);
-
-        Assert.Null(await client.GetNetworkIpv4Async("nope", CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task GetNetworkIpv4_answers_null_when_the_bridge_has_no_ipv4()
-    {
-        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
-            """{"name":"incusbr0","config":{}}"""));
-        var client = Client(handler);
-
-        Assert.Null(await client.GetNetworkIpv4Async("incusbr0", CancellationToken.None));
-    }
-
-    [Fact]
     public async Task AttachDevice_throws_when_the_vm_is_gone()
     {
         var handler = new FakeIncusHandler().Route(_ =>
@@ -450,6 +421,21 @@ public sealed class IncusProvisioningClientTests
 
         Assert.Equal(["pi-vm-abc", "pi-vm-def"], names);
         Assert.Equal("/1.0/instances?type=virtual-machine", handler.Requests[0].PathAndQuery);
+    }
+
+    [Fact]
+    public async Task ListVms_strips_the_project_param_the_daemon_echoes_into_the_urls()
+    {
+        // the scoped transport makes the daemon answer with project-carrying URLs
+        // (observed against the real daemon); the name must stay a name — the orphan
+        // reap and the port allocation parse the Workflow GUID out of it
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
+            """["/1.0/instances/pi-vm-abc?project=azh"]"""));
+        var client = Client(handler);
+
+        var names = await client.ListVmsAsync(CancellationToken.None);
+
+        Assert.Equal(["pi-vm-abc"], names);
     }
 
     [Fact]
@@ -497,6 +483,38 @@ public sealed class IncusProvisioningClientTests
     }
 
     // ---- the VM file plane + exec (ticket #85: the daemon-config ensure) ----
+
+    [Fact]
+    public async Task PushFile_waits_out_the_vm_agent_boot_and_retries()
+    {
+        // observed against the real daemon: right after the start beat reports Running, the
+        // VM agent is not listening yet — the files/exec plane answers 500 "VM agent isn't
+        // currently running". The daemon-config ensure must wait it out (the agent boot is
+        // part of "started"), not fail the provisioning beat.
+        var pushes = new Queue<HttpResponseMessage>([
+            Json(HttpStatusCode.InternalServerError,
+                """{"type":"error","error":"VM agent isn't currently running","error_code":500}"""),
+            SyncEnvelope("{}"),
+        ]);
+        var handler = new FakeIncusHandler().Route(_ => pushes.Dequeue());
+        var client = Client(handler);
+
+        await client.PushFileAsync("pi-vm-x", "/etc/docker/daemon.json", "{\"a\": 1}", CancellationToken.None);
+
+        Assert.Equal(2, handler.Requests.Count); // the retry landed on the same call, not the caller's beat
+    }
+
+    [Fact]
+    public async Task PushFile_still_throws_when_the_agent_never_comes_up()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.InternalServerError,
+                """{"type":"error","error":"VM agent isn't currently running","error_code":500}"""));
+        var client = Client(handler, agentBootTimeoutMs: 100); // a short ceiling keeps the test fast
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.PushFileAsync("pi-vm-x", "/etc/docker/daemon.json", "{}", CancellationToken.None));
+    }
 
     [Fact]
     public async Task ReadFile_returns_the_daemons_raw_content()

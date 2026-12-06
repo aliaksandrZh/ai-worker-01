@@ -4,7 +4,8 @@ using System.Text;
 namespace PiAgent.RunWorker.Tests;
 
 /// <summary>Shared fake-Incus-daemon plumbing: response envelopes the Incus REST API would
-/// send over the unix socket, and a routing fake handler. Prior art: the fake docker handler
+/// send over the (retired) unix socket or the hardened TLS transport, and a routing fake
+/// handler. Prior art: the fake docker handler
 /// in DockerProvisioningClientTests.</summary>
 internal static class IncusResponses
 {
@@ -29,7 +30,7 @@ internal static class IncusResponses
 
 /// <summary>A request snapshot: HttpClient disposes request content after sending, so the
 /// body is captured eagerly, inside the handler.</summary>
-internal sealed record RecordedRequest(HttpMethod Method, string PathAndQuery, string Body);
+internal sealed record RecordedRequest(HttpMethod Method, string PathAndQuery, string Body, Uri? RequestUri);
 
 /// <summary>A fake Incus daemon: requests are routed through predicates in registration
 /// order; an unrouted request fails the test loudly instead of faking a response.</summary>
@@ -49,7 +50,8 @@ internal sealed class FakeIncusHandler : HttpMessageHandler
         Requests.Add(new RecordedRequest(
             request.Method,
             request.RequestUri!.PathAndQuery,
-            request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
+            request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken),
+            request.RequestUri));
         var response = _routes.Select(route => route(request)).FirstOrDefault(matched => matched is not null);
         if (response is null)
             throw new InvalidOperationException($"unrouted request: {request.Method} {request.RequestUri}");

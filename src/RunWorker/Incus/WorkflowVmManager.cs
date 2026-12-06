@@ -100,10 +100,11 @@ public sealed class WorkflowVmManager(
         // the host-side listen address (the bridge IP) and the VM's pinned static address
         // (derived from the port) — Incus's NAT-proxy semantics for VMs: nat is mandatory,
         // the connect target must be a static IPv4 of the instance, and host-loopback is
-        // never forwarded, so the daemon endpoint is tcp://{bridge}:{port}, not 127.0.0.1
-        var networkIpv4 = await vm.GetNetworkIpv4Async(_incus.BridgeNetwork, ct);
-        var addresses = new VmAddresses(
-            BridgeHostIp(networkIpv4), VmAddress(networkIpv4!, port), port);
+        // never forwarded, so the daemon endpoint is tcp://{bridge}:{port}, not 127.0.0.1.
+        // The bridge IP is configuration (compose's INCUS_BRIDGE_IP): a restricted
+        // certificate sees a redacted network config (ticket #92, observed on 6.0.7).
+        var bridgeIp = BridgeHostIp(_incus.BridgeIp);
+        var addresses = new VmAddresses(bridgeIp, VmAddress(bridgeIp, port), port);
         var snapshot = await vm.GetVmStateAsync(vmName, ct);
         if (snapshot.State == "gone" || registered is null)
         {
@@ -128,8 +129,8 @@ public sealed class WorkflowVmManager(
         var registered = await registryStore.GetVmAsync(workflowId, ct)
             ?? throw new IncusProvisioningException(
                 $"workflow {workflowId}: no VM in the run registry — incus provisioning never completed");
-        var networkIpv4 = await vm.GetNetworkIpv4Async(_incus.BridgeNetwork, ct);
-        return new VmEndpoint(BridgeHostIp(networkIpv4), registered.Port, VmAddress(networkIpv4!, registered.Port));
+        var bridgeIp = BridgeHostIp(_incus.BridgeIp);
+        return new VmEndpoint(bridgeIp, registered.Port, VmAddress(bridgeIp, registered.Port));
     }
 
     /// <summary>
@@ -256,15 +257,16 @@ public sealed class WorkflowVmManager(
     internal VmPlan BuildPlan(string vmName, VmAddresses addresses) =>
         new(vmName, _incus.BaseImageFingerprint, Devices(addresses));
 
-    /// <summary>The host-side IPv4 of the managed bridge network — `a.b.c.d/plen` → `a.b.c.d`.
-    /// A bridge without an IPv4 address cannot host NAT proxies (the listen side has no
-    /// address) — incus mode is misconfigured and fails closed here.</summary>
-    private string BridgeHostIp(string? networkIpv4)
+    /// <summary>The host-side IPv4 of the managed bridge network, from configuration —
+    /// `Incus:BridgeIp` (compose's INCUS_BRIDGE_IP), optional `a.b.c.d/plen` prefix spelling
+    /// stripped. A bridge without an IPv4 address cannot host NAT proxies (the listen side
+    /// has no address) — incus mode is misconfigured and fails closed here.</summary>
+    private string BridgeHostIp(string configuredBridgeIp)
     {
-        if (networkIpv4 is null || !networkIpv4.Contains('.'))
+        if (configuredBridgeIp is null || !configuredBridgeIp.Contains('.'))
             throw new IncusProvisioningException(
-                $"bridge network '{_incus.BridgeNetwork}' has no IPv4 address (networkIpv4: {networkIpv4 ?? "unset"}) — VMs cannot be provisioned");
-        return networkIpv4.Split('/')[0];
+                $"bridge IP not configured (set {IncusOptions.SectionName}:{nameof(IncusOptions.BridgeIp)} to the managed bridge's host-side IPv4) — VMs cannot be provisioned");
+        return configuredBridgeIp.Split('/')[0];
     }
 
     /// <summary>The VM's pinned address, derived from its daemon port — one derivation, two

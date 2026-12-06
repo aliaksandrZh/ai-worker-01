@@ -189,6 +189,13 @@ NAT proxy device:
   image at its next rebuild remains an acceptable later simplification.
 - The VM name and daemon port live in the run registry (`orch_vm`, keyed by the Workflow
   GUID) — stop, inspect and reconnect survive worker restarts.
+- The transport to the Incus daemon is a **restricted TLS client** (ticket #92): HTTPS to
+  `Incus:Endpoint` with the client certificate from the host-managed secrets mount, every
+  request scoped to `Incus:Project` (`azh`). The app host's compose service mounts **no**
+  Incus socket and adds **no** host group — the blast radius of a compromised app host is
+  the `azh` project's instances: it can neither touch other projects' instances nor host
+  storage/network configuration ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md),
+  the ticket #92 amendment).
 - Provisioning is idempotent-guarded like container provisioning: a crashed attempt
   converges on retry (create 409 = the existing VM is reused; a registry-less VM is
   device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
@@ -202,11 +209,25 @@ container up → callbacks through the bridge publication → terminal event):
 1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
    TCP listener and the registry mirror are repaired by provisioning, so no special baking
    is needed), then pin its fingerprint: `Incus:BaseImageFingerprint`.
-2. `deploy/.env`: `RunWorker__ProvisionMode=incus`, `Incus__BaseImageFingerprint`, and
+2. The hardened transport (ticket #92): `bash deploy/incus/setup-azh-project.sh` — creates
+   the `azh` project (a pure instance sandbox: every `features.*` off, so the project
+   shares the base image, the profiles and the bridge network from the default project),
+   generates the client certificate into the host-managed secrets dir (the PEM bundle
+   `secrets/incus-client.pem` — the same delivery as the GitHub PAT files), and adds it to
+   the trust store **restricted** to `azh` (`incus config trust add-certificate
+   --restricted --projects azh`). The script verifies the negative check live: an instance
+   create in the `default` project is refused (403) — the daemon enforces the confinement,
+   and the transport never even addresses another project (every request carries
+   `?project=azh`; the `X-Incus-project` header is not honored on Incus 6.0.7).
+3. `deploy/.env`: `RunWorker__ProvisionMode=incus`, `Incus__BaseImageFingerprint`, and
    `INCUS_BRIDGE_IP` (the managed bridge's host-side IPv4 — `incus network get incusbr0`).
-3. `task build-agents` — builds the profile images and pushes them to the local registry.
-4. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications),
-   then drive a stub Run through the loop (`@bot /start` or the stub levers).
+   The bridge IP is configuration because a restricted certificate sees a **redacted**
+   network config (an empty config map — observed on Incus 6.0.7), so the manager cannot
+   read it from the daemon anymore.
+4. `task build-agents` — builds the profile images and pushes them to the local registry.
+5. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications and
+   the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
+   stub levers).
 
 ## Invariants
 
@@ -233,9 +254,14 @@ container up → callbacks through the bridge publication → terminal event):
 | `RunTimeout` | watchdog ceiling per Run |
 | `StopGracePeriod` | how long a stop waits before the container is killed |
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
-| `Incus:SocketPath` | Incus REST API unix socket (incus mode) |
+| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` |
+| `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
+| `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). Default `azh` |
+| `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |
+| `Incus:ServerFingerprint` | optional SHA-256 pin of the daemon's self-signed server certificate; empty = accept as-is (host-loopback endpoint; the trust anchor is the client certificate) |
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
 | `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
+| `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
 | `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) |
