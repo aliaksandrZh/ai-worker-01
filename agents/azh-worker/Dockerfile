@@ -14,8 +14,27 @@
 # install script at build time. (.NET 10 publishes no Debian-slim variants: the official SDK
 # image is Ubuntu noble; the SDK ships its own bits, only its libc deps are installed below.)
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
+ARG DOCKER_CLI_IMAGE=docker:29.10.1-cli
+ARG DOCKER_COMPOSE_IMAGE=docker:29.10.1-dind
 
 FROM ${DOTNET_SDK_IMAGE} AS dotnet
+
+# Docker CLI + compose plugin (owner decision, ticket #85 — fleet policy): projects the agent
+# serves may drive `docker compose` against their VM's daemon (DOCKER_HOST, unsecured TCP —
+# the image ships the CLI only, never a daemon; compose-created containers and networks live
+# on the same VM daemon, other agents' VMs stay unreachable, ADR-0010's boundary holds).
+# Same version family as the daemon in the base VM image azh-run-base (docker-ce 5:29.10.1) —
+# a daemon major bump = bump both pins together (the compose image is the release
+# contemporaneous with that CLI). Source: the official docker library images rather than the
+# download.docker.com apt repo (ticket #85, https://github.com/aliaksandrZh/ai-worker-01/issues/85)
+# — the apt path (keyrings + curl + version-pinned install) is broken in the Docker Desktop
+# build environment: its embedded DNS resolver answers empty for download.docker.com's large
+# CloudFront record set, while Docker Hub pulls go through the host daemon. The -cli/-dind
+# images ship the same bits as the docker-ce-cli/docker-compose-plugin packages:
+# /usr/local/bin/docker (CLI) and /usr/local/libexec/docker/cli-plugins/docker-compose (plugin).
+# The ARG pins above are global (before the first FROM) so every FROM sees them.
+FROM ${DOCKER_CLI_IMAGE} AS docker-cli
+FROM ${DOCKER_COMPOSE_IMAGE} AS docker-compose
 
 FROM agent-runtime-base:latest
 # gh CLI: the worker's one GitHub API interface (it already holds the push carve-out credential).
@@ -40,24 +59,11 @@ RUN apt-get update \
     && dpkg -i "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
     && rm -f "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" /tmp/gh.checksums
 
-# Docker CLI + compose plugin (owner decision, ticket #85 — fleet policy): projects the agent
-# serves may drive `docker compose` against their VM's daemon (DOCKER_HOST, unsecured TCP —
-# the image ships the CLI only, never a daemon; compose-created containers and networks live
-# on the same VM daemon, other agents' VMs stay unreachable, ADR-0010's boundary holds).
-# Same version family as the daemon in the base VM image azh-run-base (docker-ce 5:29.10.1) —
-# a daemon major bump = bump both pins together (the compose pin is the release
-# contemporaneous with that CLI). The version-pinned apt install keeps builds reproducible.
-ARG DOCKER_CLI_VERSION=5:29.10.1-1~debian.12~bookworm
-ARG DOCKER_COMPOSE_VERSION=2.40.3-1~debian.12~bookworm
-RUN install -m 0755 -d /etc/apt/keyrings \
-    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
-    && chmod a+r /etc/apt/keyrings/docker.asc \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-        docker-ce-cli="${DOCKER_CLI_VERSION}" \
-        docker-compose-plugin="${DOCKER_COMPOSE_VERSION}" \
-    && rm -rf /var/lib/apt/lists/*
+# The pinned CLI and compose plugin ride in from the official docker library images above
+# (see the comment there) — no apt repo, no keyring dance, no download.docker.com at build time.
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose \
+    /usr/local/lib/docker/cli-plugins/docker-compose
 
 COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 ENV DOTNET_ROOT=/usr/share/dotnet \
