@@ -22,7 +22,7 @@ cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
 INNER="deploy/images/install-azh-run-base.sh"
 BUILD_VM="azh-img-build"
 ALIAS="azh-run-base"
-DOCKER_VERSION="${DOCKER_VERSION:-26.0.0-1}"
+DOCKER_VERSION="${DOCKER_VERSION:-5:29.10.1-1~ubuntu.24.04~noble}"
 # The bridge IP comes from Incus itself — the source of truth both the VM's
 # daemon.json mirror and deploy/.env must agree with.
 INCUS_BRIDGE_IP="${INCUS_BRIDGE_IP:-$(incus network get incusbr0 ipv4.address | cut -d/ -f1)}"
