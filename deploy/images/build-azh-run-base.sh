@@ -79,7 +79,7 @@ incus stop "$BUILD_VM" --timeout 120
 incus publish "$BUILD_VM" \
   --alias "$ALIAS" \
   --reuse \
-  --description "azh Run Worker base VM: Ubuntu 24.04, docker-ce $DOCKER_VERSION (built $(date -u +%Y-%m-%dT%H:%MZ), ADR-0010)"
+  description="azh Run Worker base VM: Ubuntu 24.04, docker-ce $DOCKER_VERSION (built $(date -u +%Y-%m-%dT%H:%MZ), ADR-0010)"
 
 incus delete "$BUILD_VM" --force 2>/dev/null || true
 
