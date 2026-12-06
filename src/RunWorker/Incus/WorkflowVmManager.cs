@@ -177,7 +177,7 @@ public sealed class WorkflowVmManager(
             await Task.Delay(TimeSpan.FromSeconds(1), ct);
         }
         throw new IncusProvisioningException(
-            $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {timeout.TotalSeconds:s}s of the config restart");
+            $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {timeout.TotalSeconds:0.#}s of the config restart");
     }
 
     internal const string DaemonJsonPath = "/etc/docker/daemon.json";

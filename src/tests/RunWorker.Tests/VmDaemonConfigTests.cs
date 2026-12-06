@@ -101,8 +101,10 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
 
         await _manager.EnsureRunningAsync(Workflow, CancellationToken.None);
 
-        Assert.Equal("{}", _vm.Files[WorkflowVmManager.DaemonJsonPath]); // the drifted state was observed
-        Assert.True(_vm.ExecCalls.Count > execs);                       // and repaired with a restart
+        // the drifted state was observed and repaired: the correct content is back and the
+        // config restart ran again
+        Assert.Equal(_manager.DaemonJson("10.154.34.1"), _vm.Files[WorkflowVmManager.DaemonJsonPath]);
+        Assert.True(_vm.ExecCalls.Count > execs);
     }
 
     [Fact]
