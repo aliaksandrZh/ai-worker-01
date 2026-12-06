@@ -54,6 +54,10 @@ public static class WorkflowVm
     public static string Name(Guid workflowId) => $"{NamePrefix}{workflowId:N}";
 }
 
+/// <summary>The three address facts one VM's devices are built from: the bridge's host-side
+/// listen IP, the VM's pinned static address, and the allocated daemon port.</summary>
+internal sealed record VmAddresses(string BridgeIp, string VmIp, int Port);
+
 public sealed class WorkflowVmManager(
     IVmProvisioner vm,
     RunRegistryStore registryStore,
@@ -75,8 +79,8 @@ public sealed class WorkflowVmManager(
         // the connect target must be a static IPv4 of the instance, and host-loopback is
         // never forwarded, so the daemon endpoint is tcp://{bridge}:{port}, not 127.0.0.1
         var networkIpv4 = await vm.GetNetworkIpv4Async(_incus.BridgeNetwork, ct);
-        var bridgeIp = BridgeHostIp(networkIpv4);
-        var vmIp = VmAddress(networkIpv4!, port);
+        var addresses = new VmAddresses(
+            BridgeHostIp(networkIpv4), VmAddress(networkIpv4!, port), port);
         var snapshot = await vm.GetVmStateAsync(vmName, ct);
         if (snapshot.State == "gone" || registered is null)
         {
@@ -84,15 +88,15 @@ public sealed class WorkflowVmManager(
             // provisioning attempt converges on retry — same name, same port, no duplicate.
             // Devices are re-attached (a same-name attach replaces a drifted device), so a
             // VM recovered without its registry row repairs itself, never destroys its cache.
-            await vm.CreateAsync(BuildPlan(vmName, bridgeIp, vmIp, port), ct);
-            foreach (var device in Devices(bridgeIp, vmIp, port))
+            await vm.CreateAsync(BuildPlan(vmName, addresses), ct);
+            foreach (var device in Devices(addresses))
                 await vm.AttachDeviceAsync(vmName, device, ct);
         }
 
         if (!await vm.StartAndWaitRunningAsync(vmName, TimeSpan.FromSeconds(_incus.VmStartTimeoutSeconds), ct))
             throw new IncusProvisioningException($"VM {vmName} did not reach Running");
-        await registryStore.UpsertVmAsync(new VmEntry(workflowId, vmName, port), ct);
-        logger.LogInformation("workflow {workflow}: VM {vm} running, daemon on tcp://{bridge}:{port}", workflowId, vmName, bridgeIp, port);
+        await registryStore.UpsertVmAsync(new VmEntry(workflowId, vmName, addresses.Port), ct);
+        logger.LogInformation("workflow {workflow}: VM {vm} running, daemon on tcp://{bridge}:{port}", workflowId, vmName, addresses.BridgeIp, addresses.Port);
     }
 
     public async Task StopAsync(Guid workflowId, CancellationToken ct)
@@ -135,8 +139,9 @@ public sealed class WorkflowVmManager(
     /// on the bridge, and the NAT proxy device publishing the VM's Docker daemon on the
     /// allocated `tcp:{bridge}:{port}` (Incus VM proxies are NAT-only; the connect target
     /// must be the instance's static IPv4, and host-loopback is never forwarded).</summary>
-    internal IReadOnlyList<VmDevice> Devices(string bridgeIp, string vmIp, int port)
+    internal IReadOnlyList<VmDevice> Devices(VmAddresses addresses)
     {
+        var (bridgeIp, vmIp, port) = addresses;
         var devices = new List<VmDevice>
         {
             new VmProxyDevice("docker-daemon", $"tcp:{bridgeIp}:{port}", $"tcp:{vmIp}:2375"),
@@ -148,8 +153,8 @@ public sealed class WorkflowVmManager(
         return devices;
     }
 
-    internal VmPlan BuildPlan(string vmName, string bridgeIp, string vmIp, int port) =>
-        new(vmName, _incus.BaseImageFingerprint, Devices(bridgeIp, vmIp, port));
+    internal VmPlan BuildPlan(string vmName, VmAddresses addresses) =>
+        new(vmName, _incus.BaseImageFingerprint, Devices(addresses));
 
     /// <summary>The host-side IPv4 of the managed bridge network — `a.b.c.d/plen` → `a.b.c.d`.
     /// A bridge without an IPv4 address cannot host NAT proxies (the listen side has no
@@ -201,7 +206,7 @@ public sealed class WorkflowVmManager(
             if (!existing.StartsWith(WorkflowVm.NamePrefix, StringComparison.Ordinal) || registeredNames.Contains(existing))
                 continue; // the registry already speaks for it (or it is not ours)
             var devices = await vm.GetInstanceDevicesAsync(existing, ct);
-            var port = devices is null ? null : ProxyPort(devices);
+            var port = devices is null ? null : VmDevices.ProxyPort(devices);
             if (port is { } p)
                 claimed.Add(p);
         }
@@ -225,17 +230,6 @@ public sealed class WorkflowVmManager(
             $"no free daemon port in {_incus.DaemonPortBase}..{_incus.DaemonPortBase + _incus.DaemonPortRange - 1}");
     }
 
-    /// <summary>An existing VM's daemon-proxy port, parsed from its devices block; null when
-    /// the proxy device is absent or malformed.</summary>
-    private static int? ProxyPort(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> devices)
-    {
-        if (!devices.TryGetValue("docker-daemon", out var proxy)
-            || !proxy.TryGetValue("listen", out var listen))
-            return null;
-        // listen is `tcp:<bridge>:<port>`; the trailing segment is the port
-        var segments = listen.Split(':');
-        return segments.Length is 3 && int.TryParse(segments[2], out var port) ? port : null;
-    }
 }
 
 /// <summary>Worker-startup reaper (ADR-0010): destroys Incus VMs the run registry does not

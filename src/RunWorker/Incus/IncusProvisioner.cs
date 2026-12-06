@@ -48,7 +48,9 @@ public sealed record VmPlan(string Name, string ImageFingerprint, IReadOnlyList<
 /// <summary>An Incus device attached to a VM's definition.</summary>
 public abstract record VmDevice(string Name);
 
-/// <summary>A proxy device publishing a VM-side TCP endpoint on the host (`tcp:127.0.0.1:<port>` → VM daemon).</summary>
+/// <summary>A proxy device publishing a VM-side TCP endpoint on a host address (NAT mode:
+/// the listen is a host interface address — the bridge IP, never 127.0.0.1 — and the
+/// connect target must be one of the instance's static IPv4 addresses).</summary>
 public sealed record VmProxyDevice(string Name, string ListenAddress, string ConnectAddress) : VmDevice(Name);
 
 /// <summary>A disk device mounting a host directory at an in-VM path (host run tree, secrets).</summary>
@@ -101,6 +103,23 @@ public interface IVmProvisioner
     /// address derives from the port, so an unclaimed port would double-book an IP.</summary>
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>?> GetInstanceDevicesAsync(
         string vm, CancellationToken cancellationToken);
+}
+
+/// <summary>Reads the device shapes the provisioning client produces — beside the shapes
+/// themselves, so a device-definition change updates its readers.</summary>
+public static class VmDevices
+{
+    /// <summary>An existing VM's daemon-proxy port, parsed from its devices block; null when
+    /// the proxy device is absent or malformed.</summary>
+    public static int? ProxyPort(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> devices)
+    {
+        if (!devices.TryGetValue("docker-daemon", out var proxy)
+            || !proxy.TryGetValue("listen", out var listen))
+            return null;
+        // listen is `tcp:<bridge>:<port>`; the trailing segment is the port
+        var segments = listen.Split(':');
+        return segments.Length is 3 && int.TryParse(segments[2], out var port) ? port : null;
+    }
 }
 
 public sealed class IncusProvisioningClient : IVmProvisioner

@@ -12,7 +12,7 @@ Consumed:
 | Event | Meaning |
 |---|---|
 | `run_scheduled` | ensure the workflow's VM (incus mode), provision the workspace/session/container and start the agent |
-| `run_stop_requested` | stop the running container and destroy the workflow's VM (the Orchestrator's terminal beat: issue closure or `/stop`) |
+| `run_stop_requested` | stop the running container (the Orchestrator's stop paths: issue closure, `/stop`, and escalation parking — only the first two are workflow-terminal) |
 | `agent_callback` | progress, tool and terminal callbacks from the Bridge |
 | `workflow_vm_release_requested` | destroy the released workflow's VM when no run is in flight (the Orchestrator's terminal VM beat — the idle close/cancel case; a release with an in-flight run defers to the stop request right ahead of it on the stream) |
 
@@ -145,12 +145,14 @@ POST /events        (Bridge → app host)
 
 One Incus VM per Workflow ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)), named
 by the Workflow GUID (`pi-vm-<guid>`), holding that workflow's Docker daemon behind a
-`127.0.0.1:<port>` proxy device:
+NAT proxy device:
 
 - **Created** on the workflow's first `run_scheduled`; **started** again on every later Run
   of the same workflow (`/resume` included); **stopped** when a Run settles; **destroyed**
-  when the Workflow closes or is cancelled (a `run_stop_requested` is always that terminal
-  beat; `item_closed` covers the close of an idle workflow).
+  when the Workflow closes or is cancelled. The destroy beat is the Orchestrator's
+  `workflow_vm_release_requested` (emitted after the in-flight run's stop request) — a
+  `run_stop_requested` alone is *not* terminal: escalation parking stops the Run and the
+  workflow continues on `/resume`, where the VM and its Docker cache must survive.
 - Disk devices mount the host run-tree root and secrets directory at their existing
   absolute paths, so the container binds stay byte-identical.
 - Incus's VM proxy semantics shape the endpoint: VM proxies are NAT-mode only, a NAT

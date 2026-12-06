@@ -124,10 +124,12 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_run_stop_request_destroys_the_workflow_vm()
+    public async Task A_run_stop_request_does_not_destroy_the_vm_the_release_beat_does()
     {
-        // run_stop_requested is the Orchestrator's terminal beat for the workflow
-        // (issue closure or /stop): the run settles cancelled and the VM goes with it
+        // run_stop_requested is not workflow-terminal: escalation parking emits it too,
+        // and that workflow continues on /resume — the VM and its Docker cache must survive.
+        // The Orchestrator's workflow_vm_release_requested (right behind it on the stream,
+        // after the run settles) is the destroy beat.
         await StartRunAsync(runId: 7);
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
 
@@ -135,9 +137,34 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Single((await _fx.AppendedAsync()).OfType<RunCancelled>());
-        Assert.Equal("gone", _vm.StateOf(registered!.Name)); // the VM was destroyed
-        Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two)); // and forgotten
+        Assert.Equal("Running", _vm.StateOf(registered!.Name)); // the VM stayed up
+        Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two));
+        Assert.Empty(_vm.DeleteCalls);
+
+        await _consumer.HandleAsync(new WorkflowVmReleaseRequested
+            { Owner = "o", Repo = "r", ItemNumber = 1, WorkflowId = TestWorkflowIds.Two, Reason = "closed" },
+            attempt: 1, causationId: 0, CancellationToken.None);
+
+        Assert.Equal("gone", _vm.StateOf(registered.Name)); // the release destroyed it
+        Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
         Assert.Contains(registered.Name, _vm.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task An_escalation_stop_leaves_the_vm_running_for_the_resume()
+    {
+        // the Orchestrator parks the workflow for human input with a stop request and no
+        // release: the run settles cancelled and the SAME VM starts again on /resume
+        await StartRunAsync(runId: 7);
+        var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
+
+        await _consumer.HandleAsync(new RunStopRequested { RunId = 7, Owner = "o", Repo = "r", ItemNumber = 1, Reason = "escalated" },
+            attempt: 1, causationId: 0, CancellationToken.None);
+        await StartRunAsync(runId: 8);
+
+        Assert.Single(_vm.CreatedPlans); // no re-provisioning — the VM and its cache survived
+        Assert.Equal(2, _vm.StartCalls.Count);
+        Assert.Equal(registered, await _store.GetVmAsync(TestWorkflowIds.Two));
     }
 
     [Fact]
@@ -159,10 +186,11 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_vm_release_with_a_run_in_flight_leaves_the_destroy_to_the_stop_request()
+    public async Task A_vm_release_processed_while_the_run_is_still_in_flight_waits_for_a_redelivery()
     {
-        // the stop request is right behind the release on the same stream: destroying here
-        // would pull the substrate out from under the still-running container
+        // the stop request is right ahead of the release on the same stream, but delivery
+        // is at-least-once: a release processed before the run settles must not destroy
+        // under the still-running container — the redelivered release finishes the job
         await StartRunAsync(runId: 7);
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
 
@@ -174,9 +202,15 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two)); // the registry row stays
         Assert.Equal("Running", _vm.StateOf(registered!.Name));
 
-        // the stop request arrives and does the destroy
+        // the stop request settles the run (the VM survives a plain stop)...
         await _consumer.HandleAsync(new RunStopRequested { RunId = 7, Owner = "o", Repo = "r", ItemNumber = 1, Reason = "cancelled" },
             attempt: 1, causationId: 0, CancellationToken.None);
+        Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two));
+
+        // ...and the redelivered release destroys the VM
+        await _consumer.HandleAsync(new WorkflowVmReleaseRequested
+            { Owner = "o", Repo = "r", ItemNumber = 1, WorkflowId = TestWorkflowIds.Two, Reason = "closed" },
+            attempt: 2, causationId: 0, CancellationToken.None);
         Assert.Equal("gone", _vm.StateOf(registered.Name));
         Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
     }

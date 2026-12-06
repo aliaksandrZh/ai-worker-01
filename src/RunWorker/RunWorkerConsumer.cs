@@ -187,9 +187,10 @@ public sealed class RunWorkerConsumer(
                 ItemNumber = scheduled.Input.ItemNumber,
                 CausationId = causationId,
             }, ct);
-          
+
             await registryStore.InsertAsync(entry, created, ct);
-            logger.LogInformation("run {run} started in {container}", scheduled.RunId, containerName);        }
+            logger.LogInformation("run {run} started in {container}", scheduled.RunId, containerName);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             await log.AppendAsync(new RunFailed
@@ -242,27 +243,26 @@ public sealed class RunWorkerConsumer(
             ItemNumber = entry.Input.ItemNumber,
             CausationId = causationId,
         }, ct);
-        // a run stop request is always the Orchestrator's terminal beat for the workflow
-        // (issue closure or /stop — its only stop-request paths): the workflow is closing or
-        // cancelled, so its VM is destroyed with the run. The Orchestrator's VM release
-        // (right behind this event on the stream) is the guarded second beat; a later /start
-        // of the same workflow provisions a fresh VM (it holds no authoritative state).
-        await DestroyVmQuietlyAsync(entry.WorkflowId, runId, ct);
+        // the VM survives the stop: run_stop_requested also parks workflows for human input
+        // (escalation), where the workflow continues on /resume and the VM's Docker cache
+        // must survive — destroying is the workflow_vm_release_requested beat alone
         logger.LogInformation("run {run} stopped on request", runId);
     }
 
     /// <summary>
     /// The Orchestrator's workflow-terminal beat (ADR-0010): destroy the released
-    /// workflow's VM — unless a run is still in flight, whose stop request (emitted just
-    /// before the release on the same stream) is about to settle it and destroy the VM
-    /// itself; destroying here would pull the substrate out from under the container.
+    /// workflow's VM. A run stop request on the same stream is not this beat — it also
+    /// parks workflows for human input (escalation), where the workflow continues on
+    /// /resume. A release processed while a run is still unfinished waits for a
+    /// redelivery: the stop request emitted just ahead of it on the stream settles the
+    /// run first, and destroying under the container would pull its substrate away.
     /// </summary>
     private async Task HandleVmReleaseAsync(WorkflowVmReleaseRequested release, CancellationToken ct)
     {
         var workflowId = release.WorkflowId
             ?? throw new PermanentDeliveryException("workflow_vm_release_requested carries no workflowId");
         if (await registryStore.HasUnfinishedRunsAsync(workflowId, ct))
-            return; // the in-flight run's stop settles it and destroys the VM
+            return; // the in-flight run's stop settles it; a redelivered release destroys
         await DestroyVmQuietlyAsync(workflowId, release.ItemNumber, ct);
     }
 
