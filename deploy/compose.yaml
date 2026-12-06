@@ -72,8 +72,10 @@ services:
       # Agent profile images are built at deploy time (task build-agents): base + agent-<profile>:latest
       RunWorker__ImageTag: latest
       # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct;
-      # the transport is a restricted TLS client (ticket #92) — the override file wires its knobs:
-      # RunWorker__ProvisionMode: incus
+      # the transport is a restricted TLS client (ticket #92) — the override file wires its knobs.
+      # The mode is .env-wired (deploy/.env: RunWorker__ProvisionMode=direct|incus) — without
+      # this interpolation the .env value never reaches the container (observed).
+      RunWorker__ProvisionMode: ${RunWorker__ProvisionMode:-direct}
       # Incus__BaseImageFingerprint: <sha256 fingerprint of the manually built base VM image>
     volumes:
       # The Run Worker provisions agent containers — the Docker socket, read-write. The Incus
