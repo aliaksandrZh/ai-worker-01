@@ -70,3 +70,8 @@ tasks:
             docker tag "agent-$n:latest" "$REGISTRY/library/agent-$n:latest"
             docker push "$REGISTRY/library/agent-$n:latest"
           done
+
+  build-azh-run-base:
+    desc: 'Build and import the Run Worker base VM image (azh-run-base) via cloud-init (definition + script live together in deploy/images/; zero new host-side dependencies); re-points the azh-run-base alias at the new fingerprint'
+    cmds:
+      - ./deploy/images/build-azh-run-base.sh
