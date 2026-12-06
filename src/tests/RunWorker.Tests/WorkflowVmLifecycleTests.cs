@@ -208,6 +208,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         // devices re-attached on the recovered attempt (drift repair, not destruction)
         Assert.Equal([
             ("pi-vm-" + workflow.ToString("N"), "docker-daemon"),
+            ("pi-vm-" + workflow.ToString("N"), "eth0"),
             ("pi-vm-" + workflow.ToString("N"), "runs"),
             ("pi-vm-" + workflow.ToString("N"), "secrets")],
             _vm.AttachCalls.Select(c => (c.Vm, c.DeviceName)).Distinct());
