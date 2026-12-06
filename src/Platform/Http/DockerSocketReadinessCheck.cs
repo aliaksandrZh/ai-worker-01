@@ -79,4 +79,25 @@ public static class SocketHttpClient
         };
         return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }; // callers bound via cancellation/timeout
     }
+
+    /// <summary>HTTP over plain TCP to one IPv4 endpoint — the Incus-mode Docker provisioning
+    /// clients (ADR-0010: the per-Workflow VM's daemon behind its NAT proxy device). The client
+    /// still addresses `http://localhost/...` (the Docker client's URL shape); the connect
+    /// callback reroutes every connection to the given endpoint, so one client class serves
+    /// both postures.</summary>
+    public static HttpClient CreateTcp(string host, int port, int connectTimeoutSeconds = 5)
+    {
+        var endpoint = new IPEndPoint(IPAddress.Parse(host), port);
+        var handler = new SocketsHttpHandler
+        {
+            ConnectCallback = async (_, token) =>
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.IP);
+                await socket.ConnectAsync(endpoint, token);
+                return new NetworkStream(socket, ownsSocket: true);
+            },
+            ConnectTimeout = TimeSpan.FromSeconds(connectTimeoutSeconds),
+        };
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }; // callers bound via cancellation/timeout
+    }
 }

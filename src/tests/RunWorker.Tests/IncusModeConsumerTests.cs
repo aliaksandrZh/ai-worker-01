@@ -1,0 +1,162 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using PiAgent.Events;
+using PiAgent.Events.Postgres;
+using PiAgent.RunWorker;
+using PiAgent.RunWorker.Docker;
+using PiAgent.RunWorker.Incus;
+using PiAgent.Tests.Postgres;
+using Xunit;
+
+namespace PiAgent.RunWorker.Tests;
+
+/// <summary>
+/// The tracer's posture switch on the consumer seam (ticket #85, ADR-0010): in incus mode
+/// the agent container is provisioned by the workflow VM's daemon (the endpoint resolved
+/// from the registry), the agent receives DOCKER_HOST for its VM's daemon and a callback
+/// base pointing at the bridge gateway, and the agent network is ensured on the VM daemon.
+/// A direct-mode Run behaves exactly as before — the explicit regression check.
+/// </summary>
+[Collection("PostgresLog")]
+public sealed class IncusModeConsumerTests : IAsyncLifetime
+{
+    private readonly PostgresFixture _fx;
+    private readonly EventQueueStore _log;
+    private readonly RunRegistryStore _store;
+    private readonly FakeVmProvisioner _vm = new();
+    private readonly RecordingProvisioner _docker = new();
+    private readonly string _workspace;
+    private readonly WorkflowVmManager _manager;
+    private static readonly Guid Workflow = TestWorkflowIds.Two;
+
+    public IncusModeConsumerTests(PostgresFixture fx)
+    {
+        _fx = fx;
+        _log = fx.Log;
+        _store = RunContainerSchema.Store(fx);
+        _workspace = Path.Combine(Path.GetTempPath(), "pi-incus-consumer-tests", Guid.NewGuid().ToString("N"));
+        _manager = new WorkflowVmManager(
+            _vm, _store,
+            Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", RegistryPort = 5000 }),
+            Options.Create(new RunWorkerOptions
+            {
+                WorkspaceRoot = _workspace,
+                SecretsHostDir = "/host/secrets",
+            }),
+            NullLogger<WorkflowVmManager>.Instance);
+    }
+
+    public Task InitializeAsync() => _fx.ResetAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private RunWorkerConsumer IncusConsumer() =>
+        new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
+            Options.Create(new RunWorkerOptions
+            {
+                WorkspaceRoot = _workspace,
+                ProvisionMode = ProvisionMode.Incus,
+            }),
+            NullLogger<RunWorkerConsumer>.Instance);
+
+    private RunWorkerConsumer DirectConsumer() =>
+        new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
+            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            NullLogger<RunWorkerConsumer>.Instance);
+
+    private static RunInput StubInput() => new RunInput
+    {
+        Owner = "o", Repo = "r", ItemNumber = 1, PrNumber = null,
+        Command = "/start", Profile = "stub",
+        AgentBranch = null, DefaultBranch = "main", ReviewHeadSha = null,
+    };
+
+    private async Task StartRunAsync(RunWorkerConsumer consumer, long runId = 7)
+    {
+        var input = StubInput();
+        await RunContainerSchema.SeedRunAsync(_fx, runId,
+            input: System.Text.Json.JsonSerializer.Serialize(input,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        await consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = Workflow, Input = input },
+            attempt: 1, causationId: 0, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Incus_mode_exports_the_vm_daemon_and_the_bridge_callback_base()
+    {
+        var consumer = IncusConsumer();
+        await StartRunAsync(consumer);
+
+        var plan = _docker.LastPlan!;
+        var port = (await _store.GetVmAsync(Workflow))!.Port;
+        // the agent container's daemon handle: the VM's pinned address (derived from the port)
+        Assert.Contains($"DOCKER_HOST=tcp://10.154.34.{10 + port % 245}:2375", plan.Env);
+        // the callbacks flow through the bridge publication: the app host's HTTP surface
+        // published on the bridge interface (the VM's view of the host is the gateway)
+        Assert.Contains("PI_CALLBACK_BASE_URL=http://10.154.34.1:8080", plan.Env);
+        // the container plan itself is unchanged: same image reference, same binds, same name
+        Assert.Equal("agent-stub:latest", plan.Image);
+        Assert.Equal("pi-session-7", plan.Name);
+        Assert.Contains($"{_workspace}/run-7/workspace:/workspace", plan.Binds);
+        // the run reached run_processing: the VM came up and the container started
+        Assert.Contains((await _fx.AppendedAsync()).OfType<RunProcessing>(), _ => _.RunId == 7);
+    }
+
+    [Fact]
+    public async Task Incus_mode_ensures_the_agent_network_and_skips_the_image_precheck()
+    {
+        var consumer = IncusConsumer();
+        await StartRunAsync(consumer);
+
+        // the VM daemon starts with no networks — the agent network is ensured there
+        Assert.Equal(new[] { "pi-agent-net" }, _docker.NetworkEnsures);
+        // the profile image arrives through the VM daemon's registry mirror: the pull happens
+        // transparently at container create, so there is no image-existence precheck
+        Assert.Equal(0, _docker.ImageChecks);
+    }
+
+    [Fact]
+    public async Task A_direct_mode_run_behaves_exactly_as_before()
+    {
+        // the explicit regression check (ticket #85): the host daemon, the image precheck,
+        // the compose callback base, no VM, no DOCKER_HOST, no network ensure
+        var consumer = DirectConsumer();
+        await StartRunAsync(consumer);
+
+        var plan = _docker.LastPlan!;
+        Assert.Contains("PI_CALLBACK_BASE_URL=http://app-host:8080", plan.Env);
+        Assert.DoesNotContain(plan.Env, e => e.StartsWith("DOCKER_HOST="));
+        Assert.Equal(1, _docker.ImageChecks); // the fail-closed image precheck ran
+        Assert.Empty(_docker.NetworkEnsures);
+        Assert.Empty(_vm.CreatedPlans);
+        Assert.Empty(_vm.ExecCalls);
+        Assert.Contains((await _fx.AppendedAsync()).OfType<RunProcessing>(), _ => _.RunId == 7);
+    }
+
+    [Fact]
+    public async Task Incus_mode_settles_through_the_vm_daemon_and_stops_the_vm()
+    {
+        var consumer = IncusConsumer();
+        await StartRunAsync(consumer);
+
+        await consumer.HandleAsync(new AgentCallback { RunId = 7, Route = "completed", Body = null },
+            attempt: 1, causationId: 0, CancellationToken.None);
+
+        // the terminal event settles the run and the VM returns to its idle posture
+        Assert.Contains((await _fx.AppendedAsync()).OfType<RunCompleted>(), _ => _.RunId == 7);
+        Assert.Equal(1, _docker.StopCalls);
+        Assert.Equal("Stopped", _vm.StateOf($"pi-vm-{Workflow:N}"));
+    }
+
+    [Fact]
+    public async Task Incus_mode_provisioning_failure_fails_the_run()
+    {
+        // the substrate is a real failure path: an unreachable VM daemon (the registry's
+        // port answered by a dead endpoint) fails provisioning, never wedges the worker
+        var consumer = IncusConsumer();
+        _docker.CreateException = new DockerProvisioningException("connection refused");
+        await StartRunAsync(consumer);
+
+        var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
+        Assert.Contains("connection refused", failed.Cause);
+    }
+}

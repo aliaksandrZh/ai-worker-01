@@ -58,8 +58,15 @@ public sealed class RunWorkerOptions
     /// <summary>Compose network agent containers join.</summary>
     public string AgentNetwork { get; set; } = "pi-agent-net";
 
-    /// <summary>The app host address as reachable from agent containers (the events endpoint).</summary>
+    /// <summary>The app host address as reachable from agent containers (the events endpoint).
+    /// Direct mode only: incus mode derives the per-VM callback base from the bridge gateway
+    /// and <see cref="IncusCallbackPort"/> (docs/run-worker.md, the workflow's VM).</summary>
     public string CallbackBaseUrl { get; set; } = "http://app-host:8080";
+
+    /// <summary>The port the app host's HTTP surface is published on the Incus bridge
+    /// interface (incus mode — deploy/compose.incus.yaml): the per-VM callback base URL is
+    /// `http://<bridge-gateway>:<this>`.</summary>
+    public int IncusCallbackPort { get; set; } = 8080;
 
     /// <summary>Agent image tag (agent-{profile}:{tag}); the Taskfile builds :latest — idempotent overwrite, no version tags.</summary>
     public string ImageTag { get; set; } = "latest";

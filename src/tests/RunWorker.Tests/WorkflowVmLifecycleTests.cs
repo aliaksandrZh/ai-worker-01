@@ -43,7 +43,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store, _manager, runOptions, NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -273,7 +273,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     public async Task Direct_mode_touches_no_vm()
     {
         var consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store, NullWorkflowVmManager.Instance,
+            new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
             NullLogger<RunWorkerConsumer>.Instance);
         var input = StubInput();

@@ -359,5 +359,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         public Task<bool> RemoveAsync(string container, CancellationToken cancellationToken) =>
             Task.FromResult(true);
+
+        public Task EnsureNetworkAsync(string network, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
     }
 }

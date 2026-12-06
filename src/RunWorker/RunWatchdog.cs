@@ -13,7 +13,7 @@ namespace PiAgent.RunWorker;
 /// </summary>
 public sealed class RunWatchdog(
     RunRegistryStore registryStore,
-    IContainerProvisioner docker,
+    IContainerProvisionerSource provisioners,
     RunWorkerConsumer consumer,
     IOptions<RunWorkerOptions> options,
     ILogger<RunWatchdog> logger) : BackgroundService
@@ -54,6 +54,10 @@ public sealed class RunWatchdog(
 
         foreach (var entry in await registryStore.LoadUnfinishedAsync(ct))
         {
+            // the inspect/stop substrate follows the run's workflow (ADR-0010): the host
+            // daemon (direct) or the workflow VM's daemon (incus) — an in-flight run's VM is
+            // always running here, it only stops at settle
+            var docker = await provisioners.ForWorkflowAsync(entry.WorkflowId, ct);
             var snapshot = await docker.GetContainerStateAsync(entry.ContainerName, ct);
 
             if (snapshot.State == "removed" || snapshot.State is "exited" or "dead")

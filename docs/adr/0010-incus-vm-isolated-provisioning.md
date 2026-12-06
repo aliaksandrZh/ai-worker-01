@@ -61,3 +61,19 @@ the VM name and daemon port are still to come with the VM provisioning itself. I
 becomes a dev-machine dependency, and VM startup cost is amortized over the Workflow's
 lifetime. The VM holds no authoritative state — run tree, session and secrets are host
 mounts — so any drift is repaired by re-provisioning.
+
+_Amended (owner decision, at implementation of ticket #85, the provisioning tracer):_ how
+the `azh-worker` profile image reaches the VM's own image store (it is built by
+`build-agents` on the host daemon, which the guest cannot see) is a **local registry +
+daemon mirror**: the compose stack runs `registry:2` on `127.0.0.1:5000`; `build-agents`
+pushes the profile images there (repo path `library/agent-<profile>` — the shape a mirror
+pull of a Docker Hub reference requests); and the provisioner pushes each VM's `daemon.json`
+mirror (through the bridge gateway, marked insecure) plus the `tcp://0.0.0.0:2375` listener
+drop-in into the fresh VM before creating the agent container — no base-VM-image rebuild
+required, the VM still holds no authoritative state, and `ContainerPlan.Image` with the
+whole provisioning code path stay untouched. Baking the config into the image at its next
+rebuild is an acceptable later simplification. In the same decision the agent profile image
+gains `docker-cli` and `docker-compose-plugin` (same version family as the VM image's
+daemon, docker-ce 26.0.0): projects the agent serves may drive `docker compose` against
+their VM's daemon via `DOCKER_HOST`; compose-created containers and networks live on the
+same VM daemon, other agents' VMs stay unreachable — the boundary above holds.

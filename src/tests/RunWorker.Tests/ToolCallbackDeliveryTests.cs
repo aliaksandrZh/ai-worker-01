@@ -99,7 +99,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
             containerId: "pi-session-7", CancellationToken.None);
 
         var consumer = new RunWorkerConsumer(
-            new RecordingProvisioner(),
+            new StaticProvisionerSource(new RecordingProvisioner()),
             new ThrowingAppendLog(_store), _store, store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = Path.GetTempPath() }),
             NullLogger<RunWorkerConsumer>.Instance);

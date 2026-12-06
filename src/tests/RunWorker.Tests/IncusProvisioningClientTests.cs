@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using PiAgent.RunWorker.Incus;
@@ -493,5 +494,118 @@ public sealed class IncusProvisioningClientTests
 
         await Assert.ThrowsAsync<IncusProvisioningException>(
             () => client.GetInstanceDevicesAsync("pi-vm-x", CancellationToken.None));
+    }
+
+    // ---- the VM file plane + exec (ticket #85: the daemon-config ensure) ----
+
+    [Fact]
+    public async Task ReadFile_returns_the_daemons_raw_content()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"registry-mirrors": []}""", Encoding.UTF8, "application/octet-stream"),
+            });
+        var client = Client(handler);
+
+        var content = await client.ReadFileAsync("pi-vm-x", "/etc/docker/daemon.json", CancellationToken.None);
+
+        Assert.Equal("""{"registry-mirrors": []}""", content);
+        Assert.Equal("/1.0/instances/pi-vm-x/files?path=%2Fetc%2Fdocker%2Fdaemon.json", handler.Requests[0].PathAndQuery);
+    }
+
+    [Fact]
+    public async Task ReadFile_maps_404_to_absent()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.NotFound, """{"type":"error","error":"not found","error_code":404}"""));
+        var client = Client(handler);
+
+        Assert.Null(await client.ReadFileAsync("pi-vm-x", "/etc/docker/daemon.json", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReadFile_throws_on_an_unexpected_status()
+    {
+        var handler = new FakeIncusHandler().Route(_ => Json(HttpStatusCode.ServiceUnavailable, "daemon down"));
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.ReadFileAsync("pi-vm-x", "/etc/docker/daemon.json", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PushFile_posts_the_content_as_octet_stream_at_the_path()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope("{}"));
+        var client = Client(handler);
+
+        await client.PushFileAsync("pi-vm-x", "/etc/docker/daemon.json", "{\"a\": 1}", CancellationToken.None);
+
+        var push = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, push.Method);
+        Assert.Equal("/1.0/instances/pi-vm-x/files?path=%2Fetc%2Fdocker%2Fdaemon.json", push.PathAndQuery);
+        Assert.Equal("{\"a\": 1}", push.Body);
+    }
+
+    [Fact]
+    public async Task CreateDirectory_posts_a_directory_request()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope("{}"));
+        var client = Client(handler);
+
+        await client.CreateDirectoryAsync("pi-vm-x", "/etc/systemd/system/docker.service.d", CancellationToken.None);
+
+        var mkdir = Assert.Single(handler.Requests);
+        Assert.Equal("/1.0/instances/pi-vm-x/files?path=%2Fetc%2Fsystemd%2Fsystem%2Fdocker.service.d", mkdir.PathAndQuery);
+    }
+
+    [Fact]
+    public async Task Exec_posts_the_command_and_awaits_the_operation()
+    {
+        var handler = new FakeIncusHandler()
+            .Route(r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath.EndsWith("/exec")
+                ? AsyncOperation("/1.0/operations/op-exec")
+                : null)
+            .Route(r => r.RequestUri!.PathAndQuery == "/1.0/operations/op-exec/wait?timeout=600"
+                ? OperationWait("Success")
+                : null);
+        var client = Client(handler);
+
+        await client.ExecAsync("pi-vm-x", ["systemctl", "restart", "docker"], CancellationToken.None);
+
+        var exec = handler.Requests.Single(r => r.Method == HttpMethod.Post);
+        using var body = JsonDocument.Parse(exec.Body);
+        Assert.Equal(new[] { "systemctl", "restart", "docker" },
+            body.RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        Assert.False(body.RootElement.GetProperty("wait-for-websocket").GetBoolean());
+        Assert.Contains(handler.Requests, r => r.PathAndQuery == "/1.0/operations/op-exec/wait?timeout=600");
+    }
+
+    [Fact]
+    public async Task Exec_throws_when_the_operation_fails()
+    {
+        var handler = new FakeIncusHandler()
+            .Route(r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath.EndsWith("/exec")
+                ? AsyncOperation("/1.0/operations/op-exec")
+                : null)
+            .Route(r => r.RequestUri!.PathAndQuery == "/1.0/operations/op-exec/wait?timeout=600"
+                ? OperationWait("Failure", "command failed")
+                : null);
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.ExecAsync("pi-vm-x", ["false"], CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Exec_throws_on_a_gone_vm()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.NotFound, """{"type":"error","error":"not found","error_code":404}"""));
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.ExecAsync("pi-vm-x", ["true"], CancellationToken.None));
     }
 }

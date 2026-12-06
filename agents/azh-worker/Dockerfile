@@ -40,6 +40,25 @@ RUN apt-get update \
     && dpkg -i "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
     && rm -f "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" /tmp/gh.checksums
 
+# Docker CLI + compose plugin (owner decision, ticket #85 — fleet policy): projects the agent
+# serves may drive `docker compose` against their VM's daemon (DOCKER_HOST, unsecured TCP —
+# the image ships the CLI only, never a daemon; compose-created containers and networks live
+# on the same VM daemon, other agents' VMs stay unreachable, ADR-0010's boundary holds).
+# Same version family as the daemon in the base VM image azh-run-base (docker-ce 26.0.0) —
+# a daemon major bump = bump both pins together (the compose pin is the release
+# contemporaneous with that CLI). The version-pinned apt install keeps builds reproducible.
+ARG DOCKER_CLI_VERSION=5:26.0.0-1~debian.12~bookworm
+ARG DOCKER_COMPOSE_VERSION=2.24.6-1~debian.12~bookworm
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        docker-ce-cli="${DOCKER_CLI_VERSION}" \
+        docker-compose-plugin="${DOCKER_COMPOSE_VERSION}" \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 ENV DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \

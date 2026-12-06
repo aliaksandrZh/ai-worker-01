@@ -14,7 +14,7 @@ namespace PiAgent.RunWorker;
 /// never lost — the Bridge spools them; the watchdog covers crashes and timeouts.
 /// </summary>
 public sealed class RunWorkerConsumer(
-    IContainerProvisioner docker,
+    IContainerProvisionerSource provisioners,
     IEventLog log,
     IEventReader reader,
     RunRegistryStore registryStore,
@@ -122,12 +122,6 @@ public sealed class RunWorkerConsumer(
         if (scheduled.Input.PrNumber is { } prNumber)
             env.Add($"REVIEW_PR_NUMBER={prNumber}");
 
-        // bind sources resolve on the HOST daemon (Docker-in-Docker): the workspace root the
-        // worker writes through its own container view has a separate host path (same directory)
-        var workspaceHostRoot = runOptions.WorkspaceHostRoot.Length > 0
-            ? runOptions.WorkspaceHostRoot
-            : runOptions.WorkspaceRoot;
-
         // session-continuation (profile's resume_session: continue): the run input names the
         // session-home run — its tree's session directory is mounted so pi reopens the
         // inherited session by id. The home tree's provisioning name travels in the input
@@ -137,34 +131,11 @@ public sealed class RunWorkerConsumer(
         var sessionHomeKey = scheduled.Input.ResumeRunGuid ?? scheduled.Input.ResumeRunId?.ToString();
         var sessionDirName = sessionHomeKey is { } home ? $"run-{home}" : $"run-{runKey}";
 
-        var plan = new ContainerPlan(
-            Name: containerName,
-            Image: $"{entry.Image}:{runOptions.ImageTag}",
-            Env: [.. env],
-            Binds:
-            [
-                $"{workspaceHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}:/workspace",
-                $"{workspaceHostRoot}/{sessionDirName}/session:/session",
-                $"{workspaceHostRoot}/{runDirName}/logs:/logs",
-                $"{workspaceHostRoot}/{runDirName}/spool:/spool",
-                // the run input (pointers v2): one file, the Bridge renders the prompt from it
-                $"{workspaceHostRoot}/{runDirName}/input.json:/run/input.json:ro",
-                .. secretBinds,
-            ],
-            Labels: new Dictionary<string, string> { ["pi.run.id"] = runKey },
-            Cpus: null,
-            MemoryBytes: null,
-            Network: runOptions.AgentNetwork);
-
-        if (!await docker.ImageExistsAsync(plan.Image, ct))
-        {
-            logger.LogWarning(
-                "run {run} container {container}: profile image {image} missing — failing quietly (command {command}, input {@input})",
-                scheduled.RunId, containerName, plan.Image, scheduled.Input.Command, scheduled.Input);
-            await FailProvisioningAsync(scheduled, causationId,
-                $"image missing for profile {scheduled.Input.Profile}: {plan.Image}", ct);
-            return;
-        }
+        // bind sources resolve on the HOST daemon (direct) or identically inside the VM
+        // (incus — the disk devices mount the same absolute paths, ADR-0010)
+        var bindsHostRoot = runOptions.WorkspaceHostRoot.Length > 0
+            ? runOptions.WorkspaceHostRoot
+            : runOptions.WorkspaceRoot;
 
         try
         {
@@ -172,6 +143,60 @@ public sealed class RunWorkerConsumer(
             // Run, started again on every later one (resume included) — the container is
             // provisioned only once the VM reports Running. Direct mode no-ops here.
             await vmManager.EnsureRunningAsync(entry.WorkflowId, ct);
+            // the provisioning client follows the substrate: the host daemon (direct) or the
+            // workflow VM's daemon behind its NAT proxy (incus — endpoint from the registry)
+            var docker = await provisioners.ForWorkflowAsync(entry.WorkflowId, ct);
+
+            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            {
+                // the agent talks to ITS OWN daemon (inside the VM — unsecured TCP is
+                // acceptable there, the VM's single tenant is that agent itself, ADR-0010)
+                var endpoint = await vmManager.GetEndpointAsync(entry.WorkflowId, ct);
+                env.Add($"DOCKER_HOST={endpoint.DockerHost}");
+                // the callbacks must reach the app host across the VM boundary: the app
+                // host's HTTP surface is published on the bridge interface only, and the
+                // bridge gateway is the VM's view of the host
+                env.RemoveAll(e => e.StartsWith("PI_CALLBACK_BASE_URL="));
+                env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{runOptions.IncusCallbackPort}");
+            }
+
+            var plan = new ContainerPlan(
+                Name: containerName,
+                Image: $"{entry.Image}:{runOptions.ImageTag}",
+                Env: [.. env],
+                Binds:
+                [
+                    $"{bindsHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}:/workspace",
+                    $"{bindsHostRoot}/{sessionDirName}/session:/session",
+                    $"{bindsHostRoot}/{runDirName}/logs:/logs",
+                    $"{bindsHostRoot}/{runDirName}/spool:/spool",
+                    // the run input (pointers v2): one file, the Bridge renders the prompt from it
+                    $"{bindsHostRoot}/{runDirName}/input.json:/run/input.json:ro",
+                    .. secretBinds,
+                ],
+                Labels: new Dictionary<string, string> { ["pi.run.id"] = runKey },
+                Cpus: null,
+                MemoryBytes: null,
+                Network: runOptions.AgentNetwork);
+
+            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            {
+                // the VM daemon starts with no networks (compose only shapes the host daemon)
+                await docker.EnsureNetworkAsync(plan.Network, ct);
+                // no image pre-check here: the profile image arrives through the VM daemon's
+                // registry mirror — the pull happens transparently at container create
+                // (ticket #85's image-delivery decision). A missing image surfaces as the
+                // create's 404 below, still a failed provisioning.
+            }
+            else if (!await docker.ImageExistsAsync(plan.Image, ct))
+            {
+                logger.LogWarning(
+                    "run {run} container {container}: profile image {image} missing — failing quietly (command {command}, input {@input})",
+                    scheduled.RunId, containerName, plan.Image, scheduled.Input.Command, scheduled.Input);
+                await FailProvisioningAsync(scheduled, causationId,
+                    $"image missing for profile {scheduled.Input.Profile}: {plan.Image}", ct);
+                return;
+            }
 
             var created = await docker.CreateContainerAsync(plan, ct)
                 ?? throw new DockerProvisioningException($"container {containerName} could not be created");
@@ -229,7 +254,7 @@ public sealed class RunWorkerConsumer(
         if (entry is null)
             return; // nothing in flight
 
-        await docker.StopAsync(entry.ContainerName, ct);
+        await (await provisioners.ForWorkflowAsync(entry.WorkflowId, ct)).StopAsync(entry.ContainerName, ct);
         // container removal is disabled by owner decision: the pi-session container and its
         // logs stay on the host for diagnosability (docker logs pi-session-<runId>)
         // await docker.RemoveAsync(entry.ContainerName, ct);
@@ -395,7 +420,7 @@ public sealed class RunWorkerConsumer(
     private async Task SettleAsync(RunEntry entry, string status, string? cause, string? branch, string? commitSha, long? causationId, CancellationToken ct)
     {
         await registryStore.MarkFinishedAsync(entry.RunId, ct);
-        await docker.StopAsync(entry.ContainerName, ct);
+        await (await provisioners.ForWorkflowAsync(entry.WorkflowId, ct)).StopAsync(entry.ContainerName, ct);
         // container removal is disabled by owner decision: the pi-session container and its
         // logs stay on the host for diagnosability (docker logs pi-session-<runId>)
         // await docker.RemoveAsync(entry.ContainerName, ct);

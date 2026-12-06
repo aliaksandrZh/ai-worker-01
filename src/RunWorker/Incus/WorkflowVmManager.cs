@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Docker;
 
 namespace PiAgent.RunWorker.Incus;
@@ -23,6 +24,11 @@ public interface IWorkflowVmManager
     /// <summary>The workflow's VM exists, carries its devices and is Running. Safe to call
     /// on every Run of the workflow: existing VMs are started, not recreated.</summary>
     Task EnsureRunningAsync(Guid workflowId, CancellationToken ct);
+    /// <summary>The workflow VM's address facts an incus-mode Run needs (ADR-0010): the daemon
+    /// endpoint the registry's port keys (the provisioning client), the VM's pinned address
+    /// (the agent container's DOCKER_HOST) and the bridge gateway (the callback base). Resolves
+    /// the registry row — call it only after EnsureRunningAsync has provisioned the VM.</summary>
+    Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct);
     /// <summary>Stops the workflow's VM — the Run-settled posture (idempotent: a VM the
     /// registry does not know is left alone; an already-stopped one stays stopped).</summary>
     Task StopAsync(Guid workflowId, CancellationToken ct);
@@ -40,6 +46,8 @@ public sealed class NullWorkflowVmManager : IWorkflowVmManager
     public static readonly NullWorkflowVmManager Instance = new();
 
     public Task EnsureRunningAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
+    public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
+        throw new InvalidOperationException("direct mode resolves no VM endpoints");
     public Task StopAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task DestroyAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task ReapOrphansAsync(CancellationToken ct) => Task.CompletedTask;
@@ -57,6 +65,22 @@ public static class WorkflowVm
 /// <summary>The three address facts one VM's devices are built from: the bridge's host-side
 /// listen IP, the VM's pinned static address, and the allocated daemon port.</summary>
 internal sealed record VmAddresses(string BridgeIp, string VmIp, int Port);
+
+/// <summary>The address facts one incus-mode Run needs (ADR-0010, resolved from the run
+/// registry + the managed bridge): the daemon endpoint the registry's port keys (the NAT
+/// proxy's listen, `tcp://{bridge-gateway}:{port}`), the VM's pinned static address (the
+/// agent container's DOCKER_HOST — its daemon is reachable there from inside the VM), and
+/// the bridge gateway (the app host's published HTTP surface, the callback base).</summary>
+public sealed record VmEndpoint(string BridgeIp, int Port, string VmIp)
+{
+    /// <summary>The per-VM daemon endpoint the provisioning client and the registry key on
+    /// (the NAT proxy's listen address; the docs/run-worker.md VM contract).</summary>
+    public string DaemonUrl => $"tcp://{BridgeIp}:{Port}";
+    /// <summary>The agent container's daemon handle: inside the VM the daemon listens on
+    /// 0.0.0.0:2375 and the VM's pinned address delivers there (unsecured TCP is acceptable
+    /// — the VM's single tenant is that agent itself, ADR-0010).</summary>
+    public string DockerHost => $"tcp://{VmIp}:2375";
+}
 
 public sealed class WorkflowVmManager(
     IVmProvisioner vm,
@@ -95,9 +119,99 @@ public sealed class WorkflowVmManager(
 
         if (!await vm.StartAndWaitRunningAsync(vmName, TimeSpan.FromSeconds(_incus.VmStartTimeoutSeconds), ct))
             throw new IncusProvisioningException($"VM {vmName} did not reach Running");
+        await EnsureDaemonAsync(vmName, addresses, ct);
         await registryStore.UpsertVmAsync(new VmEntry(workflowId, vmName, addresses.Port), ct);
         logger.LogInformation("workflow {workflow}: VM {vm} running, daemon on tcp://{bridge}:{port}", workflowId, vmName, addresses.BridgeIp, addresses.Port);
     }
+
+    public async Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct)
+    {
+        var registered = await registryStore.GetVmAsync(workflowId, ct)
+            ?? throw new IncusProvisioningException(
+                $"workflow {workflowId}: no VM in the run registry — incus provisioning never completed");
+        var networkIpv4 = await vm.GetNetworkIpv4Async(_incus.BridgeNetwork, ct);
+        return new VmEndpoint(BridgeHostIp(networkIpv4), registered.Port, VmAddress(networkIpv4!, registered.Port));
+    }
+
+    /// <summary>
+    /// The VM daemon's configuration, pushed into the VM (ticket #85's image-delivery decision,
+    /// owner-approved): the local registry mirror (daemon.json) and the tcp://0.0.0.0:2375
+    /// listener (a systemd drop-in — ADR-0010's VM contract; the current azh-run-base build
+    /// ships neither, so the provisioner repairs the drift instead of requiring a rebuild).
+    /// Idempotent: the files are read back and compared, and only drift is pushed — a docker
+    /// restart (which would stop the workflow's cached containers) happens only then.
+    /// </summary>
+    private async Task EnsureDaemonAsync(string vmName, VmAddresses addresses, CancellationToken ct)
+    {
+        var mirrorUrl = $"http://{addresses.BridgeIp}:{_incus.RegistryPort}";
+        var mirrorHostPort = $"{addresses.BridgeIp}:{_incus.RegistryPort}";
+        var drift = false;
+        if (await vm.ReadFileAsync(vmName, DaemonJsonPath, ct) != DaemonJson(mirrorUrl, mirrorHostPort))
+        {
+            await vm.PushFileAsync(vmName, DaemonJsonPath, DaemonJson(mirrorUrl, mirrorHostPort), ct);
+            drift = true;
+        }
+        if (await vm.ReadFileAsync(vmName, DaemonDropInPath, ct) != DaemonDropIn)
+        {
+            await vm.CreateDirectoryAsync(vmName, DaemonDropInDir, ct);
+            await vm.PushFileAsync(vmName, DaemonDropInPath, DaemonDropIn, ct);
+            drift = true;
+        }
+        if (!drift)
+            return;
+
+        await vm.ExecAsync(vmName, ["systemctl", "daemon-reload"], ct);
+        await vm.ExecAsync(vmName, ["systemctl", "restart", "docker"], ct);
+        await WaitForDaemonAsync(addresses, ct);
+        logger.LogInformation("workflow VM {vm}: daemon config (registry mirror {mirror}, tcp listener) applied", vmName, mirrorUrl);
+    }
+
+    /// <summary>The docker restart's completion check: the daemon endpoint answers /_ping.
+    /// Exec surfaces no exit code without a websocket, so the effect is the verification.</summary>
+    private async Task WaitForDaemonAsync(VmAddresses addresses, CancellationToken ct)
+    {
+        using var http = SocketHttpClient.CreateTcp(addresses.BridgeIp, addresses.Port);
+        var deadline = DateTime.UtcNow + DaemonRestartTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                using var response = await http.GetAsync("http://localhost/_ping", ct);
+                if (response.IsSuccessStatusCode)
+                    return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // the daemon is mid-restart — keep polling until the deadline
+            }
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+        }
+        throw new IncusProvisioningException(
+            $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {DaemonRestartTimeout.TotalSeconds:s}s of the config restart");
+    }
+
+    internal const string DaemonJsonPath = "/etc/docker/daemon.json";
+    internal const string DaemonDropInDir = "/etc/systemd/system/docker.service.d";
+    internal const string DaemonDropInPath = DaemonDropInDir + "/40-tcp-listener.conf";
+
+    /// <summary>How long the daemon may take to come back after the config restart (the poll
+    /// goes through the VM's NAT proxy, so it is bounded by real liveness, not hope).</summary>
+    private static readonly TimeSpan DaemonRestartTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The daemon.json mirror block: the host's local registry as the pull-through
+    /// mirror (HTTP — marked insecure), so `agent-<profile>:latest` (a Docker Hub-shaped
+    /// reference) pulls transparently at container create (owner decision, ticket #85).</summary>
+    internal static string DaemonJson(string mirrorUrl, string mirrorHostPort) =>
+        $"{{\"registry-mirrors\": [\"{mirrorUrl}\"], \"insecure-registries\": [\"{mirrorHostPort}\"]}}";
+
+    /// <summary>The systemd drop-in adding the TCP listener to the stock dockerd ExecStart
+    /// (the mirror's daemon.json must not carry `hosts`, which conflicts with socket activation).
+    /// A base-image change to the stock ExecStart means updating this string too.</summary>
+    internal const string DaemonDropIn = """
+        [Service]
+        ExecStart=
+        ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock
+        """;
 
     public async Task StopAsync(Guid workflowId, CancellationToken ct)
     {
