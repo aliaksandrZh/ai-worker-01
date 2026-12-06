@@ -1,7 +1,7 @@
 version: 3
 
 tasks:
-  stack:
+  run:
     desc: 'Run the pi-agent control plane (postgres, one-shot migrator, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
@@ -10,18 +10,18 @@ tasks:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
 
-  stack-rebuild:
+  rebuild:
     desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task stack` after)
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
       - docker compose --env-file deploy/.env -f deploy/compose.yaml build
 
-  stack-logs:
+  log:
     desc: Follow control-plane logs
     cmds:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml logs -f --tail=50
 
-  stack-down:
+  down:
     desc: Stop the control plane (volumes kept)
     cmds:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml down
@@ -71,7 +71,17 @@ tasks:
             docker push "$REGISTRY/library/agent-$n:latest"
           done
 
-  build-azh-run-base:
+  build-inucs-base-image:
     desc: 'Build and import the Run Worker base VM image (azh-run-base) via cloud-init (definition + script live together in deploy/incus/images/; zero new host-side dependencies); re-points the azh-run-base alias at the new fingerprint'
     cmds:
       - ./deploy/incus/images/build-azh-run-base.sh
+
+  setup-azh-project:
+    desc: 'One-time setup of the hardened Incus transport (ticket #92): creates the azh project, generates the client certificate into the secrets dir and adds it to the trust store restricted to the project; verifies the negative check (default-project create → 403). Idempotent on consistent state'
+    cmds:
+      - ./deploy/incus/projects/setup-azh-project.sh
+
+  teardown-azh-project:
+    desc: 'Remove the hardened Incus transport setup: the trust entry, the certificate bundle and the azh project itself; refuses non-empty projects unless FORCE=1'
+    cmds:
+      - ./deploy/incus/projects/teardown-azh-project.sh
