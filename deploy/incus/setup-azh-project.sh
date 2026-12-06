@@ -48,7 +48,8 @@ incus info >/dev/null 2>&1 || { echo "the incus daemon is unreachable (group mem
 
 # ── 1. the project: a pure instance sandbox ─────────────────────────────────────────
 if ! incus project show "$PROJECT" >/dev/null 2>&1; then
-  incus project create "$PROJECT" -d "Run Worker VMs only (ticket #92: the restricted TLS client's sandbox)"
+  # --description has no shorthand on Incus 6.0.7 (`-d` is rejected)
+  incus project create "$PROJECT" --description "Run Worker VMs only (ticket #92: the restricted TLS client's sandbox)"
 fi
 # every feature off = the project shares the default project's images, profiles and
 # networks; nothing else (instances only) can exist inside it
@@ -62,13 +63,18 @@ mkdir -p "$SECRETS_DIR"
 if [ -f "$CERT_BUNDLE" ]; then
   echo "» certificate bundle exists: $CERT_BUNDLE (kept)"
 else
-  umask 177   # the bundle carries the private key — owner-only on disk
-  TMP_KEY="$(mktemp "$SECRETS_DIR/.incus-client-key.XXXXXX")"
-  TMP_CRT="$(mktemp "$SECRETS_DIR/.incus-client-crt.XXXXXX")"
-  openssl genrsa -out "$TMP_KEY" 2048 2>/dev/null
-  openssl req -new -x509 -key "$TMP_KEY" -out "$TMP_CRT" -days 825 -subj "/CN=$CERT_NAME"
-  cat "$TMP_CRT" "$TMP_KEY" > "$CERT_BUNDLE"   # the bundle the app host loads (IncusTlsClient)
-  rm -f "$TMP_KEY" "$TMP_CRT"
+  # the bundle carries the private key — owner-only on disk; the umask is scoped to this
+  # subshell: a leaked umask 177 made the later mktemp -d directories mode 600 (no execute
+  # bit) and the verification section died writing into them (observed)
+  (
+    umask 177
+    TMP_KEY="$(mktemp "$SECRETS_DIR/.incus-client-key.XXXXXX")"
+    TMP_CRT="$(mktemp "$SECRETS_DIR/.incus-client-crt.XXXXXX")"
+    openssl genrsa -out "$TMP_KEY" 2048 2>/dev/null
+    openssl req -new -x509 -key "$TMP_KEY" -out "$TMP_CRT" -days 825 -subj "/CN=$CERT_NAME"
+    cat "$TMP_CRT" "$TMP_KEY" > "$CERT_BUNDLE"   # the bundle the app host loads (IncusTlsClient)
+    rm -f "$TMP_KEY" "$TMP_CRT"
+  )
   echo "» generated certificate bundle: $CERT_BUNDLE"
 fi
 
