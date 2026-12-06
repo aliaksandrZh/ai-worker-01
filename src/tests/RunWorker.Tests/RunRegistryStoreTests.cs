@@ -121,20 +121,6 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_workflow_vm_is_found_by_the_item_the_close_event_names()
-    {
-        // item_closed names owner/repo/item: the registry resolves the workflow through the
-        // unique (owner, repo, item_number) key of orch_workflow
-        await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.Two, "pi-vm-two", 23000), CancellationToken.None);
-
-        var found = await _store.FindVmWorkflowIdAsync("test", "test", 2, CancellationToken.None);
-        Assert.Equal(TestWorkflowIds.Two, found);
-
-        Assert.Null(await _store.FindVmWorkflowIdAsync("test", "test", 9, CancellationToken.None));
-        Assert.Null(await _store.FindVmWorkflowIdAsync("other", "repo", 2, CancellationToken.None));
-    }
-
-    [Fact]
     public async Task Unfinished_runs_are_tracked_per_workflow()
     {
         await _store.InsertAsync(Entry(), "docker-abc", CancellationToken.None);

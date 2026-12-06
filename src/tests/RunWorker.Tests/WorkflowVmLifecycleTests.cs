@@ -144,13 +144,14 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     public async Task Workflow_close_with_no_in_flight_run_destroys_the_vm()
     {
         // the Orchestrator emits no stop request when the workflow has no active run —
-        // item_closed is the beat the worker sees, and it destroys the VM
+        // the VM release is the beat the worker sees, and it destroys the VM
         await StartRunAsync(runId: 7);
         await _consumer.HandleAsync(new AgentCallback { RunId = 7, Route = "completed", Body = null },
             attempt: 1, causationId: 0, CancellationToken.None);
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
 
-        await _consumer.HandleAsync(new ItemClosed { Owner = "o", Repo = "r", Number = 1 },
+        await _consumer.HandleAsync(new WorkflowVmReleaseRequested
+            { Owner = "o", Repo = "r", ItemNumber = 1, WorkflowId = TestWorkflowIds.Two, Reason = "closed" },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Equal("gone", _vm.StateOf(registered!.Name));
@@ -158,14 +159,15 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Workflow_close_with_a_run_in_flight_leaves_the_destroy_to_the_stop_request()
+    public async Task A_vm_release_with_a_run_in_flight_leaves_the_destroy_to_the_stop_request()
     {
-        // the stop request is right behind item_closed: destroying here would pull the
-        // substrate out from under the still-running container
+        // the stop request is right behind the release on the same stream: destroying here
+        // would pull the substrate out from under the still-running container
         await StartRunAsync(runId: 7);
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
 
-        await _consumer.HandleAsync(new ItemClosed { Owner = "o", Repo = "r", Number = 1 },
+        await _consumer.HandleAsync(new WorkflowVmReleaseRequested
+            { Owner = "o", Repo = "r", ItemNumber = 1, WorkflowId = TestWorkflowIds.Two, Reason = "closed" },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Empty(_vm.DeleteCalls);              // nothing destroyed yet
@@ -216,6 +218,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     public async Task The_startup_reap_destroys_vms_the_registry_does_not_know()
     {
         // one workflow's VM registered, one orphan (crashed provisioning), one foreign VM
+        await _fx.SeedCorrelationAsync(2, 7); // the registered workflow's parent row
         var workflow = TestWorkflowIds.Two;
         await _vm.CreateAsync(new VmPlan(VmNameFor(workflow), "fpr", []), CancellationToken.None);
         await _store.UpsertVmAsync(new VmEntry(workflow, VmNameFor(workflow), 23000));
@@ -246,7 +249,8 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
             attempt: 1, causationId: 0, CancellationToken.None);
         await consumer.HandleAsync(new AgentCallback { RunId = 7, Route = "completed", Body = null },
             attempt: 1, causationId: 0, CancellationToken.None);
-        await consumer.HandleAsync(new ItemClosed { Owner = "o", Repo = "r", Number = 1 },
+        await consumer.HandleAsync(new WorkflowVmReleaseRequested
+            { Owner = "o", Repo = "r", ItemNumber = 1, WorkflowId = TestWorkflowIds.Two, Reason = "closed" },
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Empty(_vm.CreatedPlans);  // the direct posture provisions no VM,
@@ -270,7 +274,14 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     private readonly FakeVmProvisioner _vm = new();
     private readonly WorkflowVmManager _manager;
 
-    public Task InitializeAsync() => _fx.ResetAsync();
+    public async Task InitializeAsync()
+    {
+        // orch_vm is FK-restricted to orch_workflow: the tests' workflow rows must exist
+        await _fx.ResetAsync();
+        await _fx.SeedCorrelationAsync(2, 7);
+        await _fx.SeedCorrelationAsync(3, 8);
+    }
+
     public Task DisposeAsync() => Task.CompletedTask;
 
     public WorkflowVmManagerTests(PostgresFixture fx)
@@ -402,7 +413,12 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
 
-    public Task InitializeAsync() => _fx.ResetAsync();
+    public async Task InitializeAsync()
+    {
+        await _fx.ResetAsync();
+        await _fx.SeedCorrelationAsync(2, 7); // the provisioned workflow's parent row
+    }
+
     public Task DisposeAsync() => Task.CompletedTask;
 
     public WorkflowVmAllocationTests(PostgresFixture fx)

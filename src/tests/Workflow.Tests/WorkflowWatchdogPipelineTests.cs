@@ -11,6 +11,7 @@ using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
+using PiAgent.RunWorker.Incus;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -98,6 +99,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     .Bind(context.Configuration.GetSection(RunWorkerOptions.SectionName));
                 WorkflowTestServices.UseSharedRunRegistry(services, _fx);
                 services.AddSingleton<IContainerProvisioner>(_provisioner);
+                // the consumer runs in the direct posture here: the VM manager seam no-ops
+                services.AddSingleton<IWorkflowVmManager>(NullWorkflowVmManager.Instance);
                 services.AddSingleton<RunWorkerConsumer>();
                 services.AddHostedService<RunWatchdog>();
             })

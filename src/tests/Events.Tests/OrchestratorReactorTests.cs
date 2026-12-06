@@ -363,6 +363,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         workflow = await WorkflowAsync(workflow.Id);
         Assert.Equal(WorkflowStatuses.Cancelled, workflow.Status);
         Assert.Contains(await AppendedAsync(), e => e is RunStopRequested);
+        // the workflow-terminal VM beat (ADR-0010): the release follows the stop request
+        var release = Assert.Single(await AppendedAsync(), e => e is WorkflowVmReleaseRequested) as WorkflowVmReleaseRequested;
+        Assert.Equal(workflow.Id, release!.WorkflowId);
+        Assert.Equal("cancelled", release.Reason);
     }
 
     // ---- progress reports → status labels (T2) --------------------------------------
@@ -589,6 +593,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         workflow = await WorkflowAsync(workflow.Id);
         Assert.Equal(WorkflowStatuses.Closed, workflow.Status);
         Assert.Contains(await AppendedAsync(), e => e is RunStopRequested);
+        // the workflow-terminal VM beat (ADR-0010): the release follows the stop request
+        var release = Assert.Single(await AppendedAsync(), e => e is WorkflowVmReleaseRequested) as WorkflowVmReleaseRequested;
+        Assert.Equal(workflow.Id, release!.WorkflowId);
+        Assert.Equal("closed", release.Reason);
     }
 
     [Fact]

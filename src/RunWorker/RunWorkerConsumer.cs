@@ -22,7 +22,7 @@ public sealed class RunWorkerConsumer(
     IOptions<RunWorkerOptions> options,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
-    public Type[] Consumes { get; } = [typeof(RunScheduled), typeof(RunStopRequested), typeof(AgentCallback), typeof(ItemClosed)];
+    public Type[] Consumes { get; } = [typeof(RunScheduled), typeof(RunStopRequested), typeof(AgentCallback), typeof(WorkflowVmReleaseRequested)];
 
     public string Name => "RunWorker";
 
@@ -42,8 +42,8 @@ public sealed class RunWorkerConsumer(
                 await HandleCallbackAsync(callback, causationId, ct);
                 break;
 
-            case ItemClosed closed:
-                await HandleItemClosedAsync(closed, ct);
+            case WorkflowVmReleaseRequested release:
+                await HandleVmReleaseAsync(release, ct);
                 break;
         }
     }
@@ -244,27 +244,26 @@ public sealed class RunWorkerConsumer(
         }, ct);
         // a run stop request is always the Orchestrator's terminal beat for the workflow
         // (issue closure or /stop — its only stop-request paths): the workflow is closing or
-        // cancelled, so its VM is destroyed with the run. A later /start of the same
-        // workflow provisions a fresh one (the VM holds no authoritative state).
+        // cancelled, so its VM is destroyed with the run. The Orchestrator's VM release
+        // (right behind this event on the stream) is the guarded second beat; a later /start
+        // of the same workflow provisions a fresh VM (it holds no authoritative state).
         await DestroyVmQuietlyAsync(entry.WorkflowId, runId, ct);
         logger.LogInformation("run {run} stopped on request", runId);
     }
 
     /// <summary>
-    /// Workflow close with no in-flight Run (the Orchestrator emits no stop request then):
-    /// destroy the closed workflow's VM — unless a run is still in flight, whose stop request
-    /// is about to settle it and destroy the VM itself (the Orchestrator's ItemClosed stop
-    /// arrives right behind this event; destroying here would pull the substrate out from
-    /// under the still-running container).
+    /// The Orchestrator's workflow-terminal beat (ADR-0010): destroy the released
+    /// workflow's VM — unless a run is still in flight, whose stop request (emitted just
+    /// before the release on the same stream) is about to settle it and destroy the VM
+    /// itself; destroying here would pull the substrate out from under the container.
     /// </summary>
-    private async Task HandleItemClosedAsync(ItemClosed closed, CancellationToken ct)
+    private async Task HandleVmReleaseAsync(WorkflowVmReleaseRequested release, CancellationToken ct)
     {
-        var workflowId = await registryStore.FindVmWorkflowIdAsync(closed.Owner, closed.Repo, closed.Number, ct);
-        if (workflowId is null)
-            return; // no VM for this item's workflow (never provisioned, already destroyed)
-        if (await registryStore.HasUnfinishedRunsAsync(workflowId.Value, ct))
-            return;
-        await DestroyVmQuietlyAsync(workflowId.Value, closed.Number, ct);
+        var workflowId = release.WorkflowId
+            ?? throw new PermanentDeliveryException("workflow_vm_release_requested carries no workflowId");
+        if (await registryStore.HasUnfinishedRunsAsync(workflowId, ct))
+            return; // the in-flight run's stop settles it and destroys the VM
+        await DestroyVmQuietlyAsync(workflowId, release.ItemNumber, ct);
     }
 
     /// <summary>The destroy is hygiene after the terminal event is durably recorded: an

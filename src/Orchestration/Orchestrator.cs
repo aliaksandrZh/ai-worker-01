@@ -402,6 +402,7 @@ public sealed class Orchestrator(
         {
             await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Closed, uow, ct);
             await StopInFlightRunsAsync(workflow, uow, ct);
+            await ReleaseWorkflowVmAsync(workflow, "closed", uow, ct);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -591,6 +592,25 @@ public sealed class Orchestrator(
     {
         await state.SetWorkflowStatusAsync(workflow.Id, WorkflowStatuses.Cancelled, uow, ct);
         await StopInFlightRunsAsync(workflow, uow, ct);
+        await ReleaseWorkflowVmAsync(workflow, "cancelled", uow, ct);
+    }
+
+    /// <summary>
+    /// The workflow-terminal VM beat (ADR-0010): the run worker destroys the workflow's
+    /// Incus VM. Emitted after the stop request, so an in-flight run settles cancelled
+    /// before its substrate disappears; an idle workflow's close/cancel has no stop request
+    /// and this is the only beat the worker sees.
+    /// </summary>
+    private async Task ReleaseWorkflowVmAsync(WorkflowRow workflow, string reason, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    {
+        await log.AppendAsync(new WorkflowVmReleaseRequested
+        {
+            Owner = workflow.Owner,
+            Repo = workflow.Repo,
+            ItemNumber = workflow.ItemNumber,
+            WorkflowId = workflow.Id,
+            Reason = reason,
+        }, uow.Events, ct);
     }
 
     private async Task StopInFlightRunsAsync(WorkflowRow workflow, IOrchestrationUnitOfWork uow, CancellationToken ct)

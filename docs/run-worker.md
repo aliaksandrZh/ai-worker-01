@@ -14,7 +14,7 @@ Consumed:
 | `run_scheduled` | ensure the workflow's VM (incus mode), provision the workspace/session/container and start the agent |
 | `run_stop_requested` | stop the running container and destroy the workflow's VM (the Orchestrator's terminal beat: issue closure or `/stop`) |
 | `agent_callback` | progress, tool and terminal callbacks from the Bridge |
-| `item_closed` | destroy the closed workflow's VM when no run is in flight (the Orchestrator emits no stop request then) |
+| `workflow_vm_release_requested` | destroy the released workflow's VM when no run is in flight (the Orchestrator's terminal VM beat — the idle close/cancel case; a release with an in-flight run defers to the stop request right ahead of it on the stream) |
 
 Emitted:
 

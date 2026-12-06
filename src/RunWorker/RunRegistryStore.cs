@@ -163,24 +163,6 @@ public sealed class RunRegistryStore
         return entries;
     }
 
-    /// <summary>The workflow that owns a VM for the item the `item_closed` event names.
-    /// orch_workflow is unique per (owner, repo, item_number), so the join is deterministic.
-    /// Null when the item has no workflow — a VM destroy has nothing to act on.</summary>
-    public async Task<Guid?> FindVmWorkflowIdAsync(string owner, string repo, long itemNumber, CancellationToken ct = default)
-    {
-        const string sql = """
-            SELECT v.workflow_id FROM orch_vm v
-            JOIN orch_workflow w ON w.id = v.workflow_id
-            WHERE w.owner = @owner AND w.repo = @repo AND w.item_number = @item
-            """;
-        await using var cmd = _dataSource.CreateCommand(sql);
-        cmd.Parameters.AddWithValue("owner", owner);
-        cmd.Parameters.AddWithValue("repo", repo);
-        cmd.Parameters.AddWithValue("item", itemNumber);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? reader.GetGuid(0) : null;
-    }
-
     /// <summary>Whether the workflow still has an in-flight run — the guard that keeps a
     /// workflow-close VM destroy from racing the stop of the workflow's active Run.</summary>
     public async Task<bool> HasUnfinishedRunsAsync(Guid workflowId, CancellationToken ct = default)
