@@ -135,7 +135,7 @@ branch and reopens its own session, which is the desired idempotent recovery.
 1. Rebuild and start everything:
 
    ```bash
-   task stack-rebuild && task stack && task build-agents
+   task rebuild && task run && task build-agents
    ```
 
 2. Admit a run (e.g. an `@bot /start` comment), then check the id traveled the whole chain:
@@ -220,7 +220,7 @@ Three coordinated changes close that hole:
 The guard rule: **a callback settles this run only if its body names the run's own session.**
 There is no legacy tolerance: a session-less body (pre-fix spool entries, mixed-version bridges)
 is not ours and is skipped. A mixed-version deploy (new app-host, old agent images) fails every
-run visibly at settlement — rebuild both sides together (`task stack-rebuild && task build-agents`).
+run visibly at settlement — rebuild both sides together (`task rebuild && task build-agents`).
 
 4. **Provisioning wipes the run tree's spool.** `RunTree.Ensure` deletes and recreates `spool/`
    (the `.terminal-delivered` marker lives inside it) on every provisioning. A reprovision means

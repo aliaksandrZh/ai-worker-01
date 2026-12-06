@@ -208,8 +208,9 @@ container up → callbacks through the bridge publication → terminal event):
 
 1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
    TCP listener and the registry mirror are repaired by provisioning, so no special baking
-   is needed), then pin its fingerprint: `Incus:BaseImageFingerprint`.
-2. The hardened transport (ticket #92): `bash deploy/incus/projects/setup-azh-project.sh` — creates
+   is needed) — `task inucs-base-image` — then pin its fingerprint:
+   `Incus:BaseImageFingerprint`.
+2. The hardened transport (ticket #92): `task inucs-setup-azh (deploy/incus/projects/setup-azh-project.sh)` — creates
    the `azh` project (a pure instance sandbox: every `features.*` off, so the project
    shares the base image, the profiles and the bridge network from the default project),
    generates the client certificate into the host-managed secrets dir (the PEM bundle
@@ -228,7 +229,7 @@ container up → callbacks through the bridge publication → terminal event):
    interfaces and the restricted client certificate is what guards it). A host-run app
    host (`task dev-app`) keeps the `https://127.0.0.1:8443` default.
 4. `task build-agents` — builds the profile images and pushes them to the local registry.
-5. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications and
+5. `task run` layered with `deploy/compose.incus.yaml` (the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
    stub levers).
 
