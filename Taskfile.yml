@@ -10,8 +10,20 @@ tasks:
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
       - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
 
+  run-incus:
+    desc: 'The incus-mode stack (task run layered with deploy/compose.incus.yaml — the bridge-only port publications and the Incus transport knobs; requires `task incus-setup-azh` once). Verbatim short form of the documented layered command'
+    cmds:
+      - test -f deploy/.env || cp deploy/.env.example deploy/.env
+      # the registry is a runtime dependency in incus mode: the VM daemons pull the agent
+      # images through it at container create (the base `run` does not need it)
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait registry
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait postgres
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up migrator
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait loki alloy grafana
+      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait --no-deps app-host
+
   rebuild:
-    desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task stack` after)
+    desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task run` after)
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
       - docker compose --env-file deploy/.env -f deploy/compose.yaml build
@@ -60,7 +72,10 @@ tasks:
           # plain image name and the mirror serves it — Docker Hub-shaped references resolve
           # under library/, so the push path is 127.0.0.1:5000/library/agent-<profile>
           test -f deploy/.env || cp deploy/.env.example deploy/.env
-          docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait registry
+          # layered: in incus mode the bridge publish on the registry is a runtime
+          # dependency (the VM daemons' mirror) — the base-only command recreated the
+          # service without it and degraded a running stack (observed)
+          docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait registry
           REGISTRY="127.0.0.1:${REGISTRY_HOST_PORT:-5000}"
           docker build -t agent-runtime-base:latest agents/_runtime
           for p in agents/*/; do

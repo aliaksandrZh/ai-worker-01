@@ -184,9 +184,9 @@ public sealed class RunWorkerConsumer(
                 // the VM daemon starts with no networks (compose only shapes the host daemon)
                 await docker.EnsureNetworkAsync(plan.Network, ct);
                 // no image pre-check here: the profile image arrives through the VM daemon's
-                // registry mirror — the pull happens transparently at container create
-                // (ticket #85's image-delivery decision). A missing image surfaces as the
-                // create's 404 below, still a failed provisioning.
+                // registry mirror — the provisioning client pulls it explicitly on the create's
+                // 404 "No such image" (the Engine API never pulls at container create —
+                // observed; ticket #85's delivery decision amended by that observation).
             }
             else if (!await docker.ImageExistsAsync(plan.Image, ct))
             {

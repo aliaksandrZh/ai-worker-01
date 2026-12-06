@@ -1,7 +1,7 @@
 # Incus-mode overrides (ADR-0010, ticket #85; hardened transport, ticket #92) — layered
 # over the base stack:
 #
-#   docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml ...
+#   task run-incus   (verbatim: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml ...)
 #
 # Requires in deploy/.env:
 #   RunWorker__ProvisionMode=incus

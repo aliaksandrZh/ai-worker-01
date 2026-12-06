@@ -229,7 +229,7 @@ container up → callbacks through the bridge publication → terminal event):
    interfaces and the restricted client certificate is what guards it). A host-run app
    host (`task dev-app`) keeps the `https://127.0.0.1:8443` default.
 4. `task build-agents` — builds the profile images and pushes them to the local registry.
-5. `task run` layered with `deploy/compose.incus.yaml` (the bridge-only publications and
+5. `task run-incus` (the layered stack: the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
    stub levers).
 
