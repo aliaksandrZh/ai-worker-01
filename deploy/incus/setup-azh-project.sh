@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 #
-# One-time (idempotent) setup of the hardened Incus transport (ticket #92, amending
-# ADR-0010): the Run Worker stops being a host-admin unix-socket client and becomes a
-# restricted TLS client confined to a dedicated Incus project.
+# One-time setup of the hardened Incus transport (ticket #92, amending ADR-0010): the
+# Run Worker stops being a host-admin unix-socket client and becomes a restricted TLS
+# client confined to a dedicated Incus project.
+#
+# Idempotent on consistent state (re-runs are no-ops); on DRIFT — a trust-store
+# certificate whose bundle is not on disk, or a bundle not in the trust store — it fails
+# closed instead of silently swapping trust: convergence here would mean replacing a
+# certificate some client may still hold. The error names both remedies.
 #
 # What it does:
 #   1. Creates the `azh` project with every `features.*` off — a pure instance sandbox
@@ -77,8 +82,12 @@ PRESENT_LINE="$(incus config trust list --format csv -c nfp 2>/dev/null | awk -F
 PRESENT_FINGERPRINT="${PRESENT_LINE%%:*}"
 if [ -n "$PRESENT_FINGERPRINT" ]; then
   if [ "$PRESENT_FINGERPRINT" != "$SHORT_FINGERPRINT" ]; then
-    echo "» trust store holds a different '$CERT_NAME' certificate (fingerprint $PRESENT_FINGERPRINT)" >&2
-    echo "  remove it and re-run: incus config trust remove $PRESENT_FINGERPRINT" >&2
+    echo "» trust store holds a DIFFERENT '$CERT_NAME' certificate (fingerprint $PRESENT_FINGERPRINT) — state drift:" >&2
+    echo "  the bundle on disk ($CERT_BUNDLE) is NOT the certificate the daemon trusts." >&2
+    echo "  Pick one:" >&2
+    echo "    a) the on-disk bundle is the real one → drop the stale trust entry and re-run:" >&2
+    echo "         incus config trust remove $PRESENT_FINGERPRINT && $0" >&2
+    echo "    b) the trusted one is the real one → restore ITS bundle over $CERT_BUNDLE, then re-run." >&2
     exit 1
   fi
   echo "» trust store already holds the certificate (restricted)"
