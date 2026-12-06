@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# Builds and imports the Run Worker base VM image (azh-run-base) from the
-# cloud-init definition next to this script (ADR-0010; spec #80).
+# Builds and imports the Run Worker base VM image (azh-run-base): launches a
+# stock images:ubuntu/24.04 VM, runs the install script (deploy/images/
+# install-azh-run-base.sh) inside it, then stops and publishes (ADR-0010; #80).
 #
 # Zero new host-side dependencies: only the incus CLI (group incus-admin) and an
-# initialized Incus. The Docker install happens inside the build VM over the
-# network (~a few minutes; occasional rebuilds only — this is the accepted cost
-# of the cloud-init approach).
+# initialized Incus. The install happens inside the build VM over the network
+# (a few minutes; occasional rebuilds only).
 #
 # Env knobs (both optional):
 #   DOCKER_VERSION    — the pinned docker-ce version; a bump = a commit to the
-#                       cloud-init definition + this default
+#                       install script + this default
 #   INCUS_BRIDGE_IP   — the Incus bridge's host-side IPv4; by default it is read
 #                       from Incus itself (no stale-default footgun); override only
 #                       if deploy/.env's INCUS_BRIDGE_IP disagrees with the bridge
@@ -19,7 +19,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
 
-DEF="deploy/images/azh-run-base.cloud-init.yaml"
+INNER="deploy/images/install-azh-run-base.sh"
 BUILD_VM="azh-img-build"
 ALIAS="azh-run-base"
 DOCKER_VERSION="${DOCKER_VERSION:-26.0.0-1}"
@@ -36,30 +36,43 @@ incus info >/dev/null 2>&1 || {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# Render the placeholders — the committed YAML never carries environment values.
+# Render the placeholders — the committed scripts never carry environment values.
 sed -e "s/__DOCKER_VERSION__/$DOCKER_VERSION/g" \
     -e "s/__BRIDGE_IP__/$INCUS_BRIDGE_IP/g" \
-    "$DEF" > "$TMP/cloud-init.yaml"
+    "$INNER" > "$TMP/install.sh"
 
-# Clean slate for the build VM.
+# Clean slate for the build VM (a previous failed run's leftover is disposed).
 incus delete "$BUILD_VM" --force 2>/dev/null || true
 
-echo "» launching build VM $BUILD_VM (images:ubuntu/24.04, cloud-init install)"
-incus launch images:ubuntu/24.04/cloud "$BUILD_VM" --vm \
-  --config "user.user-data=$(cat "$TMP/cloud-init.yaml")"
+echo "» launching build VM $BUILD_VM (images:ubuntu/24.04)"
+incus launch images:ubuntu/24.04 "$BUILD_VM" --vm
 
-echo "» waiting for cloud-init (Docker install runs inside; a few minutes)…"
-if ! incus exec "$BUILD_VM" -- cloud-init status --wait >/dev/null 2>&1; then
-  echo "cloud-init did not finish cleanly — inspect with: incus exec $BUILD_VM -- cloud-init status --long" >&2
+echo "» waiting for the guest to boot…"
+boot_wait=0
+until [ "$(incus exec "$BUILD_VM" -- systemctl is-system-running 2>/dev/null || true)" = "running" ]; do
+  sleep 5
+  boot_wait=$((boot_wait + 5))
+  [ "$boot_wait" -lt 180 ] || {
+    echo "the VM did not finish booting in 180s — console: incus console $BUILD_VM --show-log" >&2
+    trap - EXIT
+    exit 1
+  }
+done
+
+echo "» installing Docker + baking the daemon configuration (a few minutes over the network)…"
+if ! incus exec "$BUILD_VM" -- bash -s < "$TMP/install.sh"; then
+  echo "install failed inside the VM — it is kept for inspection (incus exec $BUILD_VM -- bash)" >&2
   trap - EXIT
   exit 1
 fi
 
-echo "» verifying docker inside the build VM"
+echo "» verifying"
 incus exec "$BUILD_VM" -- docker version --format "server {{.Server.Version}}" \
   || { echo "docker does not answer inside the VM" >&2; trap - EXIT; exit 1; }
 incus exec "$BUILD_VM" -- docker info 2>/dev/null | grep -q "$INCUS_BRIDGE_IP" \
   || { echo "the registry mirror is not visible in docker info" >&2; trap - EXIT; exit 1; }
+incus exec "$BUILD_VM" -- bash -c 'curl -fs http://localhost:2375/_ping >/dev/null' \
+  || { echo "the TCP listener (2375) is not answering inside the VM" >&2; trap - EXIT; exit 1; }
 
 echo "» stopping and publishing"
 incus stop "$BUILD_VM" --timeout 120
