@@ -71,17 +71,17 @@ tasks:
             docker push "$REGISTRY/library/agent-$n:latest"
           done
 
-  inucs-base-image:
+  incus-base-image:
     desc: 'Build and import the Run Worker base VM image (azh-run-base) via cloud-init (definition + script live together in deploy/incus/images/; zero new host-side dependencies); re-points the azh-run-base alias at the new fingerprint'
     cmds:
       - ./deploy/incus/images/build-azh-run-base.sh
 
-  inucs-setup-azh:
+  incus-setup-azh:
     desc: 'One-time setup of the hardened Incus transport (ticket #92): creates the azh project, generates the client certificate into the secrets dir and adds it to the trust store restricted to the project; verifies the negative check (default-project create → 403). Idempotent on consistent state'
     cmds:
       - ./deploy/incus/projects/setup-azh-project.sh
 
-  inucs-teardown-project:
+  incus-teardown-project:
     desc: 'Remove the hardened Incus transport setup: the trust entry, the certificate bundle and the azh project itself; refuses non-empty projects unless FORCE=1'
     cmds:
       - ./deploy/incus/projects/teardown-azh-project.sh
