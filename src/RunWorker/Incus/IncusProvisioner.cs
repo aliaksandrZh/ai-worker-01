@@ -187,9 +187,6 @@ public sealed class IncusProvisioningClient : IVmProvisioner
         : this(new Lazy<HttpClient>(() => IncusTlsClient.Create(incusOptions.Value)),
             TimeSpan.FromSeconds(incusOptions.Value.VmAgentBootTimeoutSeconds), logger) { }
 
-    internal IncusProvisioningClient(Lazy<HttpClient> http, ILogger<IncusProvisioningClient> logger)
-        : this(http, TimeSpan.FromSeconds(60), logger) { }
-
     internal IncusProvisioningClient(Lazy<HttpClient> http, TimeSpan agentBootTimeout, ILogger<IncusProvisioningClient> logger)
     {
         _http = http;
@@ -208,8 +205,8 @@ public sealed class IncusProvisioningClient : IVmProvisioner
     private HttpClient Http => _http.Value;
 
     /// <summary>Every request is relative and rides the transport's project scoping
-    /// (IncusTlsClient); the daemon's operation URLs already carry the project param, and
-    /// the scoped handler never duplicates it.</summary>
+    /// (IncusTlsClient); the daemon's operation URLs carry no project param (observed —
+    /// only the resources list echoes it), so the scoped handler adds it exactly once.</summary>
 
     public async Task CreateAsync(VmPlan plan, CancellationToken cancellationToken)
     {

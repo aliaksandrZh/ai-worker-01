@@ -223,7 +223,10 @@ container up → callbacks through the bridge publication → terminal event):
    `INCUS_BRIDGE_IP` (the managed bridge's host-side IPv4 — `incus network get incusbr0`).
    The bridge IP is configuration because a restricted certificate sees a **redacted**
    network config (an empty config map — observed on Incus 6.0.7), so the manager cannot
-   read it from the daemon anymore.
+   read it from the daemon anymore. For the containerized app host, also set
+   `INCUS_ENDPOINT` (its loopback is not the host; the daemon listens on `:8443` on all
+   interfaces and the restricted client certificate is what guards it). A host-run app
+   host (`task dev-app`) keeps the `https://127.0.0.1:8443` default.
 4. `task build-agents` — builds the profile images and pushes them to the local registry.
 5. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
@@ -254,7 +257,7 @@ container up → callbacks through the bridge publication → terminal event):
 | `RunTimeout` | watchdog ceiling per Run |
 | `StopGracePeriod` | how long a stop waits before the container is killed |
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
-| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` |
+| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` — correct for a host-run app host (`task dev-app`); the containerized app host must override it (`INCUS_ENDPOINT` in `deploy/.env`) because its loopback is not the host |
 | `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
 | `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). Default `azh` |
 | `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |

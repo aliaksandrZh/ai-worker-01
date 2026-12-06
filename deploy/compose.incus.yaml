@@ -29,6 +29,11 @@ services:
       # the hardened Incus transport (ticket #92): HTTPS to the daemon's listener with the
       # client certificate from the host-managed secrets mount — never the admin unix socket
       Incus__CertificateFile: /etc/pi-agent/secrets/incus-client.pem
+      # the containerized app host's 127.0.0.1 is NOT the host — point the endpoint at an
+      # address the container can reach (the daemon listens on :8443, all interfaces, and
+      # the restricted client certificate is what guards it). A host-run app host
+      # (`task dev-app`) keeps the loopback default.
+      Incus__Endpoint: ${INCUS_ENDPOINT:-https://127.0.0.1:8443}
       # the bridge IP is configuration, not a daemon lookup: a restricted certificate sees a
       # redacted network config (the IPv4 address is not in it — observed on Incus 6.0.7)
       Incus__BridgeIp: ${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}

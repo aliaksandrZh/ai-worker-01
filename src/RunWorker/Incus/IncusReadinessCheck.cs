@@ -38,6 +38,9 @@ public sealed class IncusReadinessCheck : IReadinessCheck
         if (string.IsNullOrWhiteSpace(settings.CertificateFile))
             return ReadinessResult.NotReady(
                 $"client certificate not configured (set {IncusOptions.SectionName}:{nameof(IncusOptions.CertificateFile)})");
+        if (string.IsNullOrWhiteSpace(settings.BridgeIp))
+            return ReadinessResult.NotReady(
+                $"bridge IP not configured (set {IncusOptions.SectionName}:{nameof(IncusOptions.BridgeIp)} — compose wires INCUS_BRIDGE_IP; a restricted certificate sees a redacted network config, so it cannot be read from the daemon)");
         if (string.IsNullOrWhiteSpace(settings.BaseImageFingerprint))
             return ReadinessResult.NotReady(
                 $"base VM image not configured (set {IncusOptions.SectionName}:{nameof(IncusOptions.BaseImageFingerprint)})");

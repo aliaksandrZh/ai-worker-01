@@ -139,7 +139,9 @@ public sealed class IncusTlsClientTests
     public void ServerCert_accepts_the_daemon_cert_whose_sha256_matches_the_pin()
     {
         using var cert = SelfSigned();
-        var pin = Convert.ToHexString(cert.GetCertHash()).ToLowerInvariant();
+        // the operator's pin source of truth: the setup script's `openssl x509 -noout
+        // -fingerprint -sha256` — the same SHA-256 over the DER certificate
+        var pin = Convert.ToHexString(cert.GetCertHash(HashAlgorithmName.SHA256)).ToLowerInvariant();
 
         Assert.True(IncusTlsClient.ServerCertAccepted(cert, pin));
     }

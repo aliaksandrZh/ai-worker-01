@@ -104,7 +104,7 @@ public sealed class WorkflowVmManager(
         // The bridge IP is configuration (compose's INCUS_BRIDGE_IP): a restricted
         // certificate sees a redacted network config (ticket #92, observed on 6.0.7).
         var bridgeIp = BridgeHostIp(_incus.BridgeIp);
-        var addresses = new VmAddresses(bridgeIp, VmAddress(bridgeIp, port), port);
+        var addresses = new VmAddresses(bridgeIp, VmIpFromPort(bridgeIp, port), port);
         var snapshot = await vm.GetVmStateAsync(vmName, ct);
         if (snapshot.State == "gone" || registered is null)
         {
@@ -130,7 +130,7 @@ public sealed class WorkflowVmManager(
             ?? throw new IncusProvisioningException(
                 $"workflow {workflowId}: no VM in the run registry — incus provisioning never completed");
         var bridgeIp = BridgeHostIp(_incus.BridgeIp);
-        return new VmEndpoint(bridgeIp, registered.Port, VmAddress(bridgeIp, registered.Port));
+        return new VmEndpoint(bridgeIp, registered.Port, VmIpFromPort(bridgeIp, registered.Port));
     }
 
     /// <summary>
@@ -274,11 +274,10 @@ public sealed class WorkflowVmManager(
     /// octets are too. The offset keeps clear of the bridge gateway (x.1) and broadcast
     /// (x.255); Incus turns a nic's pinned address into a static dnsmasq lease, so dynamic
     /// leases cannot take it. The daemon port range must fit the mapping's 245-wide modulus.</summary>
-    private string VmAddress(string networkIpv4, int port)
+    private string VmIpFromPort(string bridgeIp, int port)
     {
-        var ip = BridgeHostIp(networkIpv4);
-        var lastDot = ip.LastIndexOf('.');
-        return ip[..(lastDot + 1)] + (10 + port % 245);
+        var lastDot = bridgeIp.LastIndexOf('.');
+        return bridgeIp[..(lastDot + 1)] + (10 + port % 245);
     }
 
     /// <summary>The host paths the VM's daemon must resolve identically to the container

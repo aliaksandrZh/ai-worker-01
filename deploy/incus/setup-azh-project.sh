@@ -32,6 +32,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
 
 PROJECT="${PROJECT:-azh}"
+ENDPOINT="${INCUS_ENDPOINT:-https://127.0.0.1:8443}"
 SECRETS_DIR="${SECRETS_DIR:-secrets}"
 CERT_BUNDLE="$SECRETS_DIR/incus-client.pem"
 CERT_NAME="azh-worker"
@@ -93,19 +94,21 @@ VERIFY_CRT="$VERIFY_DIR/c.pem"; VERIFY_KEY="$VERIFY_DIR/k.pem"
 openssl x509 -in "$CERT_BUNDLE" -out "$VERIFY_CRT"
 openssl rsa -in "$CERT_BUNDLE" -out "$VERIFY_KEY" 2>/dev/null
 SERVER_CRT="$(mktemp)"
-openssl s_client -connect 127.0.0.1:8443 -servername localhost "$VERIFY_CRT" "$VERIFY_KEY" </dev/null 2>/dev/null \
+openssl s_client -connect "$(echo $ENDPOINT | sed s#https://##)" -servername localhost -cert "$VERIFY_CRT" -key "$VERIFY_KEY" </dev/null 2>/dev/null \
   | openssl x509 -out "$SERVER_CRT" 2>/dev/null || true
 SERVER_FINGERPRINT="$(openssl x509 -in "$SERVER_CRT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f' || true)"
 rm -rf "$VERIFY_DIR" "$SERVER_CRT"
 
-CURL="curl -sS --cert $CERT_BUNDLE --cacert <(openssl x509 -in /var/lib/incus/server.crt 2>/dev/null)"
-ROOT_OK=$(bash -c "$CURL -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/1.0") || ROOT_OK="000"
+# the verification curls accept the daemon's self-signed server certificate (-k): what they
+# verify is the CLIENT certificate's trust and project confinement, not the server chain
+CURL="curl -sSk --cert $CERT_BUNDLE"
+ROOT_OK=$(bash -c "$CURL -o /dev/null -w '%{http_code}' $ENDPOINT/1.0") || ROOT_OK="000"
 echo "» GET /1.0 over HTTPS with the client certificate: HTTP $ROOT_OK"
 [ "$ROOT_OK" = "200" ] || { echo "the restricted client cannot reach the daemon — check the trust store" >&2; exit 1; }
 
 # the negative check: outside the project, the daemon refuses the restricted certificate
 DEFAULT_WRITE=$(bash -c "$CURL -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-  -d '{\"name\":\"azh-negative-check\",\"source\":{\"type\":\"none\"}}' https://127.0.0.1:8443/1.0/instances?project=default") || DEFAULT_WRITE="000"
+  -d '{\"name\":\"azh-negative-check\",\"source\":{\"type\":\"none\"}}' $ENDPOINT/1.0/instances?project=default") || DEFAULT_WRITE="000"
 echo "» instance create in the default project (negative check): HTTP $DEFAULT_WRITE"
 [ "$DEFAULT_WRITE" = "403" ] || {
   echo "expected the default project to refuse the restricted certificate (403), got $DEFAULT_WRITE" >&2; exit 1;

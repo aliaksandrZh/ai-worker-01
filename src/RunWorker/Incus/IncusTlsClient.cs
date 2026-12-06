@@ -117,16 +117,17 @@ public static class IncusTlsClient
     }
 
     /// <summary>The server-certificate pin decision: a configured fingerprint must match
-    /// the presented certificate's SHA-256 (hex, either case); an unset fingerprint
-    /// accepts the daemon's self-signed certificate — the endpoint is host-loopback and
-    /// the trust anchor is the client certificate itself.</summary>
+    /// the presented certificate's SHA-256 (hex, either case — the same digest the setup
+    /// script prints); an unset fingerprint accepts the daemon's self-signed certificate —
+    /// the endpoint is host-loopback and the trust anchor is the client certificate
+    /// itself.</summary>
     public static bool ServerCertAccepted(X509Certificate2? serverCertificate, string serverFingerprint)
     {
         if (string.IsNullOrWhiteSpace(serverFingerprint))
             return true;
         if (serverCertificate is null)
             return false;
-        var presented = Convert.ToHexString(serverCertificate.GetCertHash());
+        var presented = Convert.ToHexString(serverCertificate.GetCertHash(HashAlgorithmName.SHA256));
         return string.Equals(presented, serverFingerprint.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -24,6 +24,7 @@ public sealed class IncusReadinessCheckTests
         var options = new IncusOptions
         {
             CertificateFile = "/etc/pi-agent/secrets/incus-client.pem",
+            BridgeIp = "10.154.34.1",
             BaseImageFingerprint = fingerprint ?? "",
         };
         // the production shape (IncusTlsClient), with the fake daemon standing in for TLS —
@@ -96,6 +97,28 @@ public sealed class IncusReadinessCheckTests
     }
 
     [Fact]
+    public async Task CheckAsync_is_not_ready_when_the_bridge_ip_is_not_configured()
+    {
+        // the bridge IP is configuration, not a daemon lookup (a restricted certificate sees
+        // a redacted network config) — incus mode must not become ready misconfigured
+        var handler = new FakeIncusHandler(); // any request would fail the test loudly
+        var check = new IncusReadinessCheck(
+            Options.Create(new IncusOptions
+            {
+                CertificateFile = "/etc/pi-agent/secrets/incus-client.pem",
+                BaseImageFingerprint = BaseImage,
+                BridgeIp = "",
+            }),
+            () => throw new InvalidOperationException("the factory must not be built before configuration passes"));
+
+        var result = await check.CheckAsync();
+
+        Assert.False(result.Ok);
+        Assert.Contains("BridgeIp", result.Error);
+        Assert.Empty(handler.Requests); // fail fast at configuration, not at the daemon
+    }
+
+    [Fact]
     public async Task CheckAsync_is_not_ready_when_the_base_image_fingerprint_is_not_configured()
     {
         var handler = new FakeIncusHandler(); // any request would fail the test loudly
@@ -131,6 +154,7 @@ public sealed class IncusReadinessCheckTests
             Options.Create(new IncusOptions
             {
                 BaseImageFingerprint = BaseImage,
+                BridgeIp = "10.154.34.1",
                 CertificateFile = "/etc/pi-agent/secrets/absent-client.pem",
             }),
             () => IncusTlsClient.Create(new IncusOptions
