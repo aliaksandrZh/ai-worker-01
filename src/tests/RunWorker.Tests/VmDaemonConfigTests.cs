@@ -114,7 +114,6 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
 
         Assert.Equal("10.154.34.1", endpoint.BridgeIp);
         Assert.Equal(port, endpoint.Port);
-        Assert.Equal($"tcp://10.154.34.1:{port}", endpoint.DaemonUrl); // the registry-keyed provisioning endpoint
         Assert.Equal($"tcp://10.154.34.{10 + port % 245}:2375", endpoint.DockerHost); // the agent's DOCKER_HOST
     }
 

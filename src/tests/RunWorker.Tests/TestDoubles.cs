@@ -62,13 +62,8 @@ public sealed class RecordingProvisioner : IContainerProvisioner
 /// direct posture's shape (and every consumer test's shape).</summary>
 public sealed class StaticProvisionerSource(IContainerProvisioner provisioner) : IContainerProvisionerSource
 {
-    public List<Guid> Resolutions { get; } = [];
-
-    public Task<IContainerProvisioner> ForWorkflowAsync(Guid workflowId, CancellationToken ct)
-    {
-        Resolutions.Add(workflowId);
-        return Task.FromResult(provisioner);
-    }
+    public Task<IContainerProvisioner> ForWorkflowAsync(Guid workflowId, CancellationToken ct) =>
+        Task.FromResult(provisioner);
 }
 
 /// <summary>Records the VM lifecycle calls the manager makes; a small state machine (gone →

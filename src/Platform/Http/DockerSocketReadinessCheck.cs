@@ -59,15 +59,14 @@ public static class DockerRegistrationExtensions
 }
 
 /// <summary>HTTP over the docker unix socket, shared by every socket-mounted component (readiness
-/// check, Build Worker engine client, Host Monitor observer) — one connect callback, no duplication.</summary>
+/// check, Build Worker engine client, Host Monitor observer) — one connect-callback shape, no duplication.</summary>
 public static class SocketHttpClient
 {
     public static HttpClient Create(IOptions<DockerOptions> options, int connectTimeoutSeconds = 5) =>
         Create(options.Value.SocketPath, connectTimeoutSeconds);
 
-    public static HttpClient Create(string socketPath, int connectTimeoutSeconds = 5)
-    {
-        var handler = new SocketsHttpHandler
+    public static HttpClient Create(string socketPath, int connectTimeoutSeconds = 5) =>
+        FromHandler(new SocketsHttpHandler
         {
             ConnectCallback = async (_, token) =>
             {
@@ -76,28 +75,25 @@ public static class SocketHttpClient
                 return new NetworkStream(socket, ownsSocket: true);
             },
             ConnectTimeout = TimeSpan.FromSeconds(connectTimeoutSeconds),
-        };
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }; // callers bound via cancellation/timeout
-    }
+        });
 
     /// <summary>HTTP over plain TCP to one IPv4 endpoint — the Incus-mode Docker provisioning
     /// clients (ADR-0010: the per-Workflow VM's daemon behind its NAT proxy device). The client
     /// still addresses `http://localhost/...` (the Docker client's URL shape); the connect
     /// callback reroutes every connection to the given endpoint, so one client class serves
     /// both postures.</summary>
-    public static HttpClient CreateTcp(string host, int port, int connectTimeoutSeconds = 5)
-    {
-        var endpoint = new IPEndPoint(IPAddress.Parse(host), port);
-        var handler = new SocketsHttpHandler
+    public static HttpClient CreateTcp(string host, int port, int connectTimeoutSeconds = 5) =>
+        FromHandler(new SocketsHttpHandler
         {
             ConnectCallback = async (_, token) =>
             {
                 var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.IP);
-                await socket.ConnectAsync(endpoint, token);
+                await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(host), port), token);
                 return new NetworkStream(socket, ownsSocket: true);
             },
             ConnectTimeout = TimeSpan.FromSeconds(connectTimeoutSeconds),
-        };
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }; // callers bound via cancellation/timeout
-    }
+        });
+
+    private static HttpClient FromHandler(SocketsHttpHandler handler) =>
+        new(handler) { Timeout = Timeout.InfiniteTimeSpan }; // callers bound via cancellation/timeout
 }

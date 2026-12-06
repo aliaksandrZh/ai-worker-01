@@ -194,6 +194,20 @@ NAT proxy device:
   device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
 - The VM holds no authoritative state — everything valuable is a host mount.
 
+### Incus bring-up (one-time per dev machine)
+
+The stub-Run demo — a stub-profile Run in incus mode completes end-to-end (VM up → agent
+container up → callbacks through the bridge publication → terminal event):
+
+1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
+   TCP listener and the registry mirror are repaired by provisioning, so no special baking
+   is needed), then pin its fingerprint: `Incus:BaseImageFingerprint`.
+2. `deploy/.env`: `RunWorker__ProvisionMode=incus`, `Incus__BaseImageFingerprint`, and
+   `INCUS_BRIDGE_IP` (the managed bridge's host-side IPv4 — `incus network get incusbr0`).
+3. `task build-agents` — builds the profile images and pushes them to the local registry.
+4. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications),
+   then drive a stub Run through the loop (`@bot /start` or the stub levers).
+
 ## Invariants
 
 1. **No dispatch interface.** The Orchestrator appends `run_scheduled`; redelivery and

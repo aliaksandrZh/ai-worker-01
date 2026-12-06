@@ -73,9 +73,6 @@ internal sealed record VmAddresses(string BridgeIp, string VmIp, int Port);
 /// the bridge gateway (the app host's published HTTP surface, the callback base).</summary>
 public sealed record VmEndpoint(string BridgeIp, int Port, string VmIp)
 {
-    /// <summary>The per-VM daemon endpoint the provisioning client and the registry key on
-    /// (the NAT proxy's listen address; the docs/run-worker.md VM contract).</summary>
-    public string DaemonUrl => $"tcp://{BridgeIp}:{Port}";
     /// <summary>The agent container's daemon handle: inside the VM the daemon listens on
     /// 0.0.0.0:2375 and the VM's pinned address delivers there (unsecured TCP is acceptable
     /// — the VM's single tenant is that agent itself, ADR-0010).</summary>
@@ -143,12 +140,10 @@ public sealed class WorkflowVmManager(
     /// </summary>
     private async Task EnsureDaemonAsync(string vmName, VmAddresses addresses, CancellationToken ct)
     {
-        var mirrorUrl = $"http://{addresses.BridgeIp}:{_incus.RegistryPort}";
-        var mirrorHostPort = $"{addresses.BridgeIp}:{_incus.RegistryPort}";
         var drift = false;
-        if (await vm.ReadFileAsync(vmName, DaemonJsonPath, ct) != DaemonJson(mirrorUrl, mirrorHostPort))
+        if (await vm.ReadFileAsync(vmName, DaemonJsonPath, ct) != DaemonJson(addresses.BridgeIp))
         {
-            await vm.PushFileAsync(vmName, DaemonJsonPath, DaemonJson(mirrorUrl, mirrorHostPort), ct);
+            await vm.PushFileAsync(vmName, DaemonJsonPath, DaemonJson(addresses.BridgeIp), ct);
             drift = true;
         }
         if (await vm.ReadFileAsync(vmName, DaemonDropInPath, ct) != DaemonDropIn)
@@ -163,7 +158,8 @@ public sealed class WorkflowVmManager(
         await vm.ExecAsync(vmName, ["systemctl", "daemon-reload"], ct);
         await vm.ExecAsync(vmName, ["systemctl", "restart", "docker"], ct);
         await WaitForDaemonAsync(addresses, ct);
-        logger.LogInformation("workflow VM {vm}: daemon config (registry mirror {mirror}, tcp listener) applied", vmName, mirrorUrl);
+        logger.LogInformation("workflow VM {vm}: daemon config (registry mirror {mirror}, tcp listener) applied",
+            vmName, $"http://{addresses.BridgeIp}:{_incus.RegistryPort}");
     }
 
     /// <summary>The docker restart's completion check: the daemon endpoint answers /_ping.
@@ -201,8 +197,8 @@ public sealed class WorkflowVmManager(
     /// <summary>The daemon.json mirror block: the host's local registry as the pull-through
     /// mirror (HTTP — marked insecure), so `agent-<profile>:latest` (a Docker Hub-shaped
     /// reference) pulls transparently at container create (owner decision, ticket #85).</summary>
-    internal static string DaemonJson(string mirrorUrl, string mirrorHostPort) =>
-        $"{{\"registry-mirrors\": [\"{mirrorUrl}\"], \"insecure-registries\": [\"{mirrorHostPort}\"]}}";
+    internal string DaemonJson(string bridgeIp) =>
+        $"{{\"registry-mirrors\": [\"http://{bridgeIp}:{_incus.RegistryPort}\"], \"insecure-registries\": [\"{bridgeIp}:{_incus.RegistryPort}\"]}}";
 
     /// <summary>The systemd drop-in adding the TCP listener to the stock dockerd ExecStart
     /// (the mirror's daemon.json must not carry `hosts`, which conflicts with socket activation).
