@@ -23,30 +23,38 @@ public static class RunWorkerServiceCollectionExtensions
         services.AddOptions<RunWorkerOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
         services.AddDockerSocket(configuration);
         services.AddOptions<IncusOptions>().Bind(configuration.GetSection(IncusOptions.SectionName));
-        services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         // ADR-0010: incus mode is opt-in; direct (the default) keeps today's readiness set
         // unchanged. In incus mode the app host's readiness set gains the Incus gate — daemon
         // reachable, base VM image present — so misconfiguration fails fast, not mid-Run.
-        // The docker gate stays in both modes: provisioning still provisions agent containers
-        // against the host daemon until the incus provisioning module takes over (#81+).
+        // The docker gate stays in both modes: the container provisioning contract is the
+        // same Docker API in both postures — only the daemon endpoint differs (ticket #85:
+        // incus mode provisions the agent container on the workflow VM's daemon, and direct
+        // mode still needs the host daemon for the agent containers' substrate).
         // One parse of the mode key is the authority — the bound options are pinned to it so
         // the registration gate and every later ProvisionMode reader can never disagree.
         var provisionMode = configuration.GetValue(
             $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}", ProvisionMode.Direct);
         services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
+        services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         if (provisionMode == ProvisionMode.Incus)
         {
             services.AddSingleton<IReadinessCheck, IncusReadinessCheck>();
             // the per-Workflow VM lifecycle (ADR-0010): the client speaks the Incus REST API
             // over its unix socket, the consumer drives the lifecycle through the manager
-            // seam, and the worker's startup reaps registry-unknown VMs
+            // seam, and the worker's startup reaps registry-unknown VMs. Container provisioning
+            // follows the substrate (ticket #85): the workflow VM's daemon, from the registry.
             services.AddSingleton<IVmProvisioner, IncusProvisioningClient>();
+            // the daemon-config restart's liveness verification (ticket #85) — the manager polls it
+            services.AddSingleton<IVmDaemonProbe, VmDaemonProbe>();
             services.AddSingleton<IWorkflowVmManager, WorkflowVmManager>();
+            services.AddSingleton<IContainerProvisionerSource, IncusContainerProvisionerSource>();
             services.AddHostedService<VmStartupReaper>();
         }
         else
         {
             services.AddSingleton<IWorkflowVmManager>(NullWorkflowVmManager.Instance);
+            services.AddSingleton<IContainerProvisionerSource>(sp =>
+                new DirectContainerProvisionerSource(sp.GetRequiredService<IContainerProvisioner>()));
         }
         // the durable run registry; requires AddEventLog on the host (shares its connection)
         services.AddSingleton<RunRegistryStore>();

@@ -50,7 +50,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         // the direct posture: the VM manager seam no-ops, behavior unchanged
         _consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store, NullWorkflowVmManager.Instance,
+            new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
             NullLogger<RunWorkerConsumer>.Instance);
     }
@@ -59,7 +59,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     private RunWorkerConsumer ConsumerWith(
         string? secretsDir = null, string? secretsHostDir = null,
         string? workspaceHostRoot = null, string? stubBehavior = null, IWorkflowVmManager? vmManager = null) =>
-        new(_docker, _log, _log, _store, vmManager ?? NullWorkflowVmManager.Instance,
+        new(new StaticProvisionerSource(_docker), _log, _log, _store, vmManager ?? NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions
             {
                 WorkspaceRoot = _workspace,

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using PiAgent.Events.Delivery;
 using PiAgent.Platform.Http;
+using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Incus;
 using Xunit;
@@ -81,6 +82,20 @@ public sealed class RunWorkerRegistrationTests
         var manager = host.GetRequiredService<IWorkflowVmManager>();
         Assert.IsType<WorkflowVmManager>(manager);
         Assert.Contains(host.GetServices<IHostedService>(), s => s is VmStartupReaper);
+    }
+
+    [Fact]
+    public void The_provisioner_source_follows_the_posture()
+    {
+        // ticket #85: direct mode provisions on the host daemon; incus mode on the workflow
+        // VM's daemon — the same Docker API contract, the endpoint differs
+        using var direct = Host();
+        Assert.IsType<DirectContainerProvisionerSource>(direct.GetRequiredService<IContainerProvisionerSource>());
+
+        using var incus = Host(
+            ("RunWorker:ProvisionMode", "incus"),
+            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+        Assert.IsType<IncusContainerProvisionerSource>(incus.GetRequiredService<IContainerProvisionerSource>());
     }
 
     private static async Task<List<string>> ReadinessNames(ServiceProvider host) =>

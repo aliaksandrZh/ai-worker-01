@@ -163,12 +163,50 @@ NAT proxy device:
   endpoint the registry's port keys is `tcp://<bridge-ip>:<port>`. The base image's
   Docker daemon must listen on `tcp://0.0.0.0:2375` (a systemd drop-in; part of the
   manually built image for now).
+- The agent container is provisioned **by the VM's daemon** (ticket #85): the same
+  `ContainerPlan` and Docker API contract as direct mode — only the endpoint differs. The
+  provisioning client resolves the endpoint from the run registry (per-workflow, cached);
+  the consumer, the stop paths and the watchdog all resolve per-workflow too, so create,
+  inspect and stop always speak to the daemon the container lives on.
+- The agent container receives `DOCKER_HOST=tcp://<vm-ip>:2375` — its own VM's daemon
+  (unsecured TCP is acceptable there: the VM's single tenant is that agent itself), and
+  the per-Run callback base points at the bridge gateway + the app host's published port
+  (`RunWorker:IncusCallbackPort`) — the app host's HTTP surface is published on the Incus
+  bridge interface only, never `0.0.0.0` (`deploy/compose.incus.yaml`). The agent network
+  (`pi-agent-net`) is ensured on the VM daemon at provisioning — compose only shapes the
+  host daemon.
+- Image delivery into the VM daemon is the **local registry + daemon mirror** (owner
+  decision on #85): the compose stack runs `registry:2` on `127.0.0.1:<port>`;
+  `build-agents` pushes every profile image there (repo path `library/agent-<profile>` —
+  the shape a mirror pull of a Docker Hub reference requests); and the provisioning flow
+  pushes each VM's daemon config before creating the agent container — `daemon.json` with
+  `registry-mirrors`/`insecure-registries` at `http://<bridge-ip>:<registry port>`, plus
+  the tcp-listener systemd drop-in (the current `azh-run-base` build ships neither, so the
+  provisioner repairs the drift; `Incus:RegistryPort` keys the mirror). The files are read
+  back and compared — the config restart (which would stop the VM's cached containers)
+  happens only on drift, and the daemon's return is verified by polling `/_ping` through
+  the proxy (exec surfaces no exit code without a websocket). Baking the config into the
+  image at its next rebuild remains an acceptable later simplification.
 - The VM name and daemon port live in the run registry (`orch_vm`, keyed by the Workflow
   GUID) — stop, inspect and reconnect survive worker restarts.
 - Provisioning is idempotent-guarded like container provisioning: a crashed attempt
   converges on retry (create 409 = the existing VM is reused; a registry-less VM is
   device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
 - The VM holds no authoritative state — everything valuable is a host mount.
+
+### Incus bring-up (one-time per dev machine)
+
+The stub-Run demo — a stub-profile Run in incus mode completes end-to-end (VM up → agent
+container up → callbacks through the bridge publication → terminal event):
+
+1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
+   TCP listener and the registry mirror are repaired by provisioning, so no special baking
+   is needed), then pin its fingerprint: `Incus:BaseImageFingerprint`.
+2. `deploy/.env`: `RunWorker__ProvisionMode=incus`, `Incus__BaseImageFingerprint`, and
+   `INCUS_BRIDGE_IP` (the managed bridge's host-side IPv4 — `incus network get incusbr0`).
+3. `task build-agents` — builds the profile images and pushes them to the local registry.
+4. `task stack` layered with `deploy/compose.incus.yaml` (the bridge-only publications),
+   then drive a stub Run through the loop (`@bot /start` or the stub levers).
 
 ## Invariants
 
@@ -199,3 +237,5 @@ NAT proxy device:
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
 | `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
+| `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
+| `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) |

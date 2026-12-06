@@ -11,12 +11,21 @@ public sealed class RecordingProvisioner : IContainerProvisioner
     public bool ImageExists { get; set; } = true;
     public int ImageChecks { get; private set; }
     public string? LastCheckedImage { get; private set; }
+    public List<string> NetworkEnsures { get; } = [];
 
     /// <summary>The snapshot the next GetContainerStateAsync returns (watchdog tests).</summary>
     public ContainerSnapshot NextSnapshot { get; set; } = new("running", null, null, null);
 
+    /// <summary>An exception the next CreateContainerAsync throws (a substrate failure simulation).</summary>
+    public Exception? CreateException { get; set; }
+
     public Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken)
     {
+        if (CreateException is { } exception)
+        {
+            CreateException = null;
+            throw exception;
+        }
         LastPlan = plan;
         return Task.FromResult<string?>("container-1");
     }
@@ -41,6 +50,34 @@ public sealed class RecordingProvisioner : IContainerProvisioner
         LastCheckedImage = image;
         return Task.FromResult(ImageExists);
     }
+
+    public Task EnsureNetworkAsync(string network, CancellationToken cancellationToken)
+    {
+        NetworkEnsures.Add(network);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>The VM daemon's liveness probe fake: answers `Alive` (default true — a healthy
+/// restart), records the ping attempts; `false` drives the manager's wait into its timeout.</summary>
+public sealed class FakeVmDaemonProbe : IVmDaemonProbe
+{
+    public bool Alive { get; set; } = true;
+    public List<string> Pings { get; } = [];
+
+    public Task<bool> PingAsync(string bridgeIp, int port, CancellationToken ct)
+    {
+        Pings.Add($"{bridgeIp}:{port}");
+        return Task.FromResult(Alive);
+    }
+}
+
+/// <summary>The substrate seam's fixed answer: one provisioner for every workflow — the
+/// direct posture's shape (and every consumer test's shape).</summary>
+public sealed class StaticProvisionerSource(IContainerProvisioner provisioner) : IContainerProvisionerSource
+{
+    public Task<IContainerProvisioner> ForWorkflowAsync(Guid workflowId, CancellationToken ct) =>
+        Task.FromResult(provisioner);
 }
 
 /// <summary>Records the VM lifecycle calls the manager makes; a small state machine (gone →
@@ -58,6 +95,13 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     public readonly List<string> StopCalls = [];
     public readonly List<string> DeleteCalls = [];
     public readonly List<(string Vm, string DeviceName)> AttachCalls = [];
+    public readonly List<(string Vm, string Path, string Content)> PushCalls = [];
+    public readonly List<(string Vm, string Path)> MkdirCalls = [];
+    public readonly List<(string Vm, IReadOnlyList<string> Command)> ExecCalls = [];
+
+    /// <summary>The files the VM's filesystem holds (path → content), seeded per test; a
+    /// ReadFileAsync of an unknown path answers null, exactly like the daemon's 404.</summary>
+    public readonly Dictionary<string, string> Files = [];
 
     /// <summary>Whether a start reaches Running (false simulates a boot failure).</summary>
     public bool StartSucceeds { get; set; } = true;
@@ -119,6 +163,28 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     public Task<VmSnapshot> GetVmStateAsync(string vmName, CancellationToken cancellationToken) =>
         Task.FromResult(_vms.TryGetValue(vmName, out var vm) ? new VmSnapshot(vm.State) : new VmSnapshot("gone"));
 
+    public Task PushFileAsync(string vmName, string path, string content, CancellationToken cancellationToken)
+    {
+        PushCalls.Add((vmName, path, content));
+        Files[path] = content;
+        return Task.CompletedTask;
+    }
+
+    public Task<string?> ReadFileAsync(string vmName, string path, CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(Files.TryGetValue(path, out var content) ? content : null);
+
+    public Task CreateDirectoryAsync(string vmName, string path, CancellationToken cancellationToken)
+    {
+        MkdirCalls.Add((vmName, path));
+        return Task.CompletedTask;
+    }
+
+    public Task ExecAsync(string vmName, IReadOnlyList<string> command, CancellationToken cancellationToken)
+    {
+        ExecCalls.Add((vmName, command));
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>>([.. _vms.Keys]);
 
@@ -161,11 +227,17 @@ public sealed class RecordingVmManager : IWorkflowVmManager
     public readonly List<Guid> DestroyCalls = [];
     public int ReapCalls;
 
+    /// <summary>The endpoint GetEndpointAsync answers (null = throw, the not-provisioned case).</summary>
+    public VmEndpoint? Endpoint { get; set; }
+
     public Task EnsureRunningAsync(Guid workflowId, CancellationToken ct)
     {
         EnsureCalls.Add(workflowId);
         return Task.CompletedTask;
     }
+
+    public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
+        Endpoint is { } endpoint ? Task.FromResult(endpoint) : throw new IncusProvisioningException("no VM in the run registry");
 
     public Task StopAsync(Guid workflowId, CancellationToken ct)
     {

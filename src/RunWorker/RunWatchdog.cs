@@ -13,7 +13,7 @@ namespace PiAgent.RunWorker;
 /// </summary>
 public sealed class RunWatchdog(
     RunRegistryStore registryStore,
-    IContainerProvisioner docker,
+    IContainerProvisionerSource provisioners,
     RunWorkerConsumer consumer,
     IOptions<RunWorkerOptions> options,
     ILogger<RunWatchdog> logger) : BackgroundService
@@ -49,34 +49,51 @@ public sealed class RunWatchdog(
 
     internal async Task SweepAsync(CancellationToken ct)
     {
-        var timeout = TimeSpan.FromSeconds(options.Value.RunTimeoutSeconds);
-        var grace = TimeSpan.FromSeconds(options.Value.StopGraceSeconds);
-
         foreach (var entry in await registryStore.LoadUnfinishedAsync(ct))
         {
-            var snapshot = await docker.GetContainerStateAsync(entry.ContainerName, ct);
-
-            if (snapshot.State == "removed" || snapshot.State is "exited" or "dead")
+            try
             {
-                // the Bridge may still be delivering the terminal callback — grace runs from the
-                // container's actual exit, not the run's start (a run longer than the grace period
-                // would otherwise be failed on the first sweep after exit, run 52's race)
-                var reference = snapshot.FinishedAtUtc ?? entry.StartedUtc;
-                if (DateTime.UtcNow - reference > grace)
-                {
-                    await consumer.SettleOnWatchdogAsync(entry,
-                        $"container {snapshot.State} without a terminal callback", ct);
-                }
+                await SweepRunAsync(entry, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // one run's substrate failure (an Incus outage, a dead VM endpoint) must not
+                // blind the sweep to the other workflows' runs — the next tick retries it
+                logger.LogWarning(ex, "watchdog sweep for run {run} failed", entry.RunId);
+            }
+        }
+    }
 
-                continue;
+    /// <summary>One run's liveness check. The inspect/stop substrate follows the run's
+    /// workflow (ADR-0010): the host daemon (direct) or the workflow VM's daemon (incus) —
+    /// an in-flight run's VM is always running here, it only stops at settle.</summary>
+    internal async Task SweepRunAsync(RunEntry entry, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(options.Value.RunTimeoutSeconds);
+        var grace = TimeSpan.FromSeconds(options.Value.StopGraceSeconds);
+        var docker = await provisioners.ForWorkflowAsync(entry.WorkflowId, ct);
+        var snapshot = await docker.GetContainerStateAsync(entry.ContainerName, ct);
+
+        if (snapshot.State == "removed" || snapshot.State is "exited" or "dead")
+        {
+            // the Bridge may still be delivering the terminal callback — grace runs from the
+            // container's actual exit, not the run's start (a run longer than the grace period
+            // would otherwise be failed on the first sweep after exit, run 52's race)
+            var reference = snapshot.FinishedAtUtc ?? entry.StartedUtc;
+            if (DateTime.UtcNow - reference > grace)
+            {
+                await consumer.SettleOnWatchdogAsync(entry,
+                    $"container {snapshot.State} without a terminal callback", ct);
             }
 
-            if (DateTime.UtcNow - entry.StartedUtc > timeout)
-            {
-                logger.LogWarning("run {run} exceeded the watchdog timeout — stopping", entry.RunId);
-                await docker.StopAsync(entry.ContainerName, ct);
-                await consumer.SettleOnWatchdogAsync(entry, "watchdog timeout", ct);
-            }
+            return;
+        }
+
+        if (DateTime.UtcNow - entry.StartedUtc > timeout)
+        {
+            logger.LogWarning("run {run} exceeded the watchdog timeout — stopping", entry.RunId);
+            await docker.StopAsync(entry.ContainerName, ct);
+            await consumer.SettleOnWatchdogAsync(entry, "watchdog timeout", ct);
         }
     }
 }

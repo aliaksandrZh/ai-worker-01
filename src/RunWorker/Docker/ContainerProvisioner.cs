@@ -54,6 +54,10 @@ public interface IContainerProvisioner
     /// <summary>`docker image inspect`: true when the image reference exists locally, false when
     /// Docker answers 404 (no such image); throws on outage — the caller owns the failure path.</summary>
     Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken);
+    /// <summary>Creates the agent network when absent (incus mode: the workflow's VM daemon
+    /// starts with no networks — compose only shapes the host daemon). A name collision (409)
+    /// is success — the network exists. Throws on outage.</summary>
+    Task EnsureNetworkAsync(string network, CancellationToken cancellationToken);
 }
 
 public sealed class DockerProvisioningClient : IContainerProvisioner
@@ -129,6 +133,18 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
         if (!response.IsSuccessStatusCode)
             throw new DockerProvisioningException($"docker image inspect '{image}' answered {response.StatusCode:D}: {body}");
         return true;
+    }
+
+    public async Task EnsureNetworkAsync(string network, CancellationToken cancellationToken)
+    {
+        var payload = new Dictionary<string, object?> { ["Name"] = network };
+        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync("http://localhost/networks/create", content, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            return; // already exists — idempotent
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new DockerProvisioningException($"docker network create '{network}' answered {response.StatusCode:D}: {body}");
     }
 
     public async Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, CancellationToken cancellationToken)

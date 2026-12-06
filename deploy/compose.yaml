@@ -98,6 +98,20 @@ services:
       retries: 12
       start_period: 10s
 
+  # The local Docker registry (ticket #85's image-delivery decision): build-agents pushes the
+  # profile images here (repo path library/agent-<profile>), and every Incus VM's Docker daemon
+  # mirrors it (daemon.json → http://<INCUS_BRIDGE_IP>:5000) so the agent image pulls
+  # transparently at container create on the VM daemon. Published on loopback only in the base
+  # stack; the incus override (deploy/compose.incus.yaml) additionally publishes it on the
+  # Incus bridge interface — the only address the VMs can reach.
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REGISTRY_HOST_PORT:-5000}:5000" # host pushes (build-agents) — loopback only
+    volumes:
+      - registry-data:/var/lib/registry
+
   # Centralized logging (config in deploy/logging/): every service logs JSON to stdout and
   # Alloy ships it to Loki with a `service` label (compose service name); Grafana serves the
   # one provisioned log-list dashboard (Pi Agent Logs) on 127.0.0.1. No .NET or logging-driver
@@ -143,6 +157,7 @@ services:
 
 volumes:
   pgdata:
+  registry-data:
   loki-data:
   alloy-data:
   grafana-data:

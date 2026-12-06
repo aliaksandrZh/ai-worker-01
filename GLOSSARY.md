@@ -64,6 +64,13 @@ Workflows. Its lifecycle follows the **Workflow status** (stopped when a Run set
 started on resume, destroyed when the Workflow closes).
 _Avoid_: guest, Incus Container, DinD
 
+**Local registry**:
+The compose stack's `registry:2` on `127.0.0.1:5000` — the delivery path for profile
+images into an **Incus VM**'s Docker daemon. `build-agents` pushes to it (repo path
+`library/agent-<profile>`); the VM daemon mirrors it through the bridge gateway, so a
+container create pulls the plain image name transparently.
+_Avoid_: mirror daemon, push cache
+
 ### Commands
 
 **Command**:

@@ -52,15 +52,23 @@ tasks:
       - dotnet run --project src/Hosts/AppHost --no-launch-profile
 
   build-agents:
-    desc: 'Build the shared agent runtime base, then every agent profile image (agent-<profile>:latest, idempotent :latest overwrite) the Run Worker starts'
+    desc: 'Build the shared agent runtime base, then every agent profile image (agent-<profile>:latest, idempotent :latest overwrite) the Run Worker starts; pushes them to the local registry for the Incus VM daemons'
     cmds:
       - cmd: |
           set -e
+          # the local registry the VM daemons mirror (ticket #85): the VM daemon pulls the
+          # plain image name and the mirror serves it — Docker Hub-shaped references resolve
+          # under library/, so the push path is 127.0.0.1:5000/library/agent-<profile>
+          test -f deploy/.env || cp deploy/.env.example deploy/.env
+          docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait registry
+          REGISTRY="127.0.0.1:${REGISTRY_HOST_PORT:-5000}"
           docker build -t agent-runtime-base:latest agents/_runtime
           for p in agents/*/; do
             n=$(basename "$p")
             [ "$n" = "_runtime" ] && continue
             docker build -t "agent-$n:latest" "$p" || exit 1
+            docker tag "agent-$n:latest" "$REGISTRY/library/agent-$n:latest"
+            docker push "$REGISTRY/library/agent-$n:latest"
           done
 
   build-azh-run-base:

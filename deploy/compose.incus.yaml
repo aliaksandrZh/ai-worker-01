@@ -1,0 +1,24 @@
+# Incus-mode overrides (ADR-0010, ticket #85) — layered over the base stack:
+#
+#   docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml ...
+#
+# Requires in deploy/.env:
+#   RunWorker__ProvisionMode=incus
+#   Incus__BaseImageFingerprint=<fingerprint of the azh-run-base VM image>
+#   INCUS_BRIDGE_IP=<the managed bridge's host-side IPv4, e.g. 10.154.34.1 — `incus network get incusbr0`>
+#
+# What changes in incus mode: the app host's HTTP surface (POST /events + health) is published
+# on the Incus bridge interface ONLY — never 0.0.0.0 — because the agent containers live on the
+# VM daemons, and the VM's view of the host is the bridge gateway. The per-VM callback base URL
+# (RunWorker__IncusCallbackPort) must match the host port published here. The local registry is
+# additionally published on the bridge for the VM daemons' pull-through mirror (daemon.json).
+
+services:
+  app-host:
+    ports:
+      # the callbacks' path: agent container (inside the VM) → bridge gateway → this publish
+      - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${INCUS_CALLBACK_PORT:-8080}:8080"
+  registry:
+    ports:
+      # the VM daemons' mirror target — bridge interface only, like the app host surface
+      - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${REGISTRY_HOST_PORT:-5000}:5000"

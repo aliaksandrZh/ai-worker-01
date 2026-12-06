@@ -23,6 +23,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     private readonly EventQueueStore _log;
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
+    private readonly FakeVmDaemonProbe _probe = new();
     private readonly RecordingProvisioner _docker = new();
     private readonly string _workspace;
     private readonly WorkflowVmManager _manager;
@@ -41,9 +42,9 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
             SecretsHostDir = "/host/secrets",
         });
         _manager = new WorkflowVmManager(
-            _vm, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
+            _vm, _probe, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store, _manager, runOptions, NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -273,7 +274,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     public async Task Direct_mode_touches_no_vm()
     {
         var consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store, NullWorkflowVmManager.Instance,
+            new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
             NullLogger<RunWorkerConsumer>.Instance);
         var input = StubInput();
@@ -307,6 +308,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     private readonly PostgresFixture _fx;
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
+    private readonly FakeVmDaemonProbe _probe = new();
     private readonly WorkflowVmManager _manager;
 
     public async Task InitializeAsync()
@@ -324,14 +326,14 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         _fx = fx;
         _store = RunContainerSchema.Store(fx);
         _manager = new WorkflowVmManager(
-            _vm, _store,
+            _vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint" }),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
     private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null) =>
-        new(_vm, _store, Options.Create(incus ?? new IncusOptions()),
+        new(_vm, _probe, _store, Options.Create(incus ?? new IncusOptions()),
             Options.Create(run ?? new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
 
     [Fact]
@@ -447,6 +449,7 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
     private readonly PostgresFixture _fx;
     private readonly RunRegistryStore _store;
     private readonly FakeVmProvisioner _vm = new();
+    private readonly FakeVmDaemonProbe _probe = new();
 
     public async Task InitializeAsync()
     {
@@ -463,7 +466,7 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
     }
 
     private WorkflowVmManager Manager() =>
-        new(_vm, _store,
+        new(_vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "fpr", DaemonPortBase = 23790, DaemonPortRange = 20 }),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
