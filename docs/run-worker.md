@@ -11,8 +11,10 @@ Consumed:
 
 | Event | Meaning |
 |---|---|
-| `run_scheduled` | provision the workspace/session/container and start the agent |
-| `run_stop_requested` | stop the running container (cancel path) |
+| `run_scheduled` | ensure the workflow's VM (incus mode), provision the workspace/session/container and start the agent |
+| `run_stop_requested` | stop the running container and destroy the workflow's VM (the Orchestrator's terminal beat: issue closure or `/stop`) |
+| `agent_callback` | progress, tool and terminal callbacks from the Bridge |
+| `item_closed` | destroy the closed workflow's VM when no run is in flight (the Orchestrator emits no stop request then) |
 
 Emitted:
 
@@ -139,6 +141,33 @@ POST /events        (Bridge → app host)
   egress — an implementation detail behind the seam ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md):
   agents read GitHub themselves).
 
+## The workflow's VM (incus mode)
+
+One Incus VM per Workflow ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)), named
+by the Workflow GUID (`pi-vm-<guid>`), holding that workflow's Docker daemon behind a
+`127.0.0.1:<port>` proxy device:
+
+- **Created** on the workflow's first `run_scheduled`; **started** again on every later Run
+  of the same workflow (`/resume` included); **stopped** when a Run settles; **destroyed**
+  when the Workflow closes or is cancelled (a `run_stop_requested` is always that terminal
+  beat; `item_closed` covers the close of an idle workflow).
+- Disk devices mount the host run-tree root and secrets directory at their existing
+  absolute paths, so the container binds stay byte-identical.
+- Incus's VM proxy semantics shape the endpoint: VM proxies are NAT-mode only, a NAT
+  proxy's connect target must be one of the instance's static IPv4 addresses, and
+  host-loopback traffic is never forwarded — so the VM carries a nic pinning its static
+  address (derived from its daemon port) on the Incus bridge, the proxy listens on the
+  bridge's host-side IPv4 (`tcp:<bridge>:<port>`, never `127.0.0.1`), and the daemon
+  endpoint the registry's port keys is `tcp://<bridge-ip>:<port>`. The base image's
+  Docker daemon must listen on `tcp://0.0.0.0:2375` (a systemd drop-in; part of the
+  manually built image for now).
+- The VM name and daemon port live in the run registry (`orch_vm`, keyed by the Workflow
+  GUID) — stop, inspect and reconnect survive worker restarts.
+- Provisioning is idempotent-guarded like container provisioning: a crashed attempt
+  converges on retry (create 409 = the existing VM is reused; a registry-less VM is
+  device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
+- The VM holds no authoritative state — everything valuable is a host mount.
+
 ## Invariants
 
 1. **No dispatch interface.** The Orchestrator appends `run_scheduled`; redelivery and
@@ -166,3 +195,5 @@ POST /events        (Bridge → app host)
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
 | `Incus:SocketPath` | Incus REST API unix socket (incus mode) |
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
+| `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
+| `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |

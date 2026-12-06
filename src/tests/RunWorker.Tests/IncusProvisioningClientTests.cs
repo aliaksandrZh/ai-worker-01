@@ -89,6 +89,32 @@ public sealed class IncusProvisioningClientTests
     }
 
     [Fact]
+    public async Task CreateAsync_treats_a_500_already_exists_as_a_collision()
+    {
+        // observed against the real daemon: a create that raced an existing instance
+        // answers 500 with the daemon's own "already exists" wording, not 409
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.InternalServerError,
+                """{"type":"error","status_code":500,"error":"Failed creating instance record: Instance \"wf-abc\" already exists"}"""));
+        var client = Client(handler);
+
+        await client.CreateAsync(new VmPlan("wf-abc", "sha256:base-image", [ProxyDevice, RunTreeDevice]), CancellationToken.None);
+
+        Assert.Single(handler.Requests); // no delete/recreate churn: the VM holds no authoritative state
+    }
+
+    [Fact]
+    public async Task CreateAsync_still_throws_on_an_unrelated_500()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.InternalServerError, """{"type":"error","status_code":500,"error":"storage pool unavailable"}"""));
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.CreateAsync(new VmPlan("wf-abc", "sha256:base-image", [ProxyDevice, RunTreeDevice]), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task CreateAsync_throws_on_an_unexpected_status()
     {
         var handler = new FakeIncusHandler().Route(_ => Json(HttpStatusCode.ServiceUnavailable, "daemon down"));
@@ -325,6 +351,60 @@ public sealed class IncusProvisioningClientTests
         Assert.Equal("proxy", device.GetProperty("type").GetString());
         Assert.Equal("tcp:127.0.0.1:23751", device.GetProperty("listen").GetString());
         Assert.Equal("tcp:127.0.0.1:2375", device.GetProperty("connect").GetString());
+        // VM instances support NAT-mode proxies only (discovered in the incus smoke)
+        Assert.Equal("true", device.GetProperty("nat").GetString());
+    }
+
+    [Fact]
+    public async Task A_nic_device_carries_its_static_address()
+    {
+        var handler = new FakeIncusHandler()
+            .Route(r => r.Method == HttpMethod.Patch && r.RequestUri!.PathAndQuery == "/1.0/instances/wf-abc"
+                ? SyncEnvelope("{}")
+                : null);
+        var client = Client(handler);
+
+        await client.AttachDeviceAsync("wf-abc", new VmNicDevice("eth0", "incusbr0", "10.154.34.150"), CancellationToken.None);
+
+        var patch = handler.Requests.Single(r => r.Method == HttpMethod.Patch);
+        using var body = JsonDocument.Parse(patch.Body);
+        var device = body.RootElement.GetProperty("devices").GetProperty("eth0");
+        Assert.Equal("nic", device.GetProperty("type").GetString());
+        Assert.Equal("bridged", device.GetProperty("nictype").GetString());
+        Assert.Equal("incusbr0", device.GetProperty("parent").GetString());
+        Assert.Equal("10.154.34.150", device.GetProperty("ipv4.address").GetString());
+    }
+
+    [Fact]
+    public async Task GetNetworkIpv4_reads_the_bridge_config()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
+            """{"name":"incusbr0","config":{"ipv4.address":"10.154.34.1/24"}}"""));
+        var client = Client(handler);
+
+        var ipv4 = await client.GetNetworkIpv4Async("incusbr0", CancellationToken.None);
+
+        Assert.Equal("10.154.34.1/24", ipv4);
+    }
+
+    [Fact]
+    public async Task GetNetworkIpv4_maps_a_missing_network_to_null()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.NotFound, """{"type":"error","error":"not found","error_code":404}"""));
+        var client = Client(handler);
+
+        Assert.Null(await client.GetNetworkIpv4Async("nope", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetNetworkIpv4_answers_null_when_the_bridge_has_no_ipv4()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
+            """{"name":"incusbr0","config":{}}"""));
+        var client = Client(handler);
+
+        Assert.Null(await client.GetNetworkIpv4Async("incusbr0", CancellationToken.None));
     }
 
     [Fact]
@@ -356,5 +436,62 @@ public sealed class IncusProvisioningClientTests
 
         await Assert.ThrowsAsync<IncusProvisioningException>(
             () => client.GetVmStateAsync("wf-abc", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ListVms_parses_the_instance_urls_into_names()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
+            """["/1.0/instances/pi-vm-abc","/1.0/instances/pi-vm-def"]"""));
+        var client = Client(handler);
+
+        var names = await client.ListVmsAsync(CancellationToken.None);
+
+        Assert.Equal(["pi-vm-abc", "pi-vm-def"], names);
+        Assert.Equal("/1.0/instances?type=virtual-machine", handler.Requests[0].PathAndQuery);
+    }
+
+    [Fact]
+    public async Task ListVms_throws_on_an_unexpected_status()
+    {
+        var handler = new FakeIncusHandler().Route(_ => Json(HttpStatusCode.ServiceUnavailable, "daemon down"));
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.ListVmsAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetInstanceDevices_returns_the_devices_block()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope(
+            """{"name":"pi-vm-x","devices":{"docker-daemon":{"type":"proxy","listen":"tcp:10.154.34.1:23751","connect":"tcp:10.154.34.20:2375","nat":"true"},"eth0":{"type":"nic","ipv4.address":"10.154.34.20"}}}"""));
+        var client = Client(handler);
+
+        var devices = await client.GetInstanceDevicesAsync("pi-vm-x", CancellationToken.None);
+
+        Assert.NotNull(devices);
+        Assert.Equal("tcp:10.154.34.1:23751", devices["docker-daemon"]["listen"]);
+        Assert.Equal("nic", devices["eth0"]["type"]);
+    }
+
+    [Fact]
+    public async Task GetInstanceDevices_maps_a_gone_vm_to_null()
+    {
+        var handler = new FakeIncusHandler().Route(_ =>
+            Json(HttpStatusCode.NotFound, """{"type":"error","error":"not found","error_code":404}"""));
+        var client = Client(handler);
+
+        Assert.Null(await client.GetInstanceDevicesAsync("pi-vm-x", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetInstanceDevices_throws_on_an_unexpected_status()
+    {
+        var handler = new FakeIncusHandler().Route(_ => Json(HttpStatusCode.ServiceUnavailable, "daemon down"));
+        var client = Client(handler);
+
+        await Assert.ThrowsAsync<IncusProvisioningException>(
+            () => client.GetInstanceDevicesAsync("pi-vm-x", CancellationToken.None));
     }
 }

@@ -4,6 +4,7 @@ using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
 using PiAgent.RunWorker;
+using PiAgent.RunWorker.Incus;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -99,7 +100,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
 
         var consumer = new RunWorkerConsumer(
             new RecordingProvisioner(),
-            new ThrowingAppendLog(_store), _store, store,
+            new ThrowingAppendLog(_store), _store, store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = Path.GetTempPath() }),
             NullLogger<RunWorkerConsumer>.Instance);
 

@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using PiAgent.Events.Delivery;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Incus;
@@ -20,7 +22,10 @@ public sealed class RunWorkerRegistrationTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings.Select(s => KeyValuePair.Create<string, string?>(s.Key, s.Value)))
             .Build();
-        return new ServiceCollection().AddRunWorker(configuration).BuildServiceProvider();
+        var services = new ServiceCollection()
+            .AddLogging(); // the provisioning clients log; the app host adds logging itself
+        services.AddOptions<EventLogOptions>().Bind(configuration.GetSection(EventLogOptions.SectionName)); // AddEventLog is the app host's
+        return services.AddRunWorker(configuration).BuildServiceProvider();
     }
 
     [Fact]
@@ -53,6 +58,29 @@ public sealed class RunWorkerRegistrationTests
     public void An_unknown_provision_mode_fails_fast_at_registration()
     {
         Assert.ThrowsAny<Exception>(() => Host(("RunWorker:ProvisionMode", "docker")));
+    }
+
+    [Fact]
+    public void Direct_mode_registers_the_no_op_vm_manager_and_no_reaper()
+    {
+        using var host = Host();
+
+        var manager = host.GetRequiredService<IWorkflowVmManager>();
+        Assert.IsType<NullWorkflowVmManager>(manager);
+        Assert.DoesNotContain(host.GetServices<IHostedService>(), s => s is VmStartupReaper);
+    }
+
+    [Fact]
+    public void Incus_mode_registers_the_real_vm_manager_and_the_startup_reaper()
+    {
+        // the real manager resolves the durable registry, so the host must carry a db string
+        using var host = Host(
+            ("RunWorker:ProvisionMode", "incus"),
+            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+
+        var manager = host.GetRequiredService<IWorkflowVmManager>();
+        Assert.IsType<WorkflowVmManager>(manager);
+        Assert.Contains(host.GetServices<IHostedService>(), s => s is VmStartupReaper);
     }
 
     private static async Task<List<string>> ReadinessNames(ServiceProvider host) =>
