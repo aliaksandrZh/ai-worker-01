@@ -84,6 +84,20 @@ public sealed record RunStopRequested : RepositoryEvent
 }
 
 /// <summary>
+/// Orchestrator, on the workflow-terminal beats (issue closure, /stop — ADR-0010): the
+/// Workflow's Incus VM must be released. Emitted after the in-flight run's stop request,
+/// so the run settles before its substrate disappears; an idle workflow's close has no
+/// stop request and this is the only beat the worker sees.
+/// </summary>
+public sealed record WorkflowVmReleaseRequested : RepositoryEvent
+{
+    public required long ItemNumber { get; init; }
+    public required string Reason { get; init; }
+
+    public override string StreamKey => new ItemRef(Owner, Repo, ItemNumber).Key;
+}
+
+/// <summary>
 /// Run settled WITH report_completion — the Orchestrator delivers on the Run's reported
 /// PR (T3) or parks the Workflow. Branch and
 /// CommitSha are the completed callback's git facts (docs/run-worker.md terminal payload);

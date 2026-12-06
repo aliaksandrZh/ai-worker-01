@@ -18,6 +18,20 @@ public sealed class IncusOptions
     /// <summary>The base VM image (Ubuntu with Docker preinstalled), version-pinned — built
     /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).</summary>
     public string BaseImageFingerprint { get; set; } = "";
+
+    /// <summary>First candidate host port for a VM's Docker-daemon proxy device; allocation
+    /// scans upward until it finds one no registered VM claims and no host listener holds.</summary>
+    public int DaemonPortBase { get; set; } = 23000;
+
+    /// <summary>How many ports the allocation scans from DaemonPortBase.</summary>
+    public int DaemonPortRange { get; set; } = 200;
+
+    /// <summary>How long one VM's start may take (booting Ubuntu + Docker is the slow part).</summary>
+    public int VmStartTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
+    /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses.</summary>
+    public string BridgeNetwork { get; set; } = "incusbr0";
 }
 
 /// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
@@ -34,11 +48,18 @@ public sealed record VmPlan(string Name, string ImageFingerprint, IReadOnlyList<
 /// <summary>An Incus device attached to a VM's definition.</summary>
 public abstract record VmDevice(string Name);
 
-/// <summary>A proxy device publishing a VM-side TCP endpoint on the host (`tcp:127.0.0.1:<port>` → VM daemon).</summary>
+/// <summary>A proxy device publishing a VM-side TCP endpoint on a host address (NAT mode:
+/// the listen is a host interface address — the bridge IP, never 127.0.0.1 — and the
+/// connect target must be one of the instance's static IPv4 addresses).</summary>
 public sealed record VmProxyDevice(string Name, string ListenAddress, string ConnectAddress) : VmDevice(Name);
 
 /// <summary>A disk device mounting a host directory at an in-VM path (host run tree, secrets).</summary>
 public sealed record VmDiskDevice(string Name, string HostPath, string VmPath) : VmDevice(Name);
+
+/// <summary>A nic pinning the VM's static IPv4 on the managed bridge — the NAT proxy's
+/// connect target (Incus requires the connect IP to be one of the instance's static IPv4
+/// addresses) and the anchor that keeps the VM's daemon endpoint stable across boots.</summary>
+public sealed record VmNicDevice(string Name, string Parent, string Ipv4Address) : VmDevice(Name);
 
 /// <summary>
 /// The minimal Incus REST API surface this system needs: one VM per Workflow (ADR-0010) —
@@ -49,9 +70,11 @@ public sealed record VmDiskDevice(string Name, string HostPath, string VmPath) :
 /// </summary>
 public interface IVmProvisioner
 {
-    /// <summary>Creates the VM with its devices; a 409 (the Workflow-GUID-keyed name already
-    /// exists) is success — the VM holds no authoritative state, so the existing one is reused
-    /// and any drift is repaired by re-provisioning, never by destroying its Docker cache.</summary>
+    /// <summary>Creates the VM with its devices; a name collision (the Workflow-GUID-keyed
+    /// name already exists — Incus answers 409 or, on some paths, a 500 whose error says
+    /// "already exists"; observed against the real daemon) is success — the VM holds no
+    /// authoritative state, so the existing one is reused and any drift is repaired by
+    /// re-provisioning, never by destroying its Docker cache.</summary>
     Task CreateAsync(VmPlan plan, CancellationToken cancellationToken);
     /// <summary>Starts the VM then polls its state until `Running`; false on boot failure/timeout.
     /// Already-running is success; gone or outage throws — the caller owns the failure path.</summary>
@@ -68,6 +91,35 @@ public interface IVmProvisioner
     Task AttachDeviceAsync(string vm, VmDevice device, CancellationToken cancellationToken);
     /// <summary>Observed VM state; `gone` when Incus reports no such instance; throws on outage.</summary>
     Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken);
+    /// <summary>Names of every virtual machine Incus currently holds — the Incus side of the
+    /// worker's startup orphan reap (ADR-0010: existing VMs compared against the registry).</summary>
+    Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken);
+    /// <summary>The managed network's configured IPv4 (`a.b.c.d/plen`), null when unset or
+    /// the network does not exist; throws on outage.</summary>
+    Task<string?> GetNetworkIpv4Async(string network, CancellationToken cancellationToken);
+    /// <summary>An instance's device definitions (device name → its properties), null when
+    /// the instance is gone; throws on outage. The allocation reads existing VMs' proxy
+    /// devices so a crashed (registry-less) VM's port is still claimed — its pinned VM
+    /// address derives from the port, so an unclaimed port would double-book an IP.</summary>
+    Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>?> GetInstanceDevicesAsync(
+        string vm, CancellationToken cancellationToken);
+}
+
+/// <summary>Reads the device shapes the provisioning client produces — beside the shapes
+/// themselves, so a device-definition change updates its readers.</summary>
+public static class VmDevices
+{
+    /// <summary>An existing VM's daemon-proxy port, parsed from its devices block; null when
+    /// the proxy device is absent or malformed.</summary>
+    public static int? ProxyPort(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> devices)
+    {
+        if (!devices.TryGetValue("docker-daemon", out var proxy)
+            || !proxy.TryGetValue("listen", out var listen))
+            return null;
+        // listen is `tcp:<bridge>:<port>`; the trailing segment is the port
+        var segments = listen.Split(':');
+        return segments.Length is 3 && int.TryParse(segments[2], out var port) ? port : null;
+    }
 }
 
 public sealed class IncusProvisioningClient : IVmProvisioner
@@ -100,7 +152,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var response = await _http.PostAsync("http://localhost/1.0/instances", content, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (response.StatusCode == HttpStatusCode.Conflict)
+        if (response.StatusCode == HttpStatusCode.Conflict || AlreadyExists(response, body))
             return; // already created — idempotent (see IVmProvisioner.CreateAsync)
         if (!response.IsSuccessStatusCode)
             throw new IncusProvisioningException($"incus create '{plan.Name}' answered {response.StatusCode:D}: {body}");
@@ -121,7 +173,15 @@ public sealed class IncusProvisioningClient : IVmProvisioner
         await WaitOperationAsync(response, "device attach", vm, body, cancellationToken);
     }
 
-    /// <summary>The Incus `devices` block for a set of VM devices (proxy and disk shapes).</summary>
+    /// <summary>The daemon's own wording for a create that raced an existing instance —
+    /// Incus does not consistently use 409 for it (observed: 500 with "already exists").</summary>
+    private static bool AlreadyExists(HttpResponseMessage response, string body) =>
+        (int)response.StatusCode >= 500 && body.Contains("already exists", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The Incus `devices` block for a set of VM devices (proxy, nic and disk shapes).
+    /// Proxies are always NAT mode: Incus supports only NAT proxies on VM instances, and a NAT
+    /// proxy forwards only traffic that arrives through an interface (never host-loopback
+    /// originated), so the listen address is the host's bridge IP, not 127.0.0.1.</summary>
     private static Dictionary<string, IReadOnlyDictionary<string, string>> DeviceDefinitions(IEnumerable<VmDevice> devices) =>
         devices.ToDictionary(
             device => device.Name,
@@ -132,6 +192,14 @@ public sealed class IncusProvisioningClient : IVmProvisioner
                     ["type"] = "proxy",
                     ["listen"] = proxy.ListenAddress,
                     ["connect"] = proxy.ConnectAddress,
+                    ["nat"] = "true",
+                },
+                VmNicDevice nic => new Dictionary<string, string>
+                {
+                    ["type"] = "nic",
+                    ["nictype"] = "bridged",
+                    ["parent"] = nic.Parent,
+                    ["ipv4.address"] = nic.Ipv4Address,
                 },
                 VmDiskDevice disk => new Dictionary<string, string>
                 {
@@ -242,6 +310,67 @@ public sealed class IncusProvisioningClient : IVmProvisioner
                 return;
             throw;
         }
+    }
+
+    public async Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync("http://localhost/1.0/instances?type=virtual-machine", cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus list answered {response.StatusCode:D}: {body}");
+        using var document = JsonDocument.Parse(body);
+        if (document.RootElement.TryGetProperty("metadata", out var metadata) && metadata.ValueKind == JsonValueKind.Array)
+            return metadata.EnumerateArray()
+                .Select(entry => entry.GetString())
+                .OfType<string>()
+                .Where(url => url.Length > 0)
+                .Select(url => Uri.UnescapeDataString(url.Split('/').Last()))
+                .ToList();
+        throw new IncusProvisioningException($"incus list answered an unexpected body: {body}");
+    }
+
+    public async Task<string?> GetNetworkIpv4Async(string network, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync($"http://localhost/1.0/networks/{Uri.EscapeDataString(network)}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null; // no such network — the caller's not-ready path
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus network '{network}' answered {response.StatusCode:D}: {body}");
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.TryGetProperty("metadata", out var metadata)
+               && metadata.TryGetProperty("config", out var config)
+               && config.ValueKind == JsonValueKind.Object
+               && config.TryGetProperty("ipv4.address", out var ipv4)
+               && ipv4.ValueKind == JsonValueKind.String
+            ? ipv4.GetString()
+            : null;
+    }
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>?> GetInstanceDevicesAsync(
+        string vm, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync($"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new IncusProvisioningException($"incus instance '{vm}' answered {response.StatusCode:D}: {body}");
+        using var document = JsonDocument.Parse(body);
+        var devices = new Dictionary<string, IReadOnlyDictionary<string, string>>();
+        if (document.RootElement.TryGetProperty("metadata", out var metadata)
+            && metadata.TryGetProperty("devices", out var block)
+            && block.ValueKind == JsonValueKind.Object)
+            foreach (var device in block.EnumerateObject())
+            {
+                var properties = new Dictionary<string, string>();
+                if (device.Value.ValueKind == JsonValueKind.Object)
+                    foreach (var property in device.Value.EnumerateObject())
+                        if (property.Value.ValueKind == JsonValueKind.String)
+                            properties[property.Name] = property.Value.GetString()!;
+                devices[device.Name] = properties;
+            }
+        return devices;
     }
 
     public async Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken)

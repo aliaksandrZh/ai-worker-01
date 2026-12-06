@@ -35,13 +35,26 @@ public static class RunWorkerServiceCollectionExtensions
             $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}", ProvisionMode.Direct);
         services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
         if (provisionMode == ProvisionMode.Incus)
+        {
             services.AddSingleton<IReadinessCheck, IncusReadinessCheck>();
+            // the per-Workflow VM lifecycle (ADR-0010): the client speaks the Incus REST API
+            // over its unix socket, the consumer drives the lifecycle through the manager
+            // seam, and the worker's startup reaps registry-unknown VMs
+            services.AddSingleton<IVmProvisioner, IncusProvisioningClient>();
+            services.AddSingleton<IWorkflowVmManager, WorkflowVmManager>();
+            services.AddHostedService<VmStartupReaper>();
+        }
+        else
+        {
+            services.AddSingleton<IWorkflowVmManager>(NullWorkflowVmManager.Instance);
+        }
         // the durable run registry; requires AddEventLog on the host (shares its connection)
         services.AddSingleton<RunRegistryStore>();
 
         if (configuration.GetValue<bool?>($"Workers:RunWorker:Enabled") is not true)
             return services;
 
+        // the consumer runs in both postures; the VM manager seam no-ops in direct mode
         services.AddSingleton<RunWorkerConsumer>();
         services.AddSingleton<IEventConsumer>(sp => sp.GetRequiredService<RunWorkerConsumer>());
         services.AddHostedService<EventConsumerRunner<RunWorkerConsumer>>();

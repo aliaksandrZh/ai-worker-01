@@ -118,6 +118,20 @@ public sealed class InitialCreate : Migration
                 published_at timestamp with time zone NOT NULL DEFAULT now(),
                 CONSTRAINT pk_publish_marker PRIMARY KEY (key)
             );
+
+            -- the workflow's Incus VM in the run registry (ADR-0010): one row per Workflow,
+            -- keyed by the Workflow GUID — the VM's name and its host daemon port. Rows
+            -- disappear when the workflow's VM is destroyed (close/cancel); the worker's
+            -- startup reaping compares Incus's existing VMs against these rows.
+            CREATE TABLE orch_vm (
+                workflow_id uuid NOT NULL,
+                vm_name text NOT NULL,
+                daemon_port integer NOT NULL,
+                created_at timestamp with time zone NOT NULL DEFAULT now(),
+                CONSTRAINT pk_orch_vm PRIMARY KEY (workflow_id),
+                CONSTRAINT fk_orch_vm_orch_workflow_workflow_id
+                    FOREIGN KEY (workflow_id) REFERENCES orch_workflow (id) ON DELETE RESTRICT
+            );
             """);
     }
 
@@ -135,6 +149,7 @@ public sealed class InitialCreate : Migration
             DROP TABLE events;
             DROP TABLE dead_letter;
             DROP TABLE run_container;
+            DROP TABLE orch_vm;
             DROP TABLE orch_run;
             DROP TABLE orch_workflow;
             DROP TABLE publish_marker;

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
 using PiAgent.RunWorker;
+using PiAgent.RunWorker.Incus;
 using PiAgent.Tests.Postgres;
 using PiAgent.RunWorker.Docker;
 using Xunit;
@@ -47,8 +48,9 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         _log = fx.Log;
         _workspace = Path.Combine(Path.GetTempPath(), "pi-runworker-tests", Guid.NewGuid().ToString("N"));
         _store = RunContainerSchema.Store(fx);
+        // the direct posture: the VM manager seam no-ops, behavior unchanged
         _consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store,
+            _docker, _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
             NullLogger<RunWorkerConsumer>.Instance);
     }
@@ -56,8 +58,8 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     /// <summary>A consumer over explicit provisioning paths (the secret/bind test variants).</summary>
     private RunWorkerConsumer ConsumerWith(
         string? secretsDir = null, string? secretsHostDir = null,
-        string? workspaceHostRoot = null, string? stubBehavior = null) =>
-        new(_docker, _log, _log, _store,
+        string? workspaceHostRoot = null, string? stubBehavior = null, IWorkflowVmManager? vmManager = null) =>
+        new(_docker, _log, _log, _store, vmManager ?? NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions
             {
                 WorkspaceRoot = _workspace,

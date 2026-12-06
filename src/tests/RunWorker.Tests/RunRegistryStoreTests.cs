@@ -100,4 +100,35 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
 
         Assert.Null(await _store.GetAsync(7, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task The_workflow_vm_fact_roundtrips_and_upserts_by_workflow()
+    {
+        var workflow = TestWorkflowIds.Two;
+        Assert.Null(await _store.GetVmAsync(workflow, CancellationToken.None));
+
+        await _store.UpsertVmAsync(new VmEntry(workflow, "pi-vm-first", 23000), CancellationToken.None);
+        var entry = await _store.GetVmAsync(workflow, CancellationToken.None);
+        Assert.Equal(new VmEntry(workflow, "pi-vm-first", 23000), entry);
+
+        // a re-registered VM (crash recovery) overwrites — one row per workflow
+        await _store.UpsertVmAsync(new VmEntry(workflow, "pi-vm-first", 23001), CancellationToken.None);
+        Assert.Equal(23001, (await _store.GetVmAsync(workflow, CancellationToken.None))!.Port);
+        Assert.Equal(workflow, (await _store.ListVmsAsync(CancellationToken.None)).Single().WorkflowId);
+
+        await _store.DeleteVmAsync(workflow, CancellationToken.None);
+        Assert.Null(await _store.GetVmAsync(workflow, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Unfinished_runs_are_tracked_per_workflow()
+    {
+        await _store.InsertAsync(Entry(), "docker-abc", CancellationToken.None);
+        Assert.True(await _store.HasUnfinishedRunsAsync(TestWorkflowIds.Two, CancellationToken.None));
+        Assert.False(await _store.HasUnfinishedRunsAsync(TestWorkflowIds.For(3), CancellationToken.None));
+
+        await _store.MarkFinishedAsync(7, CancellationToken.None);
+
+        Assert.False(await _store.HasUnfinishedRunsAsync(TestWorkflowIds.Two, CancellationToken.None));
+    }
 }

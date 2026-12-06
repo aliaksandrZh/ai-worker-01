@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Platform.Secrets;
 using PiAgent.RunWorker.Docker;
+using PiAgent.RunWorker.Incus;
 
 namespace PiAgent.RunWorker;
 
@@ -17,10 +18,11 @@ public sealed class RunWorkerConsumer(
     IEventLog log,
     IEventReader reader,
     RunRegistryStore registryStore,
+    IWorkflowVmManager vmManager,
     IOptions<RunWorkerOptions> options,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
-    public Type[] Consumes { get; } = [typeof(RunScheduled), typeof(RunStopRequested), typeof(AgentCallback)];
+    public Type[] Consumes { get; } = [typeof(RunScheduled), typeof(RunStopRequested), typeof(AgentCallback), typeof(WorkflowVmReleaseRequested)];
 
     public string Name => "RunWorker";
 
@@ -38,6 +40,10 @@ public sealed class RunWorkerConsumer(
 
             case AgentCallback callback:
                 await HandleCallbackAsync(callback, causationId, ct);
+                break;
+
+            case WorkflowVmReleaseRequested release:
+                await HandleVmReleaseAsync(release, ct);
                 break;
         }
     }
@@ -162,6 +168,11 @@ public sealed class RunWorkerConsumer(
 
         try
         {
+            // the workflow's VM is the substrate (ADR-0010): created on the workflow's first
+            // Run, started again on every later one (resume included) — the container is
+            // provisioned only once the VM reports Running. Direct mode no-ops here.
+            await vmManager.EnsureRunningAsync(entry.WorkflowId, ct);
+
             var created = await docker.CreateContainerAsync(plan, ct)
                 ?? throw new DockerProvisioningException($"container {containerName} could not be created");
             if (!await docker.StartAndWaitRunningAsync(created, TimeSpan.FromSeconds(30), ct))
@@ -176,9 +187,10 @@ public sealed class RunWorkerConsumer(
                 ItemNumber = scheduled.Input.ItemNumber,
                 CausationId = causationId,
             }, ct);
-          
+
             await registryStore.InsertAsync(entry, created, ct);
-            logger.LogInformation("run {run} started in {container}", scheduled.RunId, containerName);        }
+            logger.LogInformation("run {run} started in {container}", scheduled.RunId, containerName);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             await log.AppendAsync(new RunFailed
@@ -231,7 +243,42 @@ public sealed class RunWorkerConsumer(
             ItemNumber = entry.Input.ItemNumber,
             CausationId = causationId,
         }, ct);
+        // the VM survives the stop: run_stop_requested also parks workflows for human input
+        // (escalation), where the workflow continues on /resume and the VM's Docker cache
+        // must survive — destroying is the workflow_vm_release_requested beat alone
         logger.LogInformation("run {run} stopped on request", runId);
+    }
+
+    /// <summary>
+    /// The Orchestrator's workflow-terminal beat (ADR-0010): destroy the released
+    /// workflow's VM. A run stop request on the same stream is not this beat — it also
+    /// parks workflows for human input (escalation), where the workflow continues on
+    /// /resume. A release processed while a run is still unfinished waits for a
+    /// redelivery: the stop request emitted just ahead of it on the stream settles the
+    /// run first, and destroying under the container would pull its substrate away.
+    /// </summary>
+    private async Task HandleVmReleaseAsync(WorkflowVmReleaseRequested release, CancellationToken ct)
+    {
+        var workflowId = release.WorkflowId
+            ?? throw new PermanentDeliveryException("workflow_vm_release_requested carries no workflowId");
+        if (await registryStore.HasUnfinishedRunsAsync(workflowId, ct))
+            return; // the in-flight run's stop settles it; a redelivered release destroys
+        await DestroyVmQuietlyAsync(workflowId, release.ItemNumber, ct);
+    }
+
+    /// <summary>The destroy is hygiene after the terminal event is durably recorded: an
+    /// Incus outage here must not fail the settled delivery — a leftover VM is reaped at the
+    /// next startup or destroyed by the workflow's next terminal beat.</summary>
+    private async Task DestroyVmQuietlyAsync(Guid workflowId, long item, CancellationToken ct)
+    {
+        try
+        {
+            await vmManager.DestroyAsync(workflowId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "item {item}: destroying the workflow's VM failed — left for the startup reap", item);
+        }
     }
 
     private async Task HandleCallbackAsync(AgentCallback callback, long causationId, CancellationToken ct)
@@ -388,6 +435,19 @@ public sealed class RunWorkerConsumer(
         };
         await log.AppendAsync(terminal, ct);
         logger.LogInformation("run {run} settled as {status}", entry.RunId, status);
+
+        // the Run settled: the workflow's VM returns to its idle posture (stopped — ADR-0010's
+        // per-Workflow VM lives only while its workflow works). After the terminal event, so
+        // an outage can never lose the settlement — the VM just misses this stop and is
+        // started by the workflow's next Run (or stopped by the next settle).
+        try
+        {
+            await vmManager.StopAsync(entry.WorkflowId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "run {run}: stopping the workflow's VM failed — left running until its next use", entry.RunId);
+        }
     }
 
     /// <summary>

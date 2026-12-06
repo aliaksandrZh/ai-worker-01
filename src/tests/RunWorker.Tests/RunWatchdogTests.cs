@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Postgres;
 using PiAgent.RunWorker;
+using PiAgent.RunWorker.Incus;
 using PiAgent.RunWorker.Docker;
 using PiAgent.Tests.Postgres;
 using Xunit;
@@ -43,7 +44,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
         _log = fx.Log;
         _store = RunContainerSchema.Store(fx);
         _consumer = new RunWorkerConsumer(
-            _docker, _log, _log, _store,
+            _docker, _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions
             {
                 WorkspaceRoot = Path.Combine(Path.GetTempPath(), "pi-watchdog-tests", Guid.NewGuid().ToString("N")),

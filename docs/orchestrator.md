@@ -152,9 +152,11 @@ writes only the two kinds below through the Publisher ([publisher.md](publisher.
 ## 6. Cancellation and closure
 
 - **`/stop`** → workflow → `cancelled`, `run_stop_requested` for the active Run, all
-  scheduled work dropped; no retry.
-- **`item_closed`** → workflow → `closed`, in-flight Runs stopped — nothing is woken;
-  reopening the Issue does not resurrect it, a fresh `/start` does.
+  scheduled work dropped; no retry; `workflow_vm_release_requested` for the workflow's
+  Incus VM (ADR-0010).
+- **`item_closed`** → workflow → `closed`, in-flight Runs stopped, nothing is woken;
+  reopening the Issue does not resurrect it, a fresh `/start` does;
+  `workflow_vm_release_requested` for the workflow's Incus VM (ADR-0010).
 
 ## 7. Session continuity
 
@@ -189,6 +191,6 @@ about module seams, not processes.
 | Neighbor | Direction | Contract |
 |---|---|---|
 | **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
-| **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested`, emits terminal events; it owns container execution, sessions, and the run watchdog ([run-worker.md](run-worker.md)) |
+| **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested` / `workflow_vm_release_requested`, emits terminal events; it owns container execution, sessions, the workflow's Incus VM, and the run watchdog ([run-worker.md](run-worker.md)) |
 | **Publisher** | out | consumes `publish_comment` / `publish_label` — Status labels and system notifications; no publication beats come back (ADR-0008) ([publisher.md](publisher.md)) |
 | **Config plane** | in | JSON (`system.json`, `repositories.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, default branches, profile secrets/session maps; desired configuration lives in files, never in the DB |

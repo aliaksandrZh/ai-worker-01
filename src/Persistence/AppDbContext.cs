@@ -10,6 +10,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<EventEntity> Events => Set<EventEntity>();
     public DbSet<DeadLetterEntity> DeadLetters => Set<DeadLetterEntity>();
     public DbSet<RunContainerEntity> RunContainers => Set<RunContainerEntity>();
+    public DbSet<WorkflowVmEntity> WorkflowVms => Set<WorkflowVmEntity>();
     public DbSet<PublishMarkerEntity> PublishMarkers => Set<PublishMarkerEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
@@ -155,6 +156,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasForeignKey(x => x.RunId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("fk_run_container_orch_run_run_id");
+        });
+
+        modelBuilder.Entity<WorkflowVmEntity>(entity =>
+        {
+            entity.ToTable("orch_vm");
+            entity.Property(x => x.WorkflowId).HasColumnName("workflow_id").ValueGeneratedNever();
+            entity.Property(x => x.VmName).HasColumnName("vm_name");
+            entity.Property(x => x.DaemonPort).HasColumnName("daemon_port");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasKey(x => x.WorkflowId).HasName("pk_orch_vm");
+            entity.Property(x => x.VmName).IsRequired();
+            entity.Property(x => x.CreatedAt).HasColumnType("timestamp with time zone").HasDefaultValueSql("now()");
+            entity.HasOne<WorkflowEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.WorkflowId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_orch_vm_orch_workflow_workflow_id");
         });
 
         modelBuilder.Entity<PublishMarkerEntity>(entity =>

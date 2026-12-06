@@ -55,6 +55,7 @@ public sealed class PostgresFixture : IAsyncLifetime
                 dead_letter,
                 publish_marker,
                 run_container,
+                orch_vm,
                 orch_run,
                 orch_workflow
             RESTART IDENTITY CASCADE
