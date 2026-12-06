@@ -44,11 +44,11 @@ RUN apt-get update \
 # serves may drive `docker compose` against their VM's daemon (DOCKER_HOST, unsecured TCP —
 # the image ships the CLI only, never a daemon; compose-created containers and networks live
 # on the same VM daemon, other agents' VMs stay unreachable, ADR-0010's boundary holds).
-# Same version family as the daemon in the base VM image azh-run-base (docker-ce 26.0.0) —
+# Same version family as the daemon in the base VM image azh-run-base (docker-ce 5:29.10.1) —
 # a daemon major bump = bump both pins together (the compose pin is the release
 # contemporaneous with that CLI). The version-pinned apt install keeps builds reproducible.
-ARG DOCKER_CLI_VERSION=5:26.0.0-1~debian.12~bookworm
-ARG DOCKER_COMPOSE_VERSION=2.24.6-1~debian.12~bookworm
+ARG DOCKER_CLI_VERSION=5:29.10.1-1~debian.12~bookworm
+ARG DOCKER_COMPOSE_VERSION=2.40.3-1~debian.12~bookworm
 RUN install -m 0755 -d /etc/apt/keyrings \
     && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
     && chmod a+r /etc/apt/keyrings/docker.asc \
