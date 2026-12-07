@@ -2,15 +2,19 @@ version: 3
 
 tasks:
   # The implementation lives in deploy/scripts/bootstrap.sh (described there, not here);
-  # this task is only its entry point. Flags (pass through {{.CLI_ARGS}}):
-  #   --fast         — skip both image builds (build-agents, rebuild); the end-state check
-  #                    then requires the images to exist and fails loudly otherwise
-  #   --rebuild-base — additionally rebuild the azh-run-base VM image first (minutes; the
-  #                    base image fingerprint is re-synced into deploy/.env automatically)
+  # this task is only its entry point. Options are go-task variables — NOT dash flags
+  # (task CLI would swallow `--x` itself; no `--` separator needed):
+  #   task bootstrap                 # converge everything (preflight, drift, full build)
+  #   task bootstrap FAST=1          # skip both image builds (build-agents, rebuild); the
+  #                                  # end-state check then requires the images to exist
+  #                                  # and fails loudly otherwise
+  #   task bootstrap REBUILD_BASE=1  # additionally rebuild the azh-run-base VM image first
+  #                                  # (minutes; the base image fingerprint is re-synced
+  #                                  # into deploy/.env automatically)
   bootstrap:
-    desc: 'Bootstrap (GLOSSARY.md): converge the dev machine to a ready-to-run state — preflight, secrets check, drift convergence (base image fingerprint, bridge IP), builds the agent + control-plane images. Starts nothing: run `task run-incus` afterwards'
+    desc: 'Bootstrap (GLOSSARY.md): converge the dev machine to a ready-to-run state — preflight, secrets check, drift convergence (base image fingerprint, bridge IP), builds the agent + control-plane images. Starts nothing: run `task run-incus` afterwards. Options: FAST=1 (skip the builds), REBUILD_BASE=1 (rebuild azh-run-base first)'
     cmds:
-      - ./deploy/scripts/bootstrap.sh {{.CLI_ARGS}}
+      - ./deploy/scripts/bootstrap.sh{{if .FAST}} --fast{{end}}{{if .REBUILD_BASE}} --rebuild-base{{end}}
 
   run:
     desc: 'Run the pi-agent control plane (postgres, one-shot migrator, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
