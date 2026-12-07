@@ -105,6 +105,42 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_provisioned_vm_plan_carries_the_default_resource_limits()
+    {
+        // ticket #100: an unbounded VM (no limits.* — the default-profile shape) froze under
+        // a full solution build inside it; the provisioned plan pins the resource shape from
+        // the Incus:VmCpu / Incus:VmMemory knobs (configurable per dev machine)
+        await StartRunAsync(runId: 7);
+
+        var plan = Assert.Single(_vm.CreatedPlans);
+        Assert.Equal("6", plan.Config!["limits.cpu"]);
+        Assert.Equal("6GiB", plan.Config!["limits.memory"]);
+    }
+
+    [Fact]
+    public async Task The_workspace_root_s_ancestors_are_created_before_the_root()
+    {
+        // the files API's mkdir is single-level and answers 404 on a missing parent — and a
+        // fresh VM carries none of the workspace root's ancestors (the disk devices carve
+        // their own absolute paths, observed live during ticket #100's acceptance run), so
+        // the ancestor chain is created explicitly before the owned root
+        await _manager.EnsureWorkspaceAsync(TestWorkflowIds.Two, "run-7", CancellationToken.None);
+
+        var paths = _vm.MkdirCalls.Select(c => c.Path).ToList();
+        var root = "/var/lib/pi-agent/workspaces";
+        var rootIndex = paths.IndexOf(root);
+        Assert.True(rootIndex >= 0, $"workspace root {root} was not created: {string.Join(", ", paths)}");
+        // every ancestor (single-level: /var, /var/lib, /var/lib/pi-agent) precedes the root
+        Assert.Equal(new[] { "/var", "/var/lib", "/var/lib/pi-agent", root }, paths.Take(rootIndex + 1));
+        // the ancestors are root-owned (no uid/gid headers); the owned root and the Run's
+        // directory keep the container user's ownership
+        Assert.All(paths.Take(rootIndex), p =>
+            Assert.Null(_vm.MkdirCalls.First(c => c.Path == p).Uid));
+        Assert.Equal(1000, _vm.MkdirCalls.First(c => c.Path == root).Uid);
+        Assert.Equal(1000, _vm.MkdirCalls.Single(c => c.Path == $"{root}/run-7").Uid);
+    }
+
+    [Fact]
     public async Task Run_settlement_stops_the_vm_and_the_next_run_of_the_workflow_reuses_it()
     {
         await StartRunAsync(runId: 7);
@@ -337,6 +373,26 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
             Options.Create(run ?? new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
 
     [Fact]
+    public async Task The_vm_resource_limits_honor_explicit_knob_overrides()
+    {
+        // ticket #100: the limits are configuration (Incus:VmCpu / Incus:VmMemory), not
+        // constants — each dev machine pins its own resource shape
+        var manager = Manager(incus: new IncusOptions
+        {
+            BaseImageFingerprint = "base-fingerprint",
+            BridgeIp = "10.154.34.1",
+            VmCpu = 8,
+            VmMemory = "16GiB",
+        });
+
+        await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
+
+        var plan = Assert.Single(_vm.CreatedPlans);
+        Assert.Equal("8", plan.Config!["limits.cpu"]);
+        Assert.Equal("16GiB", plan.Config!["limits.memory"]);
+    }
+
+    [Fact]
     public async Task The_registry_backed_port_is_reused_not_reallocated()
     {
         // a later Run of the same workflow (worker restarted in between): the registry row's
@@ -387,6 +443,23 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         await _manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
         Assert.Equal("Running", _vm.StateOf("pi-vm-" + TestWorkflowIds.Two.ToString("N")));
         Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two));
+    }
+
+    [Fact]
+    public async Task Destroy_stops_a_running_vm_before_delete()
+    {
+        // observed live (ticket #100's acceptance run): a workflow whose Run never settled
+        // leaves its VM Running — the daemon refuses `incus delete` with 400 "Instance is
+        // running", so the destroy stops first (idempotent: a settled VM is already stopped)
+        await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.Two, "pi-vm-" + TestWorkflowIds.Two.ToString("N"), 23005));
+        await _vm.CreateAsync(new VmPlan("pi-vm-" + TestWorkflowIds.Two.ToString("N"), "fpr", []), CancellationToken.None);
+        await _vm.StartAndWaitRunningAsync("pi-vm-" + TestWorkflowIds.Two.ToString("N"), TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        await _manager.DestroyAsync(TestWorkflowIds.Two, CancellationToken.None);
+
+        Assert.Equal(["pi-vm-" + TestWorkflowIds.Two.ToString("N")], _vm.StopCalls);
+        Assert.Equal(["pi-vm-" + TestWorkflowIds.Two.ToString("N")], _vm.DeleteCalls);
+        Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
     }
 
     [Fact]

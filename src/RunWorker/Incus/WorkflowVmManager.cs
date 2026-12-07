@@ -145,6 +145,19 @@ public sealed class WorkflowVmManager(
         var root = _incus.WorkspaceRoot.TrimEnd('/');
         var dir = $"{root}/{runDirName}";
         var uid = checked((int)runOptions.Value.ContainerUserId);
+        // the files API's mkdir is single-level and answers 404 on a missing parent — a
+        // fresh VM carries none of the workspace root's ancestors (the disk devices carve
+        // their own absolute paths — observed live, ticket #100's acceptance run), so the
+        // chain is created explicitly; mkdir on an existing directory answers success, so
+        // this stays idempotent. Ancestors stay root-owned; the root and the Run's own
+        // directory keep the container user's ownership.
+        var segments = root.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = "";
+        foreach (var segment in segments.Take(segments.Length - 1)) // the root itself keeps the owned create below
+        {
+            current = $"{current}/{segment}";
+            await vm.CreateDirectoryAsync(vmName, current, null, null, null, ct);
+        }
         await vm.CreateDirectoryAsync(vmName, root, uid, uid, "0755", ct);
         await vm.CreateDirectoryAsync(vmName, dir, uid, uid, "0755", ct);
         logger.LogInformation("workflow {workflow}: VM workspace {dir} ensured (uid {uid})", workflowId, dir, uid);
@@ -244,6 +257,10 @@ public sealed class WorkflowVmManager(
         var registered = await registryStore.GetVmAsync(workflowId, ct);
         if (registered is null)
             return; // nothing to destroy
+        // the daemon refuses a delete of a Running instance (400 "Instance is running"
+        // — observed live): a workflow closed mid-Run leaves its VM Running, so the
+        // destroy stops first. Idempotent: a settled workflow's VM is already stopped.
+        await vm.StopAsync(registered.Name, ct);
         await vm.DeleteAsync(registered.Name, ct);
         await registryStore.DeleteVmAsync(workflowId, ct);
         logger.LogInformation("workflow {workflow}: VM {vm} destroyed", workflowId, registered.Name);
@@ -286,8 +303,17 @@ public sealed class WorkflowVmManager(
         return devices;
     }
 
+    /// <summary>The create plan: the pinned base image, the devices, and the VM's resource
+    /// limits from configuration (`Incus:VmCpu` / `Incus:VmMemory`, ticket #100 — an
+    /// unbounded default-profile VM froze under a heavy build inside it). The limits ride
+    /// the create payload only: an existing VM is never re-configured, so a manual
+    /// `incus config set` wins until the VM is destroyed and re-created from the plan.</summary>
     internal VmPlan BuildPlan(string vmName, VmAddresses addresses) =>
-        new(vmName, _incus.BaseImageFingerprint, Devices(addresses));
+        new(vmName, _incus.BaseImageFingerprint, Devices(addresses), new Dictionary<string, string>
+        {
+            ["limits.cpu"] = _incus.VmCpu.ToString(),
+            ["limits.memory"] = _incus.VmMemory,
+        });
 
     /// <summary>The host-side IPv4 of the managed bridge network, from configuration —
     /// `Incus:BridgeIp` (compose's INCUS_BRIDGE_IP), optional `a.b.c.d/plen` prefix spelling

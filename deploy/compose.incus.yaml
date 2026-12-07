@@ -37,6 +37,10 @@ services:
       # the bridge IP is configuration, not a daemon lookup: a restricted certificate sees a
       # redacted network config (the IPv4 address is not in it — observed on Incus 6.0.7)
       Incus__BridgeIp: ${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}
+      # the provisioned VM's resource limits (ticket #100): an unbounded VM froze under a
+      # heavy build inside it — size per dev machine via deploy/.env
+      Incus__VmCpu: ${INCUS_VM_CPU:-6}
+      Incus__VmMemory: ${INCUS_VM_MEMORY:-6GiB}
     ports:
       # the callbacks' path: agent container (inside the VM) → bridge gateway → this publish
       - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${INCUS_CALLBACK_PORT:-8080}:8080"

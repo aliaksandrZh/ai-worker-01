@@ -81,6 +81,31 @@ public sealed class IncusProvisioningClientTests
     }
 
     [Fact]
+    public async Task CreateAsync_carries_the_plan_config_in_the_payload()
+    {
+        // ticket #100: the plan's config block (the VM's resource limits among others)
+        // rides the create payload — the provisioned VM carries its limits from birth
+        var handler = new FakeIncusHandler()
+            .Route(r => r.Method == HttpMethod.Post && r.RequestUri!.PathAndQuery == "/1.0/instances"
+                ? AsyncOperation("/1.0/operations/op-1")
+                : null)
+            .Route(r => r.RequestUri!.PathAndQuery == "/1.0/operations/op-1/wait?timeout=600"
+                ? OperationWait("Success")
+                : null);
+        var client = Client(handler);
+        var plan = new VmPlan("wf-abc", "sha256:base-image", [ProxyDevice],
+            new Dictionary<string, string> { ["limits.cpu"] = "6", ["limits.memory"] = "6GiB" });
+
+        await client.CreateAsync(plan, CancellationToken.None);
+
+        var create = handler.Requests.Single(r => r.Method == HttpMethod.Post);
+        using var body = JsonDocument.Parse(create.Body);
+        var config = body.RootElement.GetProperty("config");
+        Assert.Equal("6", config.GetProperty("limits.cpu").GetString());
+        Assert.Equal("6GiB", config.GetProperty("limits.memory").GetString());
+    }
+
+    [Fact]
     public async Task CreateAsync_treats_409_as_already_created()
     {
         var handler = new FakeIncusHandler().Route(_ =>

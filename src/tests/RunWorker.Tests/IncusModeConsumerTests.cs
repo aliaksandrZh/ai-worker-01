@@ -115,6 +115,20 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_consumer_provisioned_vm_carries_the_resource_limits()
+    {
+        // ticket #100: the VM the consumer's EnsureRunningAsync provisions pins the resource
+        // shape from the Incus:VmCpu / Incus:VmMemory knobs — an unbounded VM froze under a
+        // heavy build inside it; the limits travel in the VM plan the manager creates
+        var consumer = IncusConsumer();
+        await StartRunAsync(consumer);
+
+        var vmPlan = Assert.Single(_vm.CreatedPlans);
+        Assert.Equal("6", vmPlan.Config!["limits.cpu"]);
+        Assert.Equal("6GiB", vmPlan.Config!["limits.memory"]);
+    }
+
+    [Fact]
     public async Task Incus_mode_ensures_the_agent_network_and_skips_the_image_precheck()
     {
         var consumer = IncusConsumer();

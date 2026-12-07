@@ -44,6 +44,17 @@ public sealed class IncusOptions
     /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).</summary>
     public string BaseImageFingerprint { get; set; } = "";
 
+    /// <summary>The provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM
+    /// (the default profile carries no `limits.*`) froze under a heavy build inside it —
+    /// twice, reproducibly. Default 6; every dev machine reconfigures it
+    /// (`Incus:VmCpu`, compose's `INCUS_VM_CPU`).</summary>
+    public int VmCpu { get; set; } = 6;
+
+    /// <summary>The provisioned VM's memory limit (`limits.memory`, ticket #100). Default
+    /// 6GiB; every dev machine reconfigures it (`Incus:VmMemory`, compose's
+    /// `INCUS_VM_MEMORY`).</summary>
+    public string VmMemory { get; set; } = "6GiB";
+
     /// <summary>First candidate host port for a VM's Docker-daemon proxy device; allocation
     /// scans upward until it finds one no registered VM claims and no host listener holds.</summary>
     public int DaemonPortBase { get; set; } = 23000;
@@ -93,7 +104,15 @@ public sealed class IncusProvisioningException(string message) : Exception(messa
 public sealed record VmSnapshot(string State);
 
 /// <summary>The VM parameters one Workflow needs (provisioning from Orchestrator-owned rows).</summary>
-public sealed record VmPlan(string Name, string ImageFingerprint, IReadOnlyList<VmDevice> Devices);
+public sealed record VmPlan(
+    string Name,
+    string ImageFingerprint,
+    IReadOnlyList<VmDevice> Devices,
+    /// <summary>The instance-level config the create payload carries (the VM's resource
+    /// limits among others — ticket #100). Null = no config; an existing VM is never
+    /// re-configured by the provisioner, so a manual `incus config set` wins until the VM
+    /// is destroyed and re-created from the plan.</summary>
+    IReadOnlyDictionary<string, string>? Config = null);
 
 /// <summary>An Incus device attached to a VM's definition.</summary>
 public abstract record VmDevice(string Name);
@@ -227,6 +246,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
             ["name"] = plan.Name,
             ["type"] = "virtual-machine",
             ["source"] = new Dictionary<string, object?> { ["type"] = "image", ["fingerprint"] = plan.ImageFingerprint },
+            ["config"] = plan.Config ?? new Dictionary<string, string>(),
             ["devices"] = DeviceDefinitions(plan.Devices),
         };
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");

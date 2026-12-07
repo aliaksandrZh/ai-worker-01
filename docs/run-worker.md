@@ -207,6 +207,12 @@ NAT proxy device:
 - Provisioning is idempotent-guarded like container provisioning: a crashed attempt
   converges on retry (create 409 = the existing VM is reused; a registry-less VM is
   device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
+- The provisioned VM carries its **resource limits from birth** (ticket #100): the create
+  payload pins `limits.cpu` / `limits.memory` from `Incus:VmCpu` / `Incus:VmMemory` (an
+  unbounded default-profile VM froze under a full `dotnet test` build inside it). The
+  limits ride the create only — an existing VM is never re-configured, so a manual
+  `incus config set` on a live VM wins (survives stops and resumes) and re-applies from
+  configuration only when the VM is destroyed and re-created from the plan.
 - The VM holds no authoritative state — everything valuable is a host mount.
 
 ### Incus bring-up (one-time per dev machine)
@@ -294,6 +300,8 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |
 | `Incus:ServerFingerprint` | optional SHA-256 pin of the daemon's self-signed server certificate; empty = accept as-is (host-loopback endpoint; the trust anchor is the client certificate) |
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
+| `Incus:VmCpu` | the provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM — the default profile carries no `limits.*` — froze under a heavy build inside it, reproducibly. Default `6`; override per dev machine (`INCUS_VM_CPU` in `deploy/.env`) |
+| `Incus:VmMemory` | the provisioned VM's memory limit (`limits.memory`, ticket #100). Default `6GiB`; override per dev machine (`INCUS_VM_MEMORY` in `deploy/.env`) |
 | `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
