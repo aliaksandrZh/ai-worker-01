@@ -118,6 +118,29 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_workspace_root_s_ancestors_are_created_before_the_root()
+    {
+        // the files API's mkdir is single-level and answers 404 on a missing parent — and a
+        // fresh VM carries none of the workspace root's ancestors (the disk devices carve
+        // their own absolute paths, observed live during ticket #100's acceptance run), so
+        // the ancestor chain is created explicitly before the owned root
+        await _manager.EnsureWorkspaceAsync(TestWorkflowIds.Two, "run-7", CancellationToken.None);
+
+        var paths = _vm.MkdirCalls.Select(c => c.Path).ToList();
+        var root = "/var/lib/pi-agent/workspaces";
+        var rootIndex = paths.IndexOf(root);
+        Assert.True(rootIndex >= 0, $"workspace root {root} was not created: {string.Join(", ", paths)}");
+        // every ancestor (single-level: /var, /var/lib, /var/lib/pi-agent) precedes the root
+        Assert.Equal(new[] { "/var", "/var/lib", "/var/lib/pi-agent", root }, paths.Take(rootIndex + 1));
+        // the ancestors are root-owned (no uid/gid headers); the owned root and the Run's
+        // directory keep the container user's ownership
+        Assert.All(paths.Take(rootIndex), p =>
+            Assert.Null(_vm.MkdirCalls.First(c => c.Path == p).Uid));
+        Assert.Equal(1000, _vm.MkdirCalls.First(c => c.Path == root).Uid);
+        Assert.Equal(1000, _vm.MkdirCalls.Single(c => c.Path == $"{root}/run-7").Uid);
+    }
+
+    [Fact]
     public async Task Run_settlement_stops_the_vm_and_the_next_run_of_the_workflow_reuses_it()
     {
         await StartRunAsync(runId: 7);

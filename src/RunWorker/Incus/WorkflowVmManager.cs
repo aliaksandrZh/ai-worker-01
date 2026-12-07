@@ -145,6 +145,19 @@ public sealed class WorkflowVmManager(
         var root = _incus.WorkspaceRoot.TrimEnd('/');
         var dir = $"{root}/{runDirName}";
         var uid = checked((int)runOptions.Value.ContainerUserId);
+        // the files API's mkdir is single-level and answers 404 on a missing parent — a
+        // fresh VM carries none of the workspace root's ancestors (the disk devices carve
+        // their own absolute paths — observed live, ticket #100's acceptance run), so the
+        // chain is created explicitly; mkdir on an existing directory answers success, so
+        // this stays idempotent. Ancestors stay root-owned; the root and the Run's own
+        // directory keep the container user's ownership.
+        var segments = root.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = "";
+        foreach (var segment in segments.Take(segments.Length - 1)) // the root itself keeps the owned create below
+        {
+            current = $"{current}/{segment}";
+            await vm.CreateDirectoryAsync(vmName, current, null, null, null, ct);
+        }
         await vm.CreateDirectoryAsync(vmName, root, uid, uid, "0755", ct);
         await vm.CreateDirectoryAsync(vmName, dir, uid, uid, "0755", ct);
         logger.LogInformation("workflow {workflow}: VM workspace {dir} ensured (uid {uid})", workflowId, dir, uid);
