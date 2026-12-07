@@ -49,6 +49,10 @@ public static class RunWorkerServiceCollectionExtensions
             services.AddSingleton<IWorkflowVmManager, WorkflowVmManager>();
             services.AddSingleton<IContainerProvisionerSource, IncusContainerProvisionerSource>();
             services.AddHostedService<VmStartupReaper>();
+            // the idle VM sweep (ticket #111): the periodic safety net behind the
+            // settle-stops — stops a RUNNING registry-known VM whose workflow has no
+            // in-flight run (deploy drift, a park with a dead worker, a lost settle)
+            services.AddHostedService<VmIdleSweeper>();
         }
         else
         {

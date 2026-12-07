@@ -109,7 +109,9 @@ public sealed class RunRegistryStoreTests : IAsyncLifetime
 
         await _store.UpsertVmAsync(new VmEntry(workflow, "pi-vm-first", 23000), CancellationToken.None);
         var entry = await _store.GetVmAsync(workflow, CancellationToken.None);
-        Assert.Equal(new VmEntry(workflow, "pi-vm-first", 23000), entry);
+        // the DB stamps created_at (now()) — the sweep's idle anchor; compare the keyed facts
+        Assert.Equal((workflow, "pi-vm-first", 23000), entry is { } e ? (e.WorkflowId, e.Name, e.Port) : default);
+        Assert.NotNull(entry!.CreatedAt);
 
         // a re-registered VM (crash recovery) overwrites — one row per workflow
         await _store.UpsertVmAsync(new VmEntry(workflow, "pi-vm-first", 23001), CancellationToken.None);

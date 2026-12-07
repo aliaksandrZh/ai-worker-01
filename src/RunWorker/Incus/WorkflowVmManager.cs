@@ -46,6 +46,12 @@ public interface IWorkflowVmManager
     /// <summary>Worker startup reap: Incus VMs with the system's name prefix that the
     /// registry does not know are destroyed — leftovers of crashed provisioning.</summary>
     Task ReapOrphansAsync(CancellationToken ct);
+    /// <summary>The idle VM sweep (ticket #111): the periodic safety net that stops RUNNING
+    /// registry-known VMs whose workflow has no in-flight run — the leak paths the
+    /// settle-stops (ticket #98) cannot cover (deploy drift, a park with a dead worker, a
+    /// lost settle). Idempotent stop only: no destroy, no registry writes; the next Run
+    /// (`/resume` or a fresh claim) starts the same VM back with its Docker cache intact.</summary>
+    Task SweepIdleVmsAsync(TimeSpan minIdle, CancellationToken ct);
     /// <summary>How many **Active VMs** exist right now (GLOSSARY; ADR-0010 amendment #106):
     /// the system-prefixed instances Reading or still starting, counted LIVE from the
     /// daemon — never from the run registry, whose cached status drifts across a crashed
@@ -83,6 +89,7 @@ public sealed class NullWorkflowVmManager : IWorkflowVmManager
     public Task StopAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task DestroyAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task ReapOrphansAsync(CancellationToken ct) => Task.CompletedTask;
+    public Task SweepIdleVmsAsync(TimeSpan minIdle, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>The one VM name shape: `pi-vm-` + the Workflow GUID (the Workflow GUID keys the
@@ -302,6 +309,50 @@ public sealed class WorkflowVmManager(
         }
     }
 
+    /// <summary>The idle VM sweep (ticket #111): stop every RUNNING registry-known VM whose
+    /// workflow has no in-flight run and whose idle anchor (last settle, or the registry
+    /// row's creation for a workflow with no runs at all) is older than `minIdle`. The
+    /// leak paths the settle-stops cannot cover — a stale worker binary that never
+    /// learned them, a parked workflow with a dead worker, a settle that never landed.
+    /// Deliberately narrower than the startup reap: the registry-known VM is the
+    /// system's own, so it is only ever STOPPED (the idle posture of #98), never
+    /// destroyed. One VM's substrate failure is caught per entry (the
+    /// RunWatchdog.SweepAsync pattern) so the sweep stays blind to nothing.</summary>
+    public async Task SweepIdleVmsAsync(TimeSpan minIdle, CancellationToken ct)
+    {
+        foreach (var entry in await registryStore.ListVmsAsync(ct))
+        {
+            try
+            {
+                // an in-flight run owns the VM: never stop under it (the claim guard —
+                // checked first, before any Incus call)
+                if (await registryStore.HasUnfinishedRunsAsync(entry.WorkflowId, ct))
+                    continue;
+                var snapshot = await vm.GetVmStateAsync(entry.Name, ct);
+                if (snapshot.State is not "Running")
+                    continue; // stopped (the normal posture), transitional (#106's ActiveVmStates) or gone
+
+                var idleSince = await registryStore.LastSettledAtAsync(entry.WorkflowId, ct)
+                                ?? entry.CreatedAt;
+                if (idleSince is null || DateTime.UtcNow - idleSince < minIdle)
+                    continue;
+
+                // re-check after the minutes-scale decision: a claim that landed in between
+                // (VM start → registry row is a seconds-wide window, the threshold is
+                // minutes) must not lose its substrate
+                if (await registryStore.HasUnfinishedRunsAsync(entry.WorkflowId, ct))
+                    continue;
+                await StopAsync(entry.WorkflowId, ct);
+                logger.LogInformation("workflow {workflow}: idle VM {vm} stopped (no run since {t})",
+                    entry.WorkflowId, entry.Name, idleSince);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "idle sweep for VM {vm} failed — next tick retries it", entry.Name);
+            }
+        }
+    }
+
     /// <summary>The Active VM count (ADR-0010 amendment #106): every system-prefixed VM's
     /// state, read live per candidate — the orphan-including truth the capacity limit
     /// admits against. The count runs inside the strictly sequential consumer loop, so two
@@ -437,6 +488,48 @@ public sealed class VmStartupReaper(IWorkflowVmManager vmManager) : IHostedServi
     public Task StartAsync(CancellationToken cancellationToken) => vmManager.ReapOrphansAsync(cancellationToken);
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>The idle VM sweeper (ticket #111): the VM-side analogue of the RunWatchdog —
+/// a PeriodicTimer calling the manager's idle sweep. The RunWatchdog bounds a container's
+/// life; nothing bounded a RUNNING registry-known VM's life — the sweep does, as a safety
+/// net behind the event-driven settle-stops (ticket #98), never replacing them. Incus
+/// mode only: the direct posture has no VMs. The per-tick catch keeps the loop alive
+/// (the per-VM isolation lives inside the manager's sweep); a dead Postgres or a total
+/// Incus outage degrades to skipped ticks, never a stopped service.</summary>
+public sealed class VmIdleSweeper(
+    IWorkflowVmManager vmManager,
+    IOptions<RunWorkerOptions> options,
+    ILogger<VmIdleSweeper> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.Value.IdleSweepSeconds));
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await vmManager.SweepIdleVmsAsync(TimeSpan.FromMinutes(options.Value.IdleVmStopMinutes), stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "idle VM sweep failed");
+            }
+
+            try
+            {
+                await timer.WaitForNextTickAsync(stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
 }
 
 /// <summary>
