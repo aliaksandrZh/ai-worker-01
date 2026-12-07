@@ -174,8 +174,8 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
             attempt: 1, causationId: 0, CancellationToken.None);
 
         Assert.Single((await _fx.AppendedAsync()).OfType<RunCancelled>());
-        Assert.Equal("Running", _vm.StateOf(registered!.Name)); // the VM stayed up
-        Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two));
+        Assert.Equal("Stopped", _vm.StateOf(registered!.Name)); // the park idle-stopped the VM (ticket #98)
+        Assert.NotNull(await _store.GetVmAsync(TestWorkflowIds.Two)); // the registry row survives the park
         Assert.Empty(_vm.DeleteCalls);
 
         await _consumer.HandleAsync(new WorkflowVmReleaseRequested
@@ -188,20 +188,47 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task An_escalation_stop_leaves_the_vm_running_for_the_resume()
+    public async Task An_escalation_park_stops_the_vm_and_the_resume_starts_the_same_one()
     {
         // the Orchestrator parks the workflow for human input with a stop request and no
-        // release: the run settles cancelled and the SAME VM starts again on /resume
+        // release (ticket #98): the run settles cancelled and the park stops the VM — the
+        // registry row survives, and the SAME VM starts again on /resume, cache intact
         await StartRunAsync(runId: 7);
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
 
         await _consumer.HandleAsync(new RunStopRequested { RunId = 7, Owner = "o", Repo = "r", ItemNumber = 1, Reason = "escalated" },
             attempt: 1, causationId: 0, CancellationToken.None);
+        Assert.Equal("Stopped", _vm.StateOf(registered!.Name));
+
         await StartRunAsync(runId: 8);
 
         Assert.Single(_vm.CreatedPlans); // no re-provisioning — the VM and its cache survived
         Assert.Equal(2, _vm.StartCalls.Count);
         Assert.Equal(registered, await _store.GetVmAsync(TestWorkflowIds.Two));
+    }
+
+    [Fact]
+    public async Task A_fail_closed_provisioning_park_stops_a_vm_left_from_an_earlier_run()
+    {
+        // ticket #98: exhausted provisioning retries park the workflow too — a Workflow
+        // already carrying a VM from an earlier Run must not idle through that park. The
+        // fail-closed secret beat runs before EnsureRunningAsync, so only the earlier VM
+        // exists to stop (registry-guarded: a fresh Workflow is untouched).
+        await StartRunAsync(runId: 7);
+        var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
+        Assert.Equal("Running", _vm.StateOf(registered!.Name));
+
+        var input = StubInput();
+        await RunContainerSchema.SeedRunAsync(_fx, runId: 8,
+            input: System.Text.Json.JsonSerializer.Serialize(input, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        await _consumer.HandleAsync(new RunScheduled
+            { RunId = 8, WorkflowId = TestWorkflowIds.Two, Input = input, Secrets = ["invalid secret name"] },
+            attempt: 1, causationId: 0, CancellationToken.None);
+
+        Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>()); // the run failed closed
+        Assert.Equal("Stopped", _vm.StateOf(registered.Name));          // the VM went idle
+        Assert.Equal(registered, await _store.GetVmAsync(TestWorkflowIds.Two)); // the row survives /resume
+        Assert.Empty(_vm.DeleteCalls);
     }
 
     [Fact]

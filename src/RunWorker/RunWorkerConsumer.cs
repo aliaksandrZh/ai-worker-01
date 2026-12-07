@@ -239,6 +239,11 @@ public sealed class RunWorkerConsumer(
                 Cause = $"provisioning failed: {ex.Message}",
                 CausationId = causationId,
             }, ct);
+            // the Run failed after EnsureRunningAsync may have started the substrate: the
+            // Orchestrator can retry the Run and eventually park the Workflow, so the VM
+            // must not idle through the park (ticket #98) — best-effort, the next Run
+            // (or a redelivery) starts it back
+            await StopVmQuietlyAsync(scheduled.WorkflowId!.Value, scheduled.RunId!.Value, ct);
         }
     }
 
@@ -256,6 +261,11 @@ public sealed class RunWorkerConsumer(
             CausationId = causationId,
         }, ct);
         logger.LogInformation("run {run} not provisioned: {cause}", scheduled.RunId, cause);
+        // the Workflow may already carry a VM from an earlier Run (secret validation runs
+        // before EnsureRunningAsync, so nothing was started here): a parked Run must not
+        // leave it idling (ticket #98) — best-effort and registry-guarded, so a fresh
+        // Workflow with no VM is untouched
+        await StopVmQuietlyAsync(scheduled.WorkflowId!.Value, scheduled.RunId!.Value, ct);
     }
 
     private async Task StopRunAsync(RunStopRequested stop, long causationId, CancellationToken ct)
@@ -279,10 +289,13 @@ public sealed class RunWorkerConsumer(
             ItemNumber = entry.Input.ItemNumber,
             CausationId = causationId,
         }, ct);
-        // the VM survives the stop: run_stop_requested also parks workflows for human input
-        // (escalation), where the workflow continues on /resume and the VM's Docker cache
-        // must survive — destroying is the workflow_vm_release_requested beat alone
         logger.LogInformation("run {run} stopped on request", runId);
+        // a park is a settle of the Run (ticket #98): run_stop_requested also parks workflows
+        // for human input (escalation) or after exhausted provisioning retries — the VM
+        // returns to its idle stopped posture, its registry row survives and /resume starts
+        // the same VM back with the Docker cache intact. Destroying is the
+        // workflow_vm_release_requested beat alone.
+        await StopVmQuietlyAsync(entry.WorkflowId, runId, ct);
     }
 
     /// <summary>
@@ -476,13 +489,22 @@ public sealed class RunWorkerConsumer(
         // per-Workflow VM lives only while its workflow works). After the terminal event, so
         // an outage can never lose the settlement — the VM just misses this stop and is
         // started by the workflow's next Run (or stopped by the next settle).
+        await StopVmQuietlyAsync(entry.WorkflowId, entry.RunId, ct);
+    }
+
+    /// <summary>The settle-time VM stop (ADR-0010's "stopped when a Run settles", ticket #98):
+    /// best-effort, after the terminal event is durably recorded — an Incus outage here must
+    /// not fail the settled delivery; the VM just misses this stop and is started by the
+    /// workflow's next Run (or stopped by the next settle).</summary>
+    private async Task StopVmQuietlyAsync(Guid workflowId, long runId, CancellationToken ct)
+    {
         try
         {
-            await vmManager.StopAsync(entry.WorkflowId, ct);
+            await vmManager.StopAsync(workflowId, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "run {run}: stopping the workflow's VM failed — left running until its next use", entry.RunId);
+            logger.LogWarning(ex, "run {run}: stopping the workflow's VM failed — left running until its next use", runId);
         }
     }
 
