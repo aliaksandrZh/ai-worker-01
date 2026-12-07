@@ -129,10 +129,9 @@ fi
 if [ -f "$ENV_FILE" ]; then
   dedup_env
   # the values Bootstrap cannot repair: presence + non-placeholder
-  # (fingerprint and bridge IP are repaired later, so they are not checked here;
-  # SECRETS_DIR is not required — compose defaults it to ../secrets)
+  # (fingerprint and bridge IP are repaired later, so they are not checked here)
   for key in POSTGRES_DB POSTGRES_USER POSTGRES_HOST_PORT STORAGE_ROOT STORAGE_HOST_ROOT \
-             SECRETS_HOST_DIR RunWorker__ProvisionMode Incus__Endpoint \
+             SECRETS_DIR SECRETS_HOST_DIR RunWorker__ProvisionMode Incus__Endpoint \
              REGISTRY_HOST_PORT LOKI_HOST_PORT GRAFANA_HOST_PORT GRAFANA_ADMIN_USER \
              GRAFANA_ADMIN_PASSWORD; do
     if missing_value "$(env_value "$key")"; then
