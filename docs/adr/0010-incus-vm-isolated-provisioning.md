@@ -118,7 +118,8 @@ the base image — now also without a configured or loadable client certificate.
 _Review note (code review of the ticket #92 implementation):_ the loopback default of
 `Incus:Endpoint` presumes a host-run app host (`task dev-app`); the containerized app
 host's `127.0.0.1` is not the host, so `deploy/compose.incus.yaml` wires `Incus:Endpoint`
-from `INCUS_ENDPOINT` and the daemon's all-interfaces listener (`:8443`) plus the
+from its config key (`Incus__Endpoint`, one variable per knob — ticket #108) and the
+daemon's all-interfaces listener (`:8443`) plus the
 restricted client certificate carry the exposure. The readiness gate (#83) also refuses
 incus mode without `Incus:BridgeIp` — configuration the restricted certificate cannot
 read back from the daemon. The server-certificate pin is SHA-256 (the digest the setup

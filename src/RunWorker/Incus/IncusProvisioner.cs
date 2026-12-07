@@ -47,19 +47,20 @@ public sealed class IncusOptions
     /// <summary>The provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM
     /// (the default profile carries no `limits.*`) froze under a heavy build inside it —
     /// twice, reproducibly. Default 6; every dev machine reconfigures it
-    /// (`Incus:VmCpu`, compose's `INCUS_VM_CPU`).</summary>
+    /// (`Incus__VmCpu` in deploy/.env — one variable per knob, ticket #108).</summary>
     public int VmCpu { get; set; } = 6;
 
     /// <summary>The VM capacity limit (ticket #106, ADR-0010 amendment): how many Active VMs
     /// (Running or still starting) may exist at once. A `run_scheduled` claimed beyond the
     /// ceiling is deferred — re-claimed every poll until a slot frees — never failed.
-    /// Default 3; `0` = unlimited. Compose wires it as `INCUS_MAX_VMS`. Direct mode has no
-    /// VMs and is never limited.</summary>
+    /// Default 3; `0` = unlimited (`Incus__MaxActiveVms` in deploy/.env — the .NET config
+    /// key, interpolated verbatim by compose; ticket #108). Direct mode has no VMs and is
+    /// never limited.</summary>
     public int MaxActiveVms { get; set; } = 3;
 
     /// <summary>The provisioned VM's memory limit (`limits.memory`, ticket #100). Default
-    /// 6GiB; every dev machine reconfigures it (`Incus:VmMemory`, compose's
-    /// `INCUS_VM_MEMORY`).</summary>
+    /// 6GiB; every dev machine reconfigures it (`Incus__VmMemory` in deploy/.env —
+    /// one variable per knob, ticket #108).</summary>
     public string VmMemory { get; set; } = "6GiB";
 
     /// <summary>First candidate host port for a VM's Docker-daemon proxy device; allocation
