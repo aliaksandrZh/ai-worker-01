@@ -7,13 +7,38 @@ using PiAgent.Platform.Http;
 
 namespace PiAgent.RunWorker.Incus;
 
-/// <summary>Incus configuration (ADR-0010: the daemon is a dev-machine dependency).</summary>
+/// <summary>Incus configuration (ADR-0010: the daemon is a dev-machine dependency;
+/// ticket #92: the transport is a restricted TLS client, project-scoped).</summary>
 public sealed class IncusOptions
 {
     public const string SectionName = "Incus";
 
-    /// <summary>Incus REST API unix socket.</summary>
-    public string SocketPath { get; set; } = "/var/lib/incus/unix.socket";
+    /// <summary>The daemon's HTTPS listener (its `core.https_address`): the unix socket is
+    /// retired from the incus mode's contract (ticket #92) — the restricted TLS client
+    /// speaks HTTPS only.</summary>
+    public string Endpoint { get; set; } = "https://127.0.0.1:8443";
+
+    /// <summary>The client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY blocks), a
+    /// host-managed secret file like the GitHub PAT files — delivered through the secrets
+    /// mount, never baked, never an environment value. Trusted by Incus restricted to
+    /// <see cref="Project"/>. Empty → incus mode is not usable (readiness fails closed).</summary>
+    public string CertificateFile { get; set; } = "";
+
+    /// <summary>The Incus project every Run Worker provisioned VM lives in (the trust-store
+    /// certificate is restricted to it; the transport scopes every request to it).</summary>
+    public string Project { get; set; } = "azh";
+
+    /// <summary>The host-side IPv4 of <see cref="BridgeNetwork"/> (compose's INCUS_BRIDGE_IP):
+    /// the NAT-proxy listen address, the daemon endpoint's host and the callback base's host.
+    /// Read from configuration, not from the daemon — a restricted certificate sees a
+    /// redacted network config (empty config map, observed on Incus 6.0.7). Empty → incus
+    /// mode fails closed at provisioning.</summary>
+    public string BridgeIp { get; set; } = "";
+
+    /// <summary>Optional SHA-256 pin of the daemon's (self-signed) server certificate, hex,
+    /// either case. Empty = accept it as-is: the endpoint is host-loopback and the trust
+    /// anchor is the client certificate itself.</summary>
+    public string ServerFingerprint { get; set; } = "";
 
     /// <summary>The base VM image (Ubuntu with Docker preinstalled), version-pinned — built
     /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).</summary>
@@ -33,6 +58,11 @@ public sealed class IncusOptions
     /// /_ping verification (the poll goes through the VM's NAT proxy — real liveness, not hope).</summary>
     public int DaemonRestartTimeoutSeconds { get; set; } = 30;
 
+    /// <summary>How long the VM's Incus agent may take to boot after the start beat reports
+    /// Running — the files/exec plane polls the same call until it answers (the agent boot
+    /// is part of "started", observed on Incus 6.0.7).</summary>
+    public int VmAgentBootTimeoutSeconds { get; set; } = 60;
+
     /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
     /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses.</summary>
     public string BridgeNetwork { get; set; } = "incusbr0";
@@ -46,7 +76,7 @@ public sealed class IncusOptions
 }
 
 /// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
-/// provisioning client: 404 = the VM is gone (idempotent paths), socket/daemon failures and
+/// provisioning client: 404 = the VM is gone (idempotent paths), transport/daemon failures and
 /// unexpected statuses throw — desired state is preserved and the caller retries.</summary>
 public sealed class IncusProvisioningException(string message) : Exception(message);
 
@@ -74,10 +104,10 @@ public sealed record VmNicDevice(string Name, string Parent, string Ipv4Address)
 
 /// <summary>
 /// The minimal Incus REST API surface this system needs: one VM per Workflow (ADR-0010) —
-/// create → start → stop → delete over the unix socket (same raw-HTTP posture as the Docker
-/// provisioning client). The VM name keys on the Workflow GUID; the VM holds no authoritative
-/// state (run tree, session and secrets are host mounts), so any drift is repaired by
-/// re-provisioning. Library seam: no consumer wires it up yet.
+/// create → start → stop → delete over the restricted TLS transport (ticket #92; the same
+/// raw-HTTP posture as the Docker provisioning client). The VM name keys on the Workflow
+/// GUID; the VM holds no authoritative state (run tree, session and secrets are host
+/// mounts), so any drift is repaired by re-provisioning.
 /// </summary>
 public interface IVmProvisioner
 {
@@ -105,9 +135,6 @@ public interface IVmProvisioner
     /// <summary>Names of every virtual machine Incus currently holds — the Incus side of the
     /// worker's startup orphan reap (ADR-0010: existing VMs compared against the registry).</summary>
     Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken);
-    /// <summary>The managed network's configured IPv4 (`a.b.c.d/plen`), null when unset or
-    /// the network does not exist; throws on outage.</summary>
-    Task<string?> GetNetworkIpv4Async(string network, CancellationToken cancellationToken);
     /// <summary>An instance's device definitions (device name → its properties), null when
     /// the instance is gone; throws on outage. The allocation reads existing VMs' proxy
     /// devices so a crashed (registry-less) VM's port is still claimed — its pinned VM
@@ -154,17 +181,32 @@ public sealed class IncusProvisioningClient : IVmProvisioner
     /// The wait blocks on the daemon's own `/wait` endpoint, so this bounds the block, not the poll.</summary>
     private const int OperationWaitSeconds = 600;
 
-    private readonly HttpClient _http;
     private readonly ILogger<IncusProvisioningClient> _logger;
 
     public IncusProvisioningClient(IOptions<IncusOptions> incusOptions, ILogger<IncusProvisioningClient> logger)
-        : this(SocketHttpClient.Create(incusOptions.Value.SocketPath), logger) { }
+        : this(new Lazy<HttpClient>(() => IncusTlsClient.Create(incusOptions.Value)),
+            TimeSpan.FromSeconds(incusOptions.Value.VmAgentBootTimeoutSeconds), logger) { }
 
-    internal IncusProvisioningClient(HttpClient http, ILogger<IncusProvisioningClient> logger)
+    internal IncusProvisioningClient(Lazy<HttpClient> http, TimeSpan agentBootTimeout, ILogger<IncusProvisioningClient> logger)
     {
         _http = http;
+        AgentBootTimeout = agentBootTimeout;
         _logger = logger;
     }
+
+    internal IncusProvisioningClient(HttpClient http, int agentBootTimeoutMs, ILogger<IncusProvisioningClient> logger)
+        : this(new Lazy<HttpClient>(() => http), TimeSpan.FromMilliseconds(agentBootTimeoutMs), logger) { }
+
+    /// <summary>The transport is built on first use: a missing certificate file is a
+    /// misconfiguration the readiness check names, not a constructor-time crash of the
+    /// host; once built it serves every call.</summary>
+    private readonly Lazy<HttpClient> _http;
+
+    private HttpClient Http => _http.Value;
+
+    /// <summary>Every request is relative and rides the transport's project scoping
+    /// (IncusTlsClient); the daemon's operation URLs carry no project param (observed —
+    /// only the resources list echoes it), so the scoped handler adds it exactly once.</summary>
 
     public async Task CreateAsync(VmPlan plan, CancellationToken cancellationToken)
     {
@@ -176,7 +218,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
             ["devices"] = DeviceDefinitions(plan.Devices),
         };
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync("http://localhost/1.0/instances", content, cancellationToken);
+        using var response = await Http.PostAsync("/1.0/instances", content, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict || AlreadyExists(response, body))
             return; // already created — idempotent (see IVmProvisioner.CreateAsync)
@@ -189,8 +231,8 @@ public sealed class IncusProvisioningClient : IVmProvisioner
     {
         var payload = new Dictionary<string, object?> { ["devices"] = DeviceDefinitions([device]) };
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var response = await _http.PatchAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", content, cancellationToken);
+        using var response = await Http.PatchAsync(
+            $"/1.0/instances/{Uri.EscapeDataString(vm)}", content, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new IncusProvisioningException($"incus device attach '{vm}': VM not found");
@@ -247,7 +289,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
             ? url.GetString()!
             : response.Headers.Location?.ToString()
                 ?? throw new IncusProvisioningException($"incus {what} '{vm}' answered 202 without an operation");
-        using var wait = await _http.GetAsync($"http://localhost{operation}/wait?timeout={OperationWaitSeconds}", cancellationToken);
+        using var wait = await Http.GetAsync($"{operation}/wait?timeout={OperationWaitSeconds}", cancellationToken);
         var waitBody = await wait.Content.ReadAsStringAsync(cancellationToken);
         if (!wait.IsSuccessStatusCode)
             throw new IncusProvisioningException($"incus {what} '{vm}' wait answered {wait.StatusCode:D}: {waitBody}");
@@ -297,8 +339,8 @@ public sealed class IncusProvisioningClient : IVmProvisioner
 
     public async Task<bool> DeleteAsync(string vm, CancellationToken cancellationToken)
     {
-        using var response = await _http.DeleteAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
+        using var response = await Http.DeleteAsync(
+            $"/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return true; // already gone — idempotent
@@ -315,8 +357,8 @@ public sealed class IncusProvisioningClient : IVmProvisioner
     {
         using var content = new StringContent(
             JsonSerializer.Serialize(new Dictionary<string, object?> { ["action"] = action }), Encoding.UTF8, "application/json");
-        using var response = await _http.PutAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/state", content, cancellationToken);
+        using var response = await Http.PutAsync(
+            $"/1.0/instances/{Uri.EscapeDataString(vm)}/state", content, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
@@ -340,7 +382,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
 
     public async Task<IReadOnlyList<string>> ListVmsAsync(CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync("http://localhost/1.0/instances?type=virtual-machine", cancellationToken);
+        using var response = await Http.GetAsync("/1.0/instances?type=virtual-machine", cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new IncusProvisioningException($"incus list answered {response.StatusCode:D}: {body}");
@@ -350,33 +392,22 @@ public sealed class IncusProvisioningClient : IVmProvisioner
                 .Select(entry => entry.GetString())
                 .OfType<string>()
                 .Where(url => url.Length > 0)
-                .Select(url => Uri.UnescapeDataString(url.Split('/').Last()))
+                .Select(InstanceNameFromUrl)
                 .ToList();
         throw new IncusProvisioningException($"incus list answered an unexpected body: {body}");
     }
 
-    public async Task<string?> GetNetworkIpv4Async(string network, CancellationToken cancellationToken)
-    {
-        using var response = await _http.GetAsync($"http://localhost/1.0/networks/{Uri.EscapeDataString(network)}", cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return null; // no such network — the caller's not-ready path
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new IncusProvisioningException($"incus network '{network}' answered {response.StatusCode:D}: {body}");
-        using var document = JsonDocument.Parse(body);
-        return document.RootElement.TryGetProperty("metadata", out var metadata)
-               && metadata.TryGetProperty("config", out var config)
-               && config.ValueKind == JsonValueKind.Object
-               && config.TryGetProperty("ipv4.address", out var ipv4)
-               && ipv4.ValueKind == JsonValueKind.String
-            ? ipv4.GetString()
-            : null;
-    }
+    /// <summary>An instance URL's bare name — the scoped transport makes the daemon answer
+    /// with project-carrying URLs (`/1.0/instances/&lt;name&gt;?project=azh`), and the name
+    /// must stay a name: the orphan reap and the port allocation parse the Workflow GUID
+    /// out of it.</summary>
+    internal static string InstanceNameFromUrl(string url) =>
+        Uri.UnescapeDataString(url.Split('?')[0].Split('/').Last());
 
     public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>?> GetInstanceDevicesAsync(
         string vm, CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync($"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
+        using var response = await Http.GetAsync($"/1.0/instances/{Uri.EscapeDataString(vm)}", cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -399,72 +430,107 @@ public sealed class IncusProvisioningClient : IVmProvisioner
         return devices;
     }
 
-    public async Task PushFileAsync(string vm, string path, string content, CancellationToken cancellationToken)
-    {
-        using var file = new StringContent(content, Encoding.UTF8, "application/octet-stream");
-        using var response = await _http.PostAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}",
-            file, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new IncusProvisioningException($"incus file push '{vm}:{path}' answered {response.StatusCode:D}: {body}");
-        await WaitOperationAsync(response, $"file push {path}", vm, body, cancellationToken);
-    }
-
-    public async Task<string?> ReadFileAsync(string vm, string path, CancellationToken cancellationToken)
-    {
-        using var response = await _http.GetAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}", cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return null; // absent — the ensure's compare treats it as drift
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new IncusProvisioningException($"incus file read '{vm}:{path}' answered {response.StatusCode:D}: {body}");
-        return body;
-    }
-
-    public async Task CreateDirectoryAsync(string vm, string path, CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post,
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}")
+    public Task PushFileAsync(string vm, string path, string content, CancellationToken cancellationToken) =>
+        WaitForVmAgentAsync(vm, cancellationToken, async () =>
         {
-            Content = new ByteArrayContent([]),
-        };
-        request.Headers.TryAddWithoutValidation("X-Incus-type", "directory");
-        using var response = await _http.SendAsync(request, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new IncusProvisioningException($"incus mkdir '{vm}:{path}' answered {response.StatusCode:D}: {body}");
-        await WaitOperationAsync(response, $"mkdir {path}", vm, body, cancellationToken);
-    }
+            using var file = new StringContent(content, Encoding.UTF8, "application/octet-stream");
+            using var response = await Http.PostAsync(
+                $"/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}",
+                file, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new IncusProvisioningException($"incus file push '{vm}:{path}' answered {response.StatusCode:D}: {body}");
+            await WaitOperationAsync(response, $"file push {path}", vm, body, cancellationToken);
+        });
 
-    public async Task ExecAsync(string vm, IReadOnlyList<string> command, CancellationToken cancellationToken)
-    {
-        var payload = new Dictionary<string, object?>
+    public Task<string?> ReadFileAsync(string vm, string path, CancellationToken cancellationToken) =>
+        WaitForVmAgentAsync(vm, cancellationToken, async () =>
         {
-            ["command"] = command,
-            ["environment"] = new Dictionary<string, string>(),
-            ["wait-for-websocket"] = false,
-            ["interactive"] = false,
-            ["user"] = 0,
-            ["group"] = 0,
-        };
-        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync(
-            $"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/exec", content, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            throw new IncusProvisioningException($"incus exec '{vm}': VM not found");
-        if (!response.IsSuccessStatusCode)
-            throw new IncusProvisioningException($"incus exec '{vm}' answered {response.StatusCode:D}: {body}");
-        // the operation's `return` field is unreliable without a websocket (always -1 —
-        // observed): the caller verifies the command's effect, not its exit code
-        await WaitOperationAsync(response, "exec", vm, body, cancellationToken);
+            using var response = await Http.GetAsync(
+                $"/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}", cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return (string?)null; // absent — the ensure's compare treats it as drift
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new IncusProvisioningException($"incus file read '{vm}:{path}' answered {response.StatusCode:D}: {body}");
+            return body;
+        });
+
+    public Task CreateDirectoryAsync(string vm, string path, CancellationToken cancellationToken) =>
+        WaitForVmAgentAsync(vm, cancellationToken, async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"/1.0/instances/{Uri.EscapeDataString(vm)}/files?path={Uri.EscapeDataString(path)}")
+            {
+                Content = new ByteArrayContent([]),
+            };
+            request.Headers.TryAddWithoutValidation("X-Incus-type", "directory");
+            using var response = await Http.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new IncusProvisioningException($"incus mkdir '{vm}:{path}' answered {response.StatusCode:D}: {body}");
+            await WaitOperationAsync(response, $"mkdir {path}", vm, body, cancellationToken);
+        });
+
+    public Task ExecAsync(string vm, IReadOnlyList<string> command, CancellationToken cancellationToken) =>
+        WaitForVmAgentAsync(vm, cancellationToken, async () =>
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["command"] = command,
+                ["environment"] = new Dictionary<string, string>(),
+                ["wait-for-websocket"] = false,
+                ["interactive"] = false,
+                ["user"] = 0,
+                ["group"] = 0,
+            };
+            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var response = await Http.PostAsync(
+                $"/1.0/instances/{Uri.EscapeDataString(vm)}/exec", content, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                throw new IncusProvisioningException($"incus exec '{vm}': VM not found");
+            if (!response.IsSuccessStatusCode)
+                throw new IncusProvisioningException($"incus exec '{vm}' answered {response.StatusCode:D}: {body}");
+            // the operation's `return` field is unreliable without a websocket (always -1 —
+            // observed): the caller verifies the command's effect, not its exit code
+            await WaitOperationAsync(response, "exec", vm, body, cancellationToken);
+        });
+
+    /// <summary>The VM agent's boot is part of "started": the files/exec plane answers 500
+    /// "VM agent isn't currently running" right after the start beat reports Running
+    /// (observed against the real daemon). The daemon-config ensure must wait it out — a
+    /// bounded poll of the same call, not a caller-visible failure that wedges a Run on a
+    /// boot the VM is already performing.</summary>
+    private static readonly TimeSpan AgentBootPollInterval = TimeSpan.FromSeconds(1);
+
+    internal readonly TimeSpan AgentBootTimeout;
+
+    private Task WaitForVmAgentAsync(string vm, CancellationToken cancellationToken, Func<Task> operation) =>
+        WaitForVmAgentAsync(vm, cancellationToken, async () => { await operation(); return true; });
+
+    private async Task<T> WaitForVmAgentAsync<T>(string vm, CancellationToken cancellationToken, Func<Task<T>> operation)
+    {
+        var deadline = DateTime.UtcNow + AgentBootTimeout;
+        while (true)
+        {
+            try
+            {
+                return await operation();
+            }
+            catch (IncusProvisioningException exception) when (
+                exception.Message.Contains("VM agent isn't currently running", StringComparison.Ordinal)
+                && DateTime.UtcNow < deadline)
+            {
+                _logger.LogDebug("incus VM {vm}: the agent is still booting — retrying ({message})", vm, exception.Message);
+                await Task.Delay(AgentBootPollInterval, cancellationToken);
+            }
+        }
     }
 
     public async Task<VmSnapshot> GetVmStateAsync(string vm, CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync($"http://localhost/1.0/instances/{Uri.EscapeDataString(vm)}/state", cancellationToken);
+        using var response = await Http.GetAsync($"/1.0/instances/{Uri.EscapeDataString(vm)}/state", cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return new VmSnapshot("gone");

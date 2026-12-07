@@ -71,12 +71,23 @@ services:
       RunWorker__StubSpecApproval: ${RUN_WORKER_STUB_SPEC_APPROVAL:-false}
       # Agent profile images are built at deploy time (task build-agents): base + agent-<profile>:latest
       RunWorker__ImageTag: latest
-      # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct:
-      # RunWorker__ProvisionMode: incus
-      # Incus__SocketPath: /var/lib/incus/unix.socket
-      # Incus__BaseImageFingerprint: <sha256 fingerprint of the manually built base VM image>
+      # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct;
+      # the transport is a restricted TLS client (ticket #92) — the override file wires its knobs.
+      # The mode is .env-wired (deploy/.env: RunWorker__ProvisionMode=direct|incus) — without
+      # this interpolation the .env value never reaches the container (observed).
+      RunWorker__ProvisionMode: ${RunWorker__ProvisionMode:-direct}
+      # .env-wired like the mode: empty → direct mode is unaffected; incus mode without it
+      # fails closed at the readiness gate naming the knob (the designed posture, ticket #83)
+      Incus__BaseImageFingerprint: ${Incus__BaseImageFingerprint:-}
+      # the Orchestrator's worker profile is config-only (no event field carries it) —
+      # pass the knob through so a deploy/.env override (e.g. the stub-profile test
+      # posture) reaches the container instead of dying at the default
+      Orchestration__WorkerProfile: ${Orchestration__WorkerProfile:-azh-worker}
     volumes:
-      # The Run Worker provisions agent containers — the Docker socket, read-write.
+      # The Run Worker provisions agent containers — the Docker socket, read-write. The Incus
+      # socket is deliberately ABSENT (ticket #92): the Incus transport is a restricted TLS
+      # client over HTTPS with a project-scoped certificate from the secrets mount — the app
+      # host needs no Incus admin access and no host group.
       - /var/run/docker.sock:/var/run/docker.sock
       # Per-Run trees (workspace + session + input).
       - ${STORAGE_ROOT:-../runtime/runs}:/var/lib/pi-agent/runs

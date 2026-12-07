@@ -90,7 +90,8 @@ See `src/README.md` for the full walkthrough; the short version:
 mkdir -p secrets               # sync PAT: its login must equal github.bot_login
 printf '<pat>' > secrets/github-sync-pat.txt
 printf '<write-pat>' > secrets/github-write-pat.txt
-task stack                     # postgres + one-shot migrator + app-host + logging stack
+task run                         # postgres + one-shot migrator + app-host + logging stack (direct)
+task run-incus                   # the same, layered with compose.incus.yaml (the Incus transport)
 task build-agents              # agent-runtime-base + agent-<profile>:latest (idempotent)
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 ```

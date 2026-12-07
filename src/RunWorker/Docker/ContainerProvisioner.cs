@@ -74,6 +74,14 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
         _logger = logger;
     }
 
+    /// <summary>Creates the container; returns the Docker container id (null when creation failed).
+    /// A name collision (409) force-removes the stale container and creates again — the name is
+    /// `pi-session-{runId}` and provisioning is idempotent-guarded by the ContainerInstance row, so an
+    /// existing container can only be a leftover from a crashed provisioning. A 404 "No such image"
+    /// pulls the image through this daemon (the Engine API never pulls at container create —
+    /// observed against a VM daemon whose mirror was configured and serving) and retries the
+    /// create once — ticket #85's delivery decision: the mirror serves the profile image, the
+    /// provisioner issues the pull.</summary>
     public async Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken)
     {
         var created = await CreateCoreAsync(plan, cancellationToken);
@@ -114,12 +122,54 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
             return null; // the caller's collision policy
+        if (response.StatusCode == HttpStatusCode.NotFound && body.Contains("No such image", StringComparison.Ordinal))
+        {
+            // the Engine API does not pull at create (observed against the VM daemon): a missing
+            // profile image is pulled explicitly — the mirror serves it — then the create retries once
+            _logger.LogInformation("docker create '{name}': image {image} missing — pulling through this daemon", plan.Name, plan.Image);
+            await PullImageAsync(plan.Image, cancellationToken);
+            using var retry = await _http.PostAsync(
+                $"http://localhost/containers/create?name={Uri.EscapeDataString(plan.Name)}", content, cancellationToken);
+            var retryBody = await retry.Content.ReadAsStringAsync(cancellationToken);
+            if (!retry.IsSuccessStatusCode)
+                throw new DockerProvisioningException($"docker create '{plan.Name}' answered {retry.StatusCode:D}: {retryBody}");
+            using var retryDocument = JsonDocument.Parse(retryBody);
+            return retryDocument.RootElement.TryGetProperty("Id", out var retryId) && retryId.ValueKind == JsonValueKind.String
+                ? retryId.GetString()
+                : null;
+        }
         if (!response.IsSuccessStatusCode)
             throw new DockerProvisioningException($"docker create '{plan.Name}' answered {response.StatusCode:D}: {body}");
         using var document = JsonDocument.Parse(body);
         return document.RootElement.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.String
             ? id.GetString()
             : null;
+    }
+
+    /// <summary>`docker pull` over the Engine API (`POST /images/create?fromImage=&tag=`). The
+    /// response is a progress-line stream whose terminal `error` entry is the pull's failure —
+    /// it must be read to completion either way, so the pull's effect is observed, not assumed.</summary>
+    private async Task PullImageAsync(string image, CancellationToken cancellationToken)
+    {
+        // the reference's trailing `:tag` splits into the query pair; a bare name pulls :latest
+        var separator = image.LastIndexOf(':');
+        var (fromImage, tag) = separator > image.LastIndexOf('/')
+            ? (image[..separator], image[(separator + 1)..])
+            : (image, "latest");
+        using var response = await _http.PostAsync(
+            $"http://localhost/images/create?fromImage={Uri.EscapeDataString(fromImage)}&tag={Uri.EscapeDataString(tag)}",
+            content: null, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new DockerProvisioningException($"docker pull '{image}' answered {response.StatusCode:D}: {body}");
+        foreach (var line in body.Split('\n'))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            using var entry = JsonDocument.Parse(line);
+            if (entry.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
+                throw new DockerProvisioningException($"docker pull '{image}' failed: {error.GetString()}");
+        }
     }
 
     public async Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken)

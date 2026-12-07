@@ -33,6 +33,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         var incusOptions = Options.Create(new IncusOptions
         {
             BaseImageFingerprint = "base-fingerprint",
+            BridgeIp = "10.154.34.1",
             RegistryPort = 5000,
         });
         _manager = new WorkflowVmManager(
@@ -140,6 +141,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         var incusOptions = Options.Create(new IncusOptions
         {
             BaseImageFingerprint = "base-fingerprint",
+            BridgeIp = "10.154.34.1",
             DaemonRestartTimeoutSeconds = 1,
         });
         var manager = new WorkflowVmManager(

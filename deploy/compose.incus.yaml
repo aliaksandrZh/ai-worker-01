@@ -1,11 +1,21 @@
-# Incus-mode overrides (ADR-0010, ticket #85) — layered over the base stack:
+# Incus-mode overrides (ADR-0010, ticket #85; hardened transport, ticket #92) — layered
+# over the base stack:
 #
-#   docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml ...
+#   task run-incus   (verbatim: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml ...)
 #
 # Requires in deploy/.env:
 #   RunWorker__ProvisionMode=incus
 #   Incus__BaseImageFingerprint=<fingerprint of the azh-run-base VM image>
 #   INCUS_BRIDGE_IP=<the managed bridge's host-side IPv4, e.g. 10.154.34.1 — `incus network get incusbr0`>
+#
+# Requires the one-time hardened-transport setup (ticket #92):
+#   bash deploy/incus/projects/setup-azh-project.sh — creates the project `azh`, generates the client
+#   certificate into the host-managed secrets dir and adds it to the Incus trust store
+#   restricted to the project. The app host speaks HTTPS to the daemon with that certificate
+#   (Incus__CertificateFile below, delivered through the existing secrets mount — the same
+#   pattern as the GitHub PAT files). The compose service mounts NO Incus socket and adds no
+#   host group: a compromised app host can only reach the `azh` project's instances, never
+#   other projects' instances nor host storage/network configuration.
 #
 # What changes in incus mode: the app host's HTTP surface (POST /events + health) is published
 # on the Incus bridge interface ONLY — never 0.0.0.0 — because the agent containers live on the
@@ -15,6 +25,18 @@
 
 services:
   app-host:
+    environment:
+      # the hardened Incus transport (ticket #92): HTTPS to the daemon's listener with the
+      # client certificate from the host-managed secrets mount — never the admin unix socket
+      Incus__CertificateFile: /etc/pi-agent/secrets/incus-client.pem
+      # the containerized app host's 127.0.0.1 is NOT the host — point the endpoint at an
+      # address the container can reach (the daemon listens on :8443, all interfaces, and
+      # the restricted client certificate is what guards it). A host-run app host
+      # (`task dev-app`) keeps the loopback default.
+      Incus__Endpoint: ${INCUS_ENDPOINT:-https://127.0.0.1:8443}
+      # the bridge IP is configuration, not a daemon lookup: a restricted certificate sees a
+      # redacted network config (the IPv4 address is not in it — observed on Incus 6.0.7)
+      Incus__BridgeIp: ${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}
     ports:
       # the callbacks' path: agent container (inside the VM) → bridge gateway → this publish
       - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${INCUS_CALLBACK_PORT:-8080}:8080"

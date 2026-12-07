@@ -40,7 +40,7 @@ public static class RunWorkerServiceCollectionExtensions
         {
             services.AddSingleton<IReadinessCheck, IncusReadinessCheck>();
             // the per-Workflow VM lifecycle (ADR-0010): the client speaks the Incus REST API
-            // over its unix socket, the consumer drives the lifecycle through the manager
+            // over the restricted TLS transport (ticket #92), the consumer drives the lifecycle through the manager
             // seam, and the worker's startup reaps registry-unknown VMs. Container provisioning
             // follows the substrate (ticket #85): the workflow VM's daemon, from the registry.
             services.AddSingleton<IVmProvisioner, IncusProvisioningClient>();

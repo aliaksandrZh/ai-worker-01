@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Builds and imports the Run Worker base VM image (azh-run-base): launches a
-# stock images:ubuntu/24.04 VM, runs the install script (deploy/images/
+# stock images:ubuntu/24.04 VM, runs the install script (deploy/incus/images/
 # install-azh-run-base.sh) inside it, then stops and publishes (ADR-0010; #80).
 #
 # Zero new host-side dependencies: only the incus CLI (group incus-admin) and an
@@ -17,9 +17,9 @@
 #
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # repo root: relative paths below are repo-relative
+cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relative
 
-INNER="deploy/images/install-azh-run-base.sh"
+INNER="deploy/incus/images/install-azh-run-base.sh"
 BUILD_VM="azh-img-build"
 ALIAS="azh-run-base"
 DOCKER_VERSION="${DOCKER_VERSION:-5:29.10.1-1~ubuntu.24.04~noble}"
