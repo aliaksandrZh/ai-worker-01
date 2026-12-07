@@ -345,13 +345,13 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     /// <summary>Back-dates the workflow's last settle (the sweep's idle anchor) so the VM
-    /// looks minutes-idle to a 5-minute threshold.</summary>
+    /// looks well idle past the default 10-minute threshold.</summary>
     private Task AgeLastSettleAsync(Guid workflowId) =>
-        BackdateAsync($"UPDATE run_container SET finished_at = finished_at - interval '10 minutes' WHERE workflow_id = '{workflowId}'");
+        BackdateAsync($"UPDATE run_container SET finished_at = finished_at - interval '30 minutes' WHERE workflow_id = '{workflowId}'");
 
     /// <summary>Back-dates the VM row's creation — the no-runs-yet fallback anchor.</summary>
     private Task AgeVmRowAsync(Guid workflowId) =>
-        BackdateAsync($"UPDATE orch_vm SET created_at = created_at - interval '10 minutes' WHERE workflow_id = '{workflowId}'");
+        BackdateAsync($"UPDATE orch_vm SET created_at = created_at - interval '30 minutes' WHERE workflow_id = '{workflowId}'");
 
     private async Task BackdateAsync(string sql)
     {

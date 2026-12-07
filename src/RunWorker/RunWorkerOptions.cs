@@ -95,7 +95,7 @@ public sealed class RunWorkerOptions
     /// starts, so a sweep threshold this large cannot race a provisioning flow. A deferred
     /// run_scheduled (behind the capacity limit, ticket #106) is intentionally stoppable —
     /// its claim's EnsureRunningAsync starts the VM back and frees the capacity slot.</summary>
-    public int IdleVmStopMinutes { get; set; } = 5;
+    public int IdleVmStopMinutes { get; set; } = 10;
 }
 
 /// <summary>In-flight Run state for the worker (recovered lazily by container labels).</summary>
