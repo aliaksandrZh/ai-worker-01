@@ -51,8 +51,8 @@ usermod -aG docker ubuntu
 # it comes from a pinned GitHub release, checksum-verified for reproducibility.
 LAZYDOCKER_VERSION=__LAZYDOCKER_VERSION__
 case "$(dpkg --print-architecture)" in
-  x86_64)  LAZYDOCKER_ARCH=x86_64 ;;
-  aarch64) LAZYDOCKER_ARCH=arm64 ;;
+  amd64) LAZYDOCKER_ARCH=x86_64 ;;   # dpkg arch → lazydocker release asset arch
+  arm64) LAZYDOCKER_ARCH=arm64 ;;
   *) echo "unsupported architecture for lazydocker" >&2; exit 1 ;;
 esac
 LAZYDOCKER_ASSET="lazydocker_${LAZYDOCKER_VERSION}_Linux_${LAZYDOCKER_ARCH}.tar.gz"
