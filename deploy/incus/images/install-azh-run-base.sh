@@ -39,6 +39,11 @@ systemctl daemon-reload
 systemctl enable docker.service
 systemctl restart docker.service
 
+# The docker group is created by the docker-ce package; membership is granted
+# so lazydocker also connects to the daemon from a non-root terminal (the Incus
+# UI terminal root is always fine — /var/run/docker.sock is group docker).
+usermod -aG docker ubuntu
+
 # Interactive terminal tools for the Incus UI terminal (ticket #103) — they run
 # only when a developer opens them, never as services or background processes:
 # htop shows the VM's processes and resource usage; lazydocker shows the
@@ -60,6 +65,6 @@ rm -f "/tmp/${LAZYDOCKER_ASSET}" /tmp/lazydocker.checksums
 
 # Self-check: both interactive tools answer before the image is published.
 htop --version > /dev/null
-lazydocker --version | grep -q "${LAZYDOCKER_VERSION}"
+lazydocker --version | grep -qF "${LAZYDOCKER_VERSION}"
 
 docker version --format "server {{.Server.Version}}"

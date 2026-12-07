@@ -80,7 +80,7 @@ incus exec "$BUILD_VM" -- bash -c 'curl -fs http://localhost:2375/_ping >/dev/nu
   || { echo "the TCP listener (2375) is not answering inside the VM" >&2; trap - EXIT; exit 1; }
 incus exec "$BUILD_VM" -- htop --version > /dev/null 2>&1 \
   || { echo "htop does not run inside the VM" >&2; trap - EXIT; exit 1; }
-incus exec "$BUILD_VM" -- lazydocker --version 2> /dev/null | grep -q "$LAZYDOCKER_VERSION" \
+incus exec "$BUILD_VM" -- lazydocker --version 2> /dev/null | grep -qF "$LAZYDOCKER_VERSION" \
   || { echo "lazydocker $LAZYDOCKER_VERSION does not run inside the VM" >&2; trap - EXIT; exit 1; }
 
 echo "» stopping and publishing"
