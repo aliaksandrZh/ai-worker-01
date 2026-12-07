@@ -32,15 +32,14 @@ services:
       # the containerized app host's 127.0.0.1 is NOT the host — point the endpoint at an
       # address the container can reach (the daemon listens on :8443, all interfaces, and
       # the restricted client certificate is what guards it). A host-run app host
-      # (`task dev-app`) keeps the loopback default. One variable: the .NET config key,
-      # interpolated verbatim (single-variable convention, ticket #108).
+      # (`task dev-app`) keeps the loopback default (one variable per knob, ticket #108).
       Incus__Endpoint: ${Incus__Endpoint:-https://127.0.0.1:8443}
       # the bridge IP is configuration, not a daemon lookup: a restricted certificate sees a
       # redacted network config (the IPv4 address is not in it — observed on Incus 6.0.7)
       Incus__BridgeIp: ${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}
       # the provisioned VM's resource limits (ticket #100): an unbounded VM froze under a
-      # heavy build inside it — size per dev machine via deploy/.env. One variable: the
-      # .NET config key, interpolated verbatim (single-variable convention, ticket #108).
+      # heavy build inside it — size per dev machine via deploy/.env (one variable per
+      # knob, ticket #108).
       Incus__VmCpu: ${Incus__VmCpu:-6}
       Incus__VmMemory: ${Incus__VmMemory:-6GiB}
       # the VM capacity limit (ticket #106): how many Active VMs (Running or still
@@ -48,10 +47,13 @@ services:
       # a slot frees. 0 = unlimited; direct mode is never limited. One variable for both
       # paths: the .NET config key, interpolated verbatim (single-variable convention).
       Incus__MaxActiveVms: ${Incus__MaxActiveVms:-3}
+      # the callbacks' port (RunWorker:IncusCallbackPort): one variable for the per-VM
+      # callback base the consumer derives and the bridge publish below (ticket #108)
+      RunWorker__IncusCallbackPort: ${RunWorker__IncusCallbackPort:-8080}
     ports:
       # the callbacks' path: agent container (inside the VM) → bridge gateway → this publish;
-      # the publish and the app host's listener derive from one variable — the .NET config key
-      # (RunWorker__IncusCallbackPort, single-variable convention, ticket #108)
+      # the publish and the per-VM callback base derive from one variable — the .NET config
+      # key (RunWorker__IncusCallbackPort, ticket #108; the .NET listener stays :8080)
       - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${RunWorker__IncusCallbackPort:-8080}:8080"
   registry:
     ports:
