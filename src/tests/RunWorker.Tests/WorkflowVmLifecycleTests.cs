@@ -446,6 +446,23 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Destroy_stops_a_running_vm_before_delete()
+    {
+        // observed live (ticket #100's acceptance run): a workflow whose Run never settled
+        // leaves its VM Running — the daemon refuses `incus delete` with 400 "Instance is
+        // running", so the destroy stops first (idempotent: a settled VM is already stopped)
+        await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.Two, "pi-vm-" + TestWorkflowIds.Two.ToString("N"), 23005));
+        await _vm.CreateAsync(new VmPlan("pi-vm-" + TestWorkflowIds.Two.ToString("N"), "fpr", []), CancellationToken.None);
+        await _vm.StartAndWaitRunningAsync("pi-vm-" + TestWorkflowIds.Two.ToString("N"), TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        await _manager.DestroyAsync(TestWorkflowIds.Two, CancellationToken.None);
+
+        Assert.Equal(["pi-vm-" + TestWorkflowIds.Two.ToString("N")], _vm.StopCalls);
+        Assert.Equal(["pi-vm-" + TestWorkflowIds.Two.ToString("N")], _vm.DeleteCalls);
+        Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
+    }
+
+    [Fact]
     public async Task Destroy_without_a_registry_row_is_a_no_op()
     {
         await _vm.CreateAsync(new VmPlan("pi-vm-something", "fpr", []), CancellationToken.None);

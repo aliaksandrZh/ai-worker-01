@@ -257,6 +257,10 @@ public sealed class WorkflowVmManager(
         var registered = await registryStore.GetVmAsync(workflowId, ct);
         if (registered is null)
             return; // nothing to destroy
+        // the daemon refuses a delete of a Running instance (400 "Instance is running"
+        // — observed live): a workflow closed mid-Run leaves its VM Running, so the
+        // destroy stops first. Idempotent: a settled workflow's VM is already stopped.
+        await vm.StopAsync(registered.Name, ct);
         await vm.DeleteAsync(registered.Name, ct);
         await registryStore.DeleteVmAsync(workflowId, ct);
         logger.LogInformation("workflow {workflow}: VM {vm} destroyed", workflowId, registered.Name);
