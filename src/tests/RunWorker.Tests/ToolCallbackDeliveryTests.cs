@@ -102,6 +102,7 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
             new StaticProvisionerSource(new RecordingProvisioner()),
             new ThrowingAppendLog(_store), _store, store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = Path.GetTempPath() }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 
         var callbackTypes = new[] { "AgentCallback" };

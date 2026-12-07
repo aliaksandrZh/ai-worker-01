@@ -49,6 +49,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
             {
                 WorkspaceRoot = Path.Combine(Path.GetTempPath(), "pi-watchdog-tests", Guid.NewGuid().ToString("N")),
             }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
         _watchdog = new RunWatchdog(
             _store, new StaticProvisionerSource(_docker), _consumer,

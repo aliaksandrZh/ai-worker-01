@@ -120,6 +120,15 @@ public sealed class PostgresFixture : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>Passes every deferred event's <c>not_before</c> — the same clock jump the
+    /// visibility expiry gets, for the defer primitive's tests.</summary>
+    public async Task ExpireDefersAsync(CancellationToken ct = default)
+    {
+        await using var cmd = DataSource.CreateCommand(
+            "UPDATE events SET not_before = NULL WHERE not_before IS NOT NULL");
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     public Task DisposeAsync() => _container.DisposeAsync().AsTask();
 }
 

@@ -50,18 +50,20 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     public Task InitializeAsync() => _fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private RunWorkerConsumer IncusConsumer() =>
+    private RunWorkerConsumer IncusConsumer(int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
             Options.Create(new RunWorkerOptions
             {
                 WorkspaceRoot = _workspace,
                 ProvisionMode = ProvisionMode.Incus,
             }),
+            Options.Create(new IncusOptions { MaxActiveVms = maxActiveVms }),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private RunWorkerConsumer DirectConsumer() =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private static RunInput StubInput() => new RunInput
@@ -79,6 +81,60 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
         await consumer.HandleAsync(new RunScheduled { RunId = runId, WorkflowId = Workflow, Input = input },
             attempt: 1, causationId: 0, CancellationToken.None);
+    }
+
+    private void PlantActiveVms(int count)
+    {
+        for (var i = 1; i <= count; i++)
+        {
+            var name = $"pi-vm-{TestWorkflowIds.For(i + 10):N}";
+            _vm.PlantVm(name, "Running");
+        }
+    }
+
+    [Fact]
+    public async Task A_run_claimed_beyond_the_active_vm_ceiling_is_deferred_without_side_effects()
+    {
+        // the capacity limit (ADR-0010 amendment #106): at the ceiling the claim throws
+        // DeferredDeliveryException BEFORE any side effect — no VM provisioned or started,
+        // no run tree, no container, no run_processing and no run_failed — the runner will
+        // re-claim the event after the poll interval
+        PlantActiveVms(3);
+
+        await Assert.ThrowsAsync<DeferredDeliveryException>(() => StartRunAsync(IncusConsumer(maxActiveVms: 3)));
+
+        Assert.Empty(_vm.CreatedPlans);
+        Assert.Empty(_vm.StartCalls);
+        Assert.Empty(_docker.NetworkEnsures);
+        Assert.Null(_docker.LastPlan);
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is RunProcessing or RunFailed);
+    }
+
+    [Fact]
+    public async Task The_deferred_run_starts_once_a_slot_frees()
+    {
+        PlantActiveVms(3);
+        var consumer = IncusConsumer(maxActiveVms: 3);
+        await Assert.ThrowsAsync<DeferredDeliveryException>(() => StartRunAsync(consumer));
+
+        // a Run settles somewhere else → its VM stops → the same event's next claim admits
+        _vm.SetVmState($"pi-vm-{TestWorkflowIds.For(11):N}", "Stopped");
+        await StartRunAsync(consumer, runId: 8);
+
+        Assert.Contains((await _fx.AppendedAsync()).OfType<RunProcessing>(), _ => _.RunId == 8);
+    }
+
+    [Fact]
+    public async Task Direct_mode_and_zero_limit_are_never_limited()
+    {
+        // direct mode provisions no VMs — the limit is an incus-mode fact (the amendment)
+        await StartRunAsync(DirectConsumer());
+        Assert.NotNull(_docker.LastPlan);
+
+        // 0 = unlimited: even a saturated daemon admits the claim
+        PlantActiveVms(5);
+        await StartRunAsync(IncusConsumer(maxActiveVms: 0), runId: 8);
+        Assert.Contains((await _fx.AppendedAsync()).OfType<RunProcessing>(), _ => _.RunId == 8);
     }
 
     [Fact]

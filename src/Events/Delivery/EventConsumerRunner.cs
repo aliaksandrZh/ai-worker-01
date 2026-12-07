@@ -35,6 +35,7 @@ public sealed class EventConsumerRunner<TConsumer>(
 
                 foreach (var claimed in batch)
                 {
+                    var deferred = false;
                     try
                     {
                         await consumer.HandleAsync(claimed.Event, claimed.Attempt, claimed.Id, stoppingToken);
@@ -43,6 +44,17 @@ public sealed class EventConsumerRunner<TConsumer>(
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
                         throw;
+                    }
+                    catch (DeferredDeliveryException ex)
+                    {
+                        // "not yet": the handler made no side effects — release the event
+                        // for redelivery after the poll interval, attempts intact, never
+                        // dead-lettered (the queueing primitive, ADR-0010 amendment #106)
+                        await queue.DeferAsync(claimed.Id,
+                            TimeSpan.FromSeconds(options.Value.PollIntervalSeconds), stoppingToken);
+                        logger.LogInformation("consumer {consumer} deferred {event}: {message}",
+                            consumer.Name, claimed.Event.GetType().Name, ex.Message);
+                        deferred = true;
                     }
                     catch (PermanentDeliveryException ex)
                     {
@@ -65,7 +77,8 @@ public sealed class EventConsumerRunner<TConsumer>(
                         await queue.FailAsync(claimed.Id, ex.ToString(), options.Value.MaxAttempts, stoppingToken);
                     }
 
-                    processed = true;
+                    if (!deferred)
+                        processed = true;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -203,8 +203,11 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             workflow => $"Workflow={workflow.Status}");
 
         Assert.Equal(WorkflowStatuses.Closed, finalWorkflow.Status);
-        Assert.Single(await _fx.AppendedAsync(),
-            e => e is RunStopRequested stop && stop.RunId == runId);
+        // the queued run (never claimed in this loop) settles by the Orchestrator's
+        // cancel-pending path, not a stop request (ADR-0010 amendment #106)
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is RunStopRequested);
+        await using (var uow = await state.Factory.BeginAsync(null, CancellationToken.None))
+            Assert.Equal("cancelled", (await state.GetRunAsync(runId, uow, CancellationToken.None)).Status);
     }
 
     [Fact]

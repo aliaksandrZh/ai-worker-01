@@ -31,7 +31,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         _state = new PostgresOrchestrationState(
             fx.DataSource, fx.Log);
         _orchestrator = new Orchestrator(
-            _state, _log, _log, Options.Create(new OrchestrationOptions
+            _state, _log, _log, _log, Options.Create(new OrchestrationOptions
             {
                 MaxRunRetries = 2,
                 ProfileResumeSession = new Dictionary<string, bool> { ["azh-worker"] = true },
@@ -120,7 +120,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     [Fact]
     public async Task Default_branch_comes_from_the_repositories_config()
     {
-        var orchestrator = new Orchestrator(_state, _log, _log,
+        var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions
             {
                 DefaultBranches = new Dictionary<string, string> { ["o/r"] = "develop" },
@@ -358,6 +358,10 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task Stop_cancels_the_workflow_and_stops_its_runs()
     {
         var workflow = await RunCommandAsync(Command());
+        // the in-flight shape (the queued-run stop is the cancel-pending path, its own test):
+        // the worker claimed the run — the stop request settles it
+        await _orchestrator.HandleRunProcessingAsync(
+            new RunProcessing { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
         await _orchestrator.HandleUserCommandAsync(Command("/stop"), 0, CancellationToken.None);
 
         workflow = await WorkflowAsync(workflow.Id);
@@ -367,6 +371,48 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         var release = Assert.Single(await AppendedAsync(), e => e is WorkflowVmReleaseRequested) as WorkflowVmReleaseRequested;
         Assert.Equal(workflow.Id, release!.WorkflowId);
         Assert.Equal("cancelled", release.Reason);
+    }
+
+    [Fact]
+    public async Task Stop_of_a_queued_run_cancels_the_pending_delivery_without_a_stop_request()
+    {
+        // the VM capacity limit's cancellation path (ADR-0010 amendment #106): the Run is
+        // scheduled but never claimed — its run_scheduled may sit deferred on the stream,
+        // where it blocks a stop event behind itself. The Orchestrator cancels the pending
+        // delivery and the run row atomically; no RunStopRequested is appended (the run
+        // never delivers — the RunWorker would no-op on it anyway).
+        var workflow = await RunCommandAsync(Command());
+        var runId = (await ActiveRunAsync(workflow.Id))!.Id;
+        Assert.Equal(RunStatuses.Scheduled, (await RunAsync(runId)).Status);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/stop"), 0, CancellationToken.None);
+
+        workflow = await WorkflowAsync(workflow.Id);
+        Assert.Equal(WorkflowStatuses.Cancelled, workflow.Status);
+        Assert.Equal(RunStatuses.Cancelled, (await RunAsync(runId)).Status);
+        Assert.DoesNotContain(await AppendedAsync(), e => e is RunStopRequested);
+        // the pending delivery is gone — a consumer will never claim it
+        // the pending delivery is gone — a consumer will never claim it
+        Assert.Empty(await _log.ClaimAsync([EventRegistry.TypeName(typeof(RunScheduled))], 10, TimeSpan.FromMinutes(5), CancellationToken.None));
+        // the workflow-terminal VM beat still fires: an idle workflow's release destroys its VM
+        Assert.Contains(await AppendedAsync(), e => e is WorkflowVmReleaseRequested);
+    }
+
+    [Fact]
+    public async Task Stop_of_an_in_flight_run_still_appends_the_stop_request()
+    {
+        // the claimed Run (run_processing consumed → Processing): the delivery is live —
+        // the stop request path is unchanged, the cancel-pending must not fire
+        var workflow = await RunCommandAsync(Command());
+        var runId = (await ActiveRunAsync(workflow.Id))!.Id;
+        await _orchestrator.HandleRunProcessingAsync(
+            new RunProcessing { RunId = runId, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
+        Assert.Equal(RunStatuses.Processing, (await RunAsync(runId)).Status);
+
+        await _orchestrator.HandleUserCommandAsync(Command("/stop"), 0, CancellationToken.None);
+
+        var stop = Assert.Single(await AppendedAsync(), e => e is RunStopRequested) as RunStopRequested;
+        Assert.Equal(runId, stop!.RunId);
     }
 
     // ---- progress reports → status labels (T2) --------------------------------------
@@ -495,8 +541,13 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.DoesNotContain(await AppendedAsync(), e => e is PublishComment);
     }
 
+    /// <summary>The Resume-rejection predate: the escalated run has NOT settled — here it
+    /// is claimed-but-running (Processing), the only shape a real escalation can have.</summary>
     private async Task EscalateAsync(Guid workflowId, long runId)
     {
+        // escalations come from a running agent — the run is claimed before it can escalate
+        await _orchestrator.HandleRunProcessingAsync(
+            new RunProcessing { RunId = runId, WorkflowId = workflowId, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
         await _orchestrator.HandleEscalationAsync(
             new ClarificationRequested { Owner = "o", Repo = "r", ItemNumber = 1, RunId = runId, CommentUrl = "https://github.com/o/r/issues/1#issuecomment-9" },
             0, CancellationToken.None);
@@ -520,7 +571,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // two Runs on one Workflow at once would break the one-active-run invariant
         Assert.Equal(runsBefore, (await AppendedAsync()).OfType<RunScheduled>().Count());
         Assert.Contains(await AppendedAsync(), e =>
-            e is PublishComment { Body: var b } && b.Contains("still scheduled"));
+            e is PublishComment { Body: var b } && b.Contains("command rejected"));
         Assert.Equal(WorkflowStatuses.WaitingForHuman, (await WorkflowAsync(workflow.Id)).Status);
     }
 
@@ -588,6 +639,9 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task Item_closes_the_workflow_and_stops_runs()
     {
         var workflow = await RunCommandAsync(Command());
+        // the in-flight shape (the queued-run close is the cancel-pending path, its own test)
+        await _orchestrator.HandleRunProcessingAsync(
+            new RunProcessing { RunId = 1, WorkflowId = workflow.Id, Owner = "o", Repo = "r", ItemNumber = 1 }, 0, CancellationToken.None);
         await _orchestrator.HandleItemClosedAsync(new ItemClosed { Owner = "o", Repo = "r", Number = 1 }, 0, CancellationToken.None);
 
         workflow = await WorkflowAsync(workflow.Id);
@@ -623,7 +677,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         // profile_resume_session: the azh-worker default → the resumed Run inherits the
         // previous SessionId
-        var orchestrator = new Orchestrator(_state, _log, _log,
+        var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
@@ -646,7 +700,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         // the session file lives in the FIRST run's tree: every hop must keep pointing at it,
         // not at the immediately previous run (whose tree never held the file)
-        var orchestrator = new Orchestrator(_state, _log, _log,
+        var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
@@ -680,7 +734,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task A_resume_of_a_non_continuing_profile_starts_a_fresh_session()
     {
         // the stub is not in profile_resume_session (its one-shot runs never resume)
-        var orchestrator = new Orchestrator(_state, _log, _log,
+        var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions { WorkerProfile = "stub" }),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
@@ -703,7 +757,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         // the acceptance path: /resume starts a new Run that restores the same persisted
         // session (deploy config: profile_resume_session.<profile> = true)
-        var orchestrator = new Orchestrator(_state, _log, _log,
+        var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions
             {
                 WorkerProfile = "custom",

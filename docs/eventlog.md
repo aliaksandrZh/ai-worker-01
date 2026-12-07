@@ -78,6 +78,30 @@ services.AddEventConsumer<PollerConsumer>(config);   // started only if Workers:
    a distributed lock the callers know about.
 6. **Transactional append.** State change + announcing event commit together; no event
    may announce state that did not commit, no state change may go unannounced.
+7. **Deferral is not failure.** A handler may decline the delivery **for now** by throwing
+   `DeferredDeliveryException`: the runner releases the event unprocessed — `not_before`
+   holds it back one poll interval, the claim's attempt is restored (deferral never
+   consumes the retry budget, never dead-letters) — and the event re-claims every tick
+   until the handler admits it. The handler must have made no side effects. This is the
+   queueing form of "not yet" (ADR-0010 amendment #106: the VM capacity limit defers
+   `run_scheduled` beyond the Active-VM ceiling); a deferred event also freezes its
+   stream behind itself, per invariant 4.
+8. **Cancel-pending is the one sanctioned cross-consumer mutation.** `CancelPendingAsync`
+   marks the unclaimed, unprocessed events of one stream and type processed — producers
+   never touch delivery state, with this exception: cancelling a queued Run whose
+   `run_scheduled` sits deferred, because the stop event cannot be claimed while blocked
+   behind it (ADR-0010 amendment #106). A currently-claimed event survives — its handler
+   may already be running. The cancel participates in the caller's transaction.
+3. **Dead-letter is inspectable and replayable.** Parked events stay; replay re-enters
+   the log with attempt reset. Dead-lettering also emits a user-facing notification.
+4. **Strict order inside a stream, parallel across streams.** While a stream's head
+   event is being processed, nothing later in that stream starts — a slow handler
+   delays only its own stream until the visibility timeout releases it.
+5. **Multi-instance safe.** Several instances may run the same consumer; at any moment
+   at most one instance processes a given stream head. This is the claim mechanism, not
+   a distributed lock the callers know about.
+6. **Transactional append.** State change + announcing event commit together; no event
+   may announce state that did not commit, no state change may go unannounced.
 7. **Consumers are config-gated.** `Workers:{Name}:Enabled` decides startup — per
    instance, per consumer; the code never enumerates consumers itself. Workers poll;
    latency budget = `PollInterval`. LISTEN/NOTIFY is a future implementation swap, not
