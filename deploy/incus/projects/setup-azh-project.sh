@@ -37,7 +37,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relative
 
 PROJECT="${PROJECT:-azh}"
-ENDPOINT="${INCUS_ENDPOINT:-https://127.0.0.1:8443}"
+ENDPOINT="${Incus__Endpoint:-https://127.0.0.1:8443}"   # one variable per knob (ticket #108)
 SECRETS_DIR="${SECRETS_DIR:-secrets}"
 CERT_BUNDLE="$SECRETS_DIR/incus-client.pem"
 CERT_NAME="azh-worker"

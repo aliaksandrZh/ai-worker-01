@@ -64,11 +64,13 @@ services:
       RunWorker__SecretsHostDir: ${SECRETS_HOST_DIR:-/etc/pi-agent/secrets}
       RunWorker__AgentNetwork: pi-agent-net
       RunWorker__CallbackBaseUrl: http://app-host:8080
-      # the stub's scenario levers (only the stub reads them; a stack-level acceptance driver)
-      RunWorker__StubBehavior: ${RUN_WORKER_STUB_BEHAVIOR:-succeed}
+      # the stub's scenario levers (only the stub reads them; a stack-level acceptance
+      # driver) — one variable per knob: the .NET config key, interpolated verbatim
+      # (single-variable convention, ticket #108)
+      RunWorker__StubBehavior: ${RunWorker__StubBehavior:-succeed}
       # the worker_loop lever's spec-approval gate (the profile setting `require_spec_approval`,
       # simulated for the stub so the gate scenario is drivable without a rebuild)
-      RunWorker__StubSpecApproval: ${RUN_WORKER_STUB_SPEC_APPROVAL:-false}
+      RunWorker__StubSpecApproval: ${RunWorker__StubSpecApproval:-false}
       # Agent profile images are built at deploy time (task build-agents): base + agent-<profile>:latest
       RunWorker__ImageTag: latest
       # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct;

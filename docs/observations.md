@@ -63,7 +63,7 @@
 
 - **Where:** `deploy/compose.incus.yaml` — `app-host` publishes its HTTP surface (the
   agents' callback path) on the Incus bridge interface only
-  (`${INCUS_BRIDGE_IP}:${INCUS_CALLBACK_PORT}:8080`, never `0.0.0.0`), and `registry`
+  (`${INCUS_BRIDGE_IP}:${RunWorker__IncusCallbackPort}:8080`, never `0.0.0.0`), and `registry`
   publishes on the bridge for the VM daemons' pull-through mirror. `deploy/.env.example`
   documents both as bridge-only.
 - **State today:** deliberate and recorded — ADR-0004 closed OBS-1 with "no ports are

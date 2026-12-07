@@ -242,9 +242,15 @@ container up → callbacks through the bridge publication → terminal event):
    The bridge IP is configuration because a restricted certificate sees a **redacted**
    network config (an empty config map — observed on Incus 6.0.7), so the manager cannot
    read it from the daemon anymore. For the containerized app host, also set
-   `INCUS_ENDPOINT` (its loopback is not the host; the daemon listens on `:8443` on all
+   `Incus__Endpoint` (its loopback is not the host; the daemon listens on `:8443` on all
    interfaces and the restricted client certificate is what guards it). A host-run app
    host (`task dev-app`) keeps the `https://127.0.0.1:8443` default.
+
+   _One variable per knob (ticket #108): app configuration knobs use the .NET config key
+   as the variable name (`Section__Name` — compose interpolates it verbatim into the
+   containerized app host's environment); SCREAMING_CASE stays only for compose
+   infrastructure values that are not app configuration (`INCUS_BRIDGE_IP`, `POSTGRES_*`,
+   `*_HOST_PORT`)._
 4. `task build-agents` — builds the profile images and pushes them to the local registry.
 5. `task run-incus` (the layered stack: the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
@@ -296,18 +302,18 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | `RunTimeout` | watchdog ceiling per Run |
 | `StopGracePeriod` | how long a stop waits before the container is killed |
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
-| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` — correct for a host-run app host (`task dev-app`); the containerized app host must override it (`INCUS_ENDPOINT` in `deploy/.env`) because its loopback is not the host |
+| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Default `https://127.0.0.1:8443` — correct for a host-run app host (`task dev-app`); the containerized app host must override it (`Incus__Endpoint` in `deploy/.env`) because its loopback is not the host |
 | `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/projects/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
 | `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). Default `azh` |
 | `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |
 | `Incus:ServerFingerprint` | optional SHA-256 pin of the daemon's self-signed server certificate; empty = accept as-is (host-loopback endpoint; the trust anchor is the client certificate) |
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |
-| `Incus:VmCpu` | the provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM — the default profile carries no `limits.*` — froze under a heavy build inside it, reproducibly. Default `6`; override per dev machine (`INCUS_VM_CPU` in `deploy/.env`) |
-| `Incus:VmMemory` | the provisioned VM's memory limit (`limits.memory`, ticket #100). Default `6GiB`; override per dev machine (`INCUS_VM_MEMORY` in `deploy/.env`) |
+| `Incus:VmCpu` | the provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM — the default profile carries no `limits.*` — froze under a heavy build inside it, reproducibly. Default `6`; override per dev machine (`Incus__VmCpu` in `deploy/.env`) |
+| `Incus:VmMemory` | the provisioned VM's memory limit (`limits.memory`, ticket #100). Default `6GiB`; override per dev machine (`Incus__VmMemory` in `deploy/.env`) |
 | `Incus:MaxActiveVms` | the **VM capacity limit** (ticket #106, ADR-0010 amendment): how many **Active VMs** — Running or still starting, counted live from the daemon — may exist at once. A `run_scheduled` claimed beyond the ceiling is **deferred** (never failed): the delivery re-claims every poll until a slot frees; no retry budget, no watchdog time, nothing user-visible. Cancelling a queued Run happens on the Orchestrator's side (`CancelPendingAsync` + the run row cancelled — the stop event cannot be claimed while blocked behind the deferred event on the stream). Default `3`; `0` = unlimited; direct mode is never limited (`Incus__MaxActiveVms` in `deploy/.env`) |
 | `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
 | `Incus:WorkspaceRoot` | the VM-internal root of the per-Run workspace directories (incus mode; default `/var/lib/pi-agent/workspaces`): the agent's workspace lives on the VM's own ext4 — the host run-tree share is virtiofs and breaks MSBuild's mmap (ticket #86, OBS-11) |
-| `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) |
+| `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) — one variable for the publish and the per-VM callback base (`RunWorker__IncusCallbackPort` in `deploy/.env`; the .NET listener stays `:8080`) |
