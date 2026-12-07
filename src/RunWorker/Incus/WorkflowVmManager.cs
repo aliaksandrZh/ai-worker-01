@@ -136,10 +136,12 @@ public sealed class WorkflowVmManager(
     /// <summary>
     /// The VM daemon's configuration, pushed into the VM (ticket #85's image-delivery decision,
     /// owner-approved): the local registry mirror (daemon.json) and the tcp://0.0.0.0:2375
-    /// listener (a systemd drop-in — ADR-0010's VM contract; the current azh-run-base build
-    /// ships neither, so the provisioner repairs the drift instead of requiring a rebuild).
-    /// Idempotent: the files are read back and compared, and only drift is pushed — a docker
-    /// restart (which would stop the workflow's cached containers) happens only then.
+    /// listener (a systemd drop-in — ADR-0010's VM contract). The azh-run-base image bakes
+    /// both (deploy/incus/images/install-azh-run-base.sh), so this is normally a no-op
+    /// compare; the push + docker-restart path remains for drift repair — an older image,
+    /// or a changed bridge IP/mirror target. Idempotent: the files are read back and
+    /// compared, and only drift is pushed — a docker restart (which would stop the
+    /// workflow's cached containers) happens only then.
     /// </summary>
     private async Task EnsureDaemonAsync(string vmName, VmAddresses addresses, CancellationToken ct)
     {

@@ -181,12 +181,12 @@ NAT proxy device:
   the shape a mirror pull of a Docker Hub reference requests); and the provisioning flow
   pushes each VM's daemon config before creating the agent container — `daemon.json` with
   `registry-mirrors`/`insecure-registries` at `http://<bridge-ip>:<registry port>`, plus
-  the tcp-listener systemd drop-in (the current `azh-run-base` build ships neither, so the
-  provisioner repairs the drift; `Incus:RegistryPort` keys the mirror). The files are read
-  back and compared — the config restart (which would stop the VM's cached containers)
-  happens only on drift, and the daemon's return is verified by polling `/_ping` through
-  the proxy (exec surfaces no exit code without a websocket). Baking the config into the
-  image at its next rebuild remains an acceptable later simplification.
+  the tcp-listener systemd drop-in (`Incus:RegistryPort` keys the mirror; the
+  `azh-run-base` image bakes both — `deploy/incus/images/install-azh-run-base.sh` — so the
+  push is drift repair: an older image, or a changed bridge IP/mirror target). The files
+  are read back and compared — the config restart (which would stop the VM's cached
+  containers) happens only on drift, and the daemon's return is verified by polling
+  `/_ping` through the proxy (exec surfaces no exit code without a websocket).
 - The VM name and daemon port live in the run registry (`orch_vm`, keyed by the Workflow
   GUID) — stop, inspect and reconnect survive worker restarts.
 - The transport to the Incus daemon is a **restricted TLS client** (ticket #92): HTTPS to
@@ -232,6 +232,26 @@ container up → callbacks through the bridge publication → terminal event):
 5. `task run-incus` (the layered stack: the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
    stub levers).
+
+### Acceptance: the Testcontainers gate inside the incus mode (ticket #86)
+
+The #77 acceptance, verified live on the dev machine (2026-12-07) and repeatable: an
+`agent-azh-worker` container provisioned by a VM's daemon — the plan the Run Worker
+generates (same image, `DOCKER_HOST=tcp://<vm-ip>:2375`, the run-tree binds) — runs the
+full solution test suite (`dotnet test src/PiAgent.slnx`), and every Postgres-backed
+suite starts its `postgres:17` container **on the VM's daemon** (Testcontainers speaks
+`DOCKER_HOST`). All five test projects pass; a deliberately broken SQL statement in
+`EventQueueStore` fails 67 tests locally before push — the #76 class of regression can
+no longer be handed off unseen.
+
+One posture caveat — building on the bind fails (OBS-11): the VM's virtiofs-backed
+disk devices (the run tree/secrets mounts) do not support `mmap` (`MAP_SHARED` →
+`ENODEV`), and MSBuild's assembly resolution memory-maps DLLs, so `dotnet build/test`
+against the bind-backed `/workspace` fails with `MSB3248 ... "No such device"`. The
+working posture (and what the acceptance ran) is a container-local copy of the tree
+(`cp -a /workspace …` → build/test there); the bind itself stays correct for clone,
+edit, `gh` and `docker compose` (only `mmap` is missing). Revisit when Incus exposes
+virtiofsd's `--allow-mmap` — then the caveat dissolves for MSBuild too.
 
 ## Invariants
 
