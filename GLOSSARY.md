@@ -83,6 +83,35 @@ images into an **Incus VM**'s Docker daemon. `build-agents` pushes to it (repo p
 container create pulls the plain image name transparently.
 _Avoid_: mirror daemon, push cache
 
+### Bootstrap
+
+**Bootstrap**:
+The pipeline that brings the dev machine to a ready-to-run state — checks prerequisites,
+validates `deploy/.env` and `secrets/`, repairs **Drift**, builds the agent and
+control-plane images — and starts nothing: launching the stack stays `task run` /
+`task run-incus`. Idempotent and re-runnable; never interactive (missing values are
+reported, not prompted).
+_Avoid_: local CI, setup wizard, bringup, deploy pipeline, `task up`
+
+**Base image**:
+The shared VM image (`azh-run-base`: Ubuntu 24.04 with a pinned docker-ce and the
+registry mirror baked in) every **Incus VM** boots from. Rebuilt deliberately and rarely
+(`--rebuild-base`), not per run.
+_Avoid_: VM template, golden image (informal), snapshot
+
+**Base image fingerprint**:
+The content fingerprint of the **Base image** — what `Incus__BaseImageFingerprint` in
+deploy/.env pins (readiness checks the fingerprint, never the alias). The **Bootstrap**
+re-syncs the pin from Incus automatically after every rebuild.
+_Avoid_: image alias (as the pin), image hash, image id
+
+**Drift**:
+The divergence between deploy/.env's machine-dependent values and the live environment
+(base image fingerprint, bridge IP). The **Bootstrap** repairs the fingerprint and the
+bridge IP from Incus (the source of truth) and reports everything else as missing or
+wrong without changing it.
+_Avoid_: stale config, desync, env rot
+
 ### Commands
 
 **Command**:
