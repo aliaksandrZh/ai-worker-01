@@ -105,6 +105,19 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_provisioned_vm_plan_carries_the_default_resource_limits()
+    {
+        // ticket #100: an unbounded VM (no limits.* — the default-profile shape) froze under
+        // a full solution build inside it; the provisioned plan pins the resource shape from
+        // the Incus:VmCpu / Incus:VmMemory knobs (configurable per dev machine)
+        await StartRunAsync(runId: 7);
+
+        var plan = Assert.Single(_vm.CreatedPlans);
+        Assert.Equal("6", plan.Config!["limits.cpu"]);
+        Assert.Equal("6GiB", plan.Config!["limits.memory"]);
+    }
+
+    [Fact]
     public async Task Run_settlement_stops_the_vm_and_the_next_run_of_the_workflow_reuses_it()
     {
         await StartRunAsync(runId: 7);
@@ -335,6 +348,26 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null) =>
         new(_vm, _probe, _store, Options.Create(incus ?? new IncusOptions()),
             Options.Create(run ?? new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
+
+    [Fact]
+    public async Task The_vm_resource_limits_honor_explicit_knob_overrides()
+    {
+        // ticket #100: the limits are configuration (Incus:VmCpu / Incus:VmMemory), not
+        // constants — each dev machine pins its own resource shape
+        var manager = Manager(incus: new IncusOptions
+        {
+            BaseImageFingerprint = "base-fingerprint",
+            BridgeIp = "10.154.34.1",
+            VmCpu = 8,
+            VmMemory = "16GiB",
+        });
+
+        await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
+
+        var plan = Assert.Single(_vm.CreatedPlans);
+        Assert.Equal("8", plan.Config!["limits.cpu"]);
+        Assert.Equal("16GiB", plan.Config!["limits.memory"]);
+    }
 
     [Fact]
     public async Task The_registry_backed_port_is_reused_not_reallocated()

@@ -286,8 +286,17 @@ public sealed class WorkflowVmManager(
         return devices;
     }
 
+    /// <summary>The create plan: the pinned base image, the devices, and the VM's resource
+    /// limits from configuration (`Incus:VmCpu` / `Incus:VmMemory`, ticket #100 — an
+    /// unbounded default-profile VM froze under a heavy build inside it). The limits ride
+    /// the create payload only: an existing VM is never re-configured, so a manual
+    /// `incus config set` wins until the VM is destroyed and re-created from the plan.</summary>
     internal VmPlan BuildPlan(string vmName, VmAddresses addresses) =>
-        new(vmName, _incus.BaseImageFingerprint, Devices(addresses));
+        new(vmName, _incus.BaseImageFingerprint, Devices(addresses), new Dictionary<string, string>
+        {
+            ["limits.cpu"] = _incus.VmCpu.ToString(),
+            ["limits.memory"] = _incus.VmMemory,
+        });
 
     /// <summary>The host-side IPv4 of the managed bridge network, from configuration —
     /// `Incus:BridgeIp` (compose's INCUS_BRIDGE_IP), optional `a.b.c.d/plen` prefix spelling
