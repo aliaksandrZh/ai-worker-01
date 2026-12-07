@@ -572,10 +572,25 @@ public sealed class IncusProvisioningClientTests
         var handler = new FakeIncusHandler().Route(_ => SyncEnvelope("{}"));
         var client = Client(handler);
 
-        await client.CreateDirectoryAsync("pi-vm-x", "/etc/systemd/system/docker.service.d", CancellationToken.None);
+        await client.CreateDirectoryAsync("pi-vm-x", "/etc/systemd/system/docker.service.d", null, null, null, CancellationToken.None);
 
         var mkdir = Assert.Single(handler.Requests);
         Assert.Equal("/1.0/instances/pi-vm-x/files?path=%2Fetc%2Fsystemd%2Fsystem%2Fdocker.service.d", mkdir.PathAndQuery);
+        Assert.DoesNotContain(mkdir.Headers, h => h.Key.StartsWith("X-Incus-") && h.Key != "X-Incus-type");
+    }
+
+    [Fact]
+    public async Task CreateDirectory_carries_the_ownership_headers()
+    {
+        var handler = new FakeIncusHandler().Route(_ => SyncEnvelope("{}"));
+        var client = Client(handler);
+
+        await client.CreateDirectoryAsync("pi-vm-x", "/var/lib/pi-agent/workspaces/run-x", 1000, 1000, "0755", CancellationToken.None);
+
+        var mkdir = Assert.Single(handler.Requests);
+        Assert.Equal(["1000"], mkdir.Headers["X-Incus-uid"]);
+        Assert.Equal(["1000"], mkdir.Headers["X-Incus-gid"]);
+        Assert.Equal(["0755"], mkdir.Headers["X-Incus-mode"]);
     }
 
     [Fact]

@@ -79,7 +79,7 @@
   images into the VM image (or a VM-side registry mirror) instead of publishing the host
   registry on the bridge; drop both `ports:` entries from `deploy/compose.incus.yaml`.
 
-## OBS-11: `dotnet build/test` fails on the incus-mode workspace bind — the VM's virtiofs shares have no `mmap` (ticket 86)
+## OBS-11: the VM's virtiofs shares have no `mmap` — MSBuild is worked around by the VM-internal workspace (ticket 86)
 
 - **Where:** the incus-mode VM's disk devices (`WorkflowVmManager.Devices` — the host
   run-tree root and secrets dir mounted into every VM at their existing absolute paths):
@@ -87,17 +87,21 @@
   without `--allow-mmap`; Incus 6.0.7 offers no knob — `io.cache=metadata` is accepted on
   the device but does not unlock mmap, and `virtfsmode` is not an instance device option).
   MSBuild's assembly resolution (`ResolveAssemblyReference`) memory-maps DLLs, so
-  `dotnet build/test` against the bind-backed `/workspace` inside the agent container
-  fails with `MSB3248 ... "No such device"` (ticket 86's acceptance run, observed).
-- **State today:** acceptable — the acceptance proved the full incus-mode test gate works
-  from a container-local copy of the tree (all five test projects green, Testcontainers
-  Postgres starting on the VM's daemon; the failing-suite gate fires locally). The bind
-  itself stays correct for everything that does not mmap: clone, edits, `gh`,
-  `docker compose`. Reads and writes on the bind are unaffected — only `mmap`.
-- **Revisit trigger:** Incus exposing virtiofsd's `--allow-mmap`/mmap-capable cache mode
-  for filesystem disk devices (or the first time a non-MSBuild toolchain needs `mmap` on
-  the bind) — then the container-local-copy caveat dissolves.
-- **Fix sketch:** short term (documented posture): copy the tree (or at least the
-  build outputs) into container-local storage for `dotnet build/test`. Real fix options:
-  an Incus-side mmap knob baked into the provisioner's disk devices, or provisioning the
-  run tree as a VM-internal ext4 volume seeded from the host instead of a virtiofs share.
+  `dotnet build/test` against a bind sourced from the share failed with `MSB3248 ...
+  "No such device"` (ticket 86's acceptance run, observed live).
+- **State today:** fixed for the workspace — the agent's workspace no longer rides the
+  share: it lives on the VM's own ext4 (`Incus:WorkspaceRoot/run-<dir name>`, created
+  through the files API owned by the container user from birth; ADR-0010 amendment).
+  Verified live: the full solution test suite runs green directly on `/workspace` with
+  Testcontainers Postgres starting on the VM's daemon, and the failing-suite gate fires
+  locally on the bind. The share itself stays unchanged and correct for everything that
+  does not mmap: the provisioning plane (input.json, spool, logs, session) and secrets.
+- **Revisit trigger:** the first time a served project's toolchain needs `mmap` on a
+  share-sourced path (e.g. a rust/npm/other tool that maps files under `/session` or any
+  non-workspace mount), or Incus exposing virtiofsd's `--allow-mmap` (then the split
+  could be undone — one option, not a need). Note observed incidentally during the
+  acceptance: an unbounded VM (no limits) froze under a full-suite build; the dev
+  machine's VMs may want explicit `limits.cpu`/`limits.memory`.
+- **Fix sketch:** nothing pending for MSBuild. For a future mmap-needy toolchain: move
+  that toolchain's working set onto VM-internal storage the same way (a second
+  `Incus:WorkspaceRoot`-like knob), or revisit when `--allow-mmap` lands.

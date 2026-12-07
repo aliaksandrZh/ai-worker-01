@@ -147,6 +147,14 @@ public sealed class RunWorkerConsumer(
             // workflow VM's daemon behind its NAT proxy (incus — endpoint from the registry)
             var docker = await provisioners.ForWorkflowAsync(entry.WorkflowId, ct);
 
+            // the workspace bind source: the per-Run tree directory (direct — the host run
+            // tree, whose /workspace RunTree.Ensure created; incus — the VM-internal ext4
+            // directory ensured below, because the host share's virtiofs transport breaks
+            // MSBuild's mmap and every dotnet build on the bind, ticket #86/OBS-11). The
+            // host tree's own workspace dir stays empty in incus mode — provisioning parity
+            // (one RunTree shape) is worth a harmless empty directory.
+            var workspaceSource = $"{bindsHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}";
+
             if (runOptions.ProvisionMode == ProvisionMode.Incus)
             {
                 // the agent talks to ITS OWN daemon (inside the VM — unsecured TCP is
@@ -158,6 +166,9 @@ public sealed class RunWorkerConsumer(
                 // bridge gateway is the VM's view of the host
                 env.RemoveAll(e => e.StartsWith("PI_CALLBACK_BASE_URL="));
                 env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{runOptions.IncusCallbackPort}");
+                // the workspace lives on the VM's own ext4 (ticket #86): created owned by
+                // the container user, keyed by the Run's provisioning name
+                workspaceSource = await vmManager.EnsureWorkspaceAsync(entry.WorkflowId, runDirName, ct);
             }
 
             var plan = new ContainerPlan(
@@ -166,7 +177,7 @@ public sealed class RunWorkerConsumer(
                 Env: [.. env],
                 Binds:
                 [
-                    $"{bindsHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}:/workspace",
+                    $"{workspaceSource}:/workspace",
                     $"{bindsHostRoot}/{sessionDirName}/session:/session",
                     $"{bindsHostRoot}/{runDirName}/logs:/logs",
                     $"{bindsHostRoot}/{runDirName}/spool:/spool",

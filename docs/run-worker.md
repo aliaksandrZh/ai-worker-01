@@ -154,7 +154,15 @@ NAT proxy device:
   `run_stop_requested` alone is *not* terminal: escalation parking stops the Run and the
   workflow continues on `/resume`, where the VM and its Docker cache must survive.
 - Disk devices mount the host run-tree root and secrets directory at their existing
-  absolute paths, so the container binds stay byte-identical.
+  absolute paths, so the Worker's provisioning-plane binds (session, logs, spool,
+  input.json, secrets) stay byte-identical. The **workspace alone** lives on the VM's own
+  ext4: `Incus:WorkspaceRoot/run-<dir name>`, created through the files API owned by the
+  container user from birth (mkdir + chown in one call — exec surfaces no exit code),
+  keyed by the Run's provisioning name like the host tree. The host tree's own
+  `workspace/` directory stays empty in incus mode (RunTree keeps one shape). Why not the
+  share: virtiofs does not support mmap, and MSBuild's assembly resolution memory-maps
+  DLLs — every `dotnet build/test` on a share-sourced bind failed in the acceptance run
+  (ticket #86, OBS-11).
 - Incus's VM proxy semantics shape the endpoint: VM proxies are NAT-mode only, a NAT
   proxy's connect target must be one of the instance's static IPv4 addresses, and
   host-loopback traffic is never forwarded — so the VM carries a nic pinning its static
@@ -238,21 +246,22 @@ container up → callbacks through the bridge publication → terminal event):
 
 The #77 acceptance, verified live on the dev machine (2026-12-07) and repeatable: an
 `agent-azh-worker` container provisioned by a VM's daemon — the plan the Run Worker
-generates (same image, `DOCKER_HOST=tcp://<vm-ip>:2375`, the run-tree binds) — runs the
-full solution test suite (`dotnet test src/PiAgent.slnx`), and every Postgres-backed
-suite starts its `postgres:17` container **on the VM's daemon** (Testcontainers speaks
-`DOCKER_HOST`). All five test projects pass; a deliberately broken SQL statement in
-`EventQueueStore` fails 67 tests locally before push — the #76 class of regression can
-no longer be handed off unseen.
+generates (same image, `DOCKER_HOST=tcp://<vm-ip>:2375`, workspace bound from the VM's
+own ext4 via `Incus:WorkspaceRoot`, the rest of the run tree on the host share) — runs
+the full solution test suite (`dotnet test src/PiAgent.slnx`) **directly on
+`/workspace`**, and every Postgres-backed suite starts its `postgres:17` container **on
+the VM's daemon** (Testcontainers speaks `DOCKER_HOST`). All five test projects pass;
+a deliberately broken SQL statement in `EventQueueStore` fails 67 tests locally before
+push — the #76 class of regression can no longer be handed off unseen.
 
-One posture caveat — building on the bind fails (OBS-11): the VM's virtiofs-backed
-disk devices (the run tree/secrets mounts) do not support `mmap` (`MAP_SHARED` →
-`ENODEV`), and MSBuild's assembly resolution memory-maps DLLs, so `dotnet build/test`
-against the bind-backed `/workspace` fails with `MSB3248 ... "No such device"`. The
-working posture (and what the acceptance ran) is a container-local copy of the tree
-(`cp -a /workspace …` → build/test there); the bind itself stays correct for clone,
-edit, `gh` and `docker compose` (only `mmap` is missing). Revisit when Incus exposes
-virtiofsd's `--allow-mmap` — then the caveat dissolves for MSBuild too.
+The workspace posture is load-bearing: the first acceptance attempt bound `/workspace`
+from the host run-tree share and `dotnet build` died with `MSB3248 ... "No such device"`
+— the VM's virtiofs disk devices do not support `mmap` (`MAP_SHARED` → `ENODEV`; no
+Incus 6.0.7 knob), and MSBuild memory-maps DLLs. The fix is the VM-internal workspace
+above, verified live: ownership-by-creation through the files API's `X-Incus-uid/gid/mode`
+headers (one call, no exec), mmap green on the ext4 bind, suite green on `/workspace`.
+The share remains correct for everything that does not mmap (clone plumbing, edits,
+`gh`, `docker compose`); see OBS-11 for what still rides it.
 
 ## Invariants
 
@@ -289,4 +298,5 @@ virtiofsd's `--allow-mmap` — then the caveat dissolves for MSBuild too.
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
+| `Incus:WorkspaceRoot` | the VM-internal root of the per-Run workspace directories (incus mode; default `/var/lib/pi-agent/workspaces`): the agent's workspace lives on the VM's own ext4 — the host run-tree share is virtiofs and breaks MSBuild's mmap (ticket #86, OBS-11) |
 | `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) |

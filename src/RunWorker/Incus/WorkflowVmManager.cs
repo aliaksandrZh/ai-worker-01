@@ -30,6 +30,14 @@ public interface IWorkflowVmManager
     /// (the agent container's DOCKER_HOST) and the bridge gateway (the callback base). Resolves
     /// the registry row — call it only after EnsureRunningAsync has provisioned the VM.</summary>
     Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct);
+    /// <summary>Ensures the Run's VM-internal workspace directory exists (incus mode) and
+    /// returns the VM-internal path the container's /workspace binds from. The workspace
+    /// lives on the VM's own ext4 — keyed by the Run's provisioning name — never on the
+    /// host run-tree share, whose virtiofs transport does not support mmap and breaks
+    /// MSBuild's assembly resolution (ticket #86, OBS-11). Created owned by the container
+    /// user from birth (the files API carries the ownership), so no exec/chown is needed.
+    /// Call it only after <see cref="EnsureRunningAsync"/> has provisioned the VM.</summary>
+    Task<string> EnsureWorkspaceAsync(Guid workflowId, string runDirName, CancellationToken ct);
     /// <summary>Stops the workflow's VM — the Run-settled posture (idempotent: a VM the
     /// registry does not know is left alone; an already-stopped one stays stopped).</summary>
     Task StopAsync(Guid workflowId, CancellationToken ct);
@@ -49,6 +57,8 @@ public sealed class NullWorkflowVmManager : IWorkflowVmManager
     public Task EnsureRunningAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
         throw new InvalidOperationException("direct mode resolves no VM endpoints");
+    public Task<string> EnsureWorkspaceAsync(Guid workflowId, string runDirName, CancellationToken ct) =>
+        throw new InvalidOperationException("direct mode provisions no VM workspaces");
     public Task StopAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task DestroyAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
     public Task ReapOrphansAsync(CancellationToken ct) => Task.CompletedTask;
@@ -124,6 +134,23 @@ public sealed class WorkflowVmManager(
         logger.LogInformation("workflow {workflow}: VM {vm} running, daemon on tcp://{bridge}:{port}", workflowId, vmName, addresses.BridgeIp, addresses.Port);
     }
 
+    /// <summary>The Run's workspace directory on the VM's own ext4 (incus mode): created
+    /// through the files API owned by the container user from birth (mkdir + chown in one
+    /// call — exec surfaces no exit code, so ownership-by-creation is the reliable shape),
+    /// keyed by the Run's provisioning name like the host run tree. Idempotent: existing is
+    /// success — a retried Run converges; per-Run leftovers die with the Workflow's VM.</summary>
+    public async Task<string> EnsureWorkspaceAsync(Guid workflowId, string runDirName, CancellationToken ct)
+    {
+        var vmName = WorkflowVm.Name(workflowId);
+        var root = _incus.WorkspaceRoot.TrimEnd('/');
+        var dir = $"{root}/{runDirName}";
+        var uid = checked((int)runOptions.Value.ContainerUserId);
+        await vm.CreateDirectoryAsync(vmName, root, uid, uid, "0755", ct);
+        await vm.CreateDirectoryAsync(vmName, dir, uid, uid, "0755", ct);
+        logger.LogInformation("workflow {workflow}: VM workspace {dir} ensured (uid {uid})", workflowId, dir, uid);
+        return dir;
+    }
+
     public async Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct)
     {
         var registered = await registryStore.GetVmAsync(workflowId, ct)
@@ -154,7 +181,7 @@ public sealed class WorkflowVmManager(
         }
         if (await vm.ReadFileAsync(vmName, DaemonDropInPath, ct) != DaemonDropIn)
         {
-            await vm.CreateDirectoryAsync(vmName, DaemonDropInDir, ct);
+            await vm.CreateDirectoryAsync(vmName, DaemonDropInDir, null, null, null, ct);
             await vm.PushFileAsync(vmName, DaemonDropInPath, DaemonDropIn, ct);
             drift = true;
         }
@@ -238,11 +265,13 @@ public sealed class WorkflowVmManager(
     }
 
     /// <summary>The VM's devices (ADR-0010): the host run-tree root and secrets directory as
-    /// disk devices at their existing absolute paths (bind semantics stay byte-identical —
-    /// the VM's daemon resolves the same bind sources), a nic pinning the VM's static IPv4
-    /// on the bridge, and the NAT proxy device publishing the VM's Docker daemon on the
-    /// allocated `tcp:{bridge}:{port}` (Incus VM proxies are NAT-only; the connect target
-    /// must be the instance's static IPv4, and host-loopback is never forwarded).</summary>
+    /// disk devices at their existing absolute paths (the Worker's provisioning plane —
+    /// session/logs/spool/input.json/secrets — resolves byte-identically; the workspace
+    /// alone moved onto the VM's ext4, see EnsureWorkspaceAsync), a nic pinning the VM's
+    /// static IPv4 on the bridge, and the NAT proxy device publishing the VM's Docker
+    /// daemon on the allocated `tcp:{bridge}:{port}` (Incus VM proxies are NAT-only; the
+    /// connect target must be the instance's static IPv4, and host-loopback is never
+    /// forwarded).</summary>
     internal IReadOnlyList<VmDevice> Devices(VmAddresses addresses)
     {
         var (bridgeIp, vmIp, port) = addresses;

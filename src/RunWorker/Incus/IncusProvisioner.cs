@@ -73,6 +73,15 @@ public sealed class IncusOptions
     /// mirror points at `http://<bridge-gateway>:<port>` — an insecure HTTP registry on the
     /// host side of the bridge, reachable from the VMs and their agent containers.</summary>
     public int RegistryPort { get; set; } = 5000;
+
+    /// <summary>The VM-internal root of the per-Run workspace directories (incus mode): the
+    /// agent's workspace clone lives on the VM's own ext4, NOT on the host run-tree share —
+    /// that share is virtiofs, whose transport does not support mmap (`MAP_SHARED` →
+    /// `ENODEV`), and MSBuild's assembly resolution memory-maps DLLs, so `dotnet
+    /// build/test` on a bind sourced from the share fails (ticket #86, OBS-11). The
+    /// container's /workspace binds from here; only the VM's daemon resolves it, so the
+    /// path never needs to exist on the host.</summary>
+    public string WorkspaceRoot { get; set; } = "/var/lib/pi-agent/workspaces";
 }
 
 /// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
@@ -149,8 +158,11 @@ public interface IVmProvisioner
     /// <summary>`incus file pull`: the file's text content, null when absent (404); throws on outage.
     /// The daemon-config ensure compares this against the desired content to stay idempotent.</summary>
     Task<string?> ReadFileAsync(string vm, string path, CancellationToken cancellationToken);
-    /// <summary>Creates a directory in the VM (the files API's directory POST); existing is success.</summary>
-    Task CreateDirectoryAsync(string vm, string path, CancellationToken cancellationToken);
+    /// <summary>Creates a directory in the VM (the files API's directory POST); existing is success.
+    /// uid/gid/mode are carried by the POST's X-Incus headers — the workspace ensure creates
+    /// the Run's directory owned by the container user from birth, so no exec/chown (whose
+    /// exit code the daemon does not report) is ever needed.</summary>
+    Task CreateDirectoryAsync(string vm, string path, int? uid, int? gid, string? mode, CancellationToken cancellationToken);
     /// <summary>Runs one command inside the VM (the exec API, non-interactive, no websocket) and
     /// waits for the operation. The daemon reports no exit code without a websocket (metadata
     /// `return` is always -1 — observed), so the caller verifies the command's EFFECT (e.g.
@@ -456,7 +468,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
             return body;
         });
 
-    public Task CreateDirectoryAsync(string vm, string path, CancellationToken cancellationToken) =>
+    public Task CreateDirectoryAsync(string vm, string path, int? uid, int? gid, string? mode, CancellationToken cancellationToken) =>
         WaitForVmAgentAsync(vm, cancellationToken, async () =>
         {
             using var request = new HttpRequestMessage(HttpMethod.Post,
@@ -465,6 +477,12 @@ public sealed class IncusProvisioningClient : IVmProvisioner
                 Content = new ByteArrayContent([]),
             };
             request.Headers.TryAddWithoutValidation("X-Incus-type", "directory");
+            if (uid is { } u)
+                request.Headers.TryAddWithoutValidation("X-Incus-uid", u.ToString());
+            if (gid is { } g)
+                request.Headers.TryAddWithoutValidation("X-Incus-gid", g.ToString());
+            if (mode is { } m)
+                request.Headers.TryAddWithoutValidation("X-Incus-mode", m);
             using var response = await Http.SendAsync(request, cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)

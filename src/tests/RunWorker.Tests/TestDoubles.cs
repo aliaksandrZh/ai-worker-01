@@ -96,7 +96,7 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     public readonly List<string> DeleteCalls = [];
     public readonly List<(string Vm, string DeviceName)> AttachCalls = [];
     public readonly List<(string Vm, string Path, string Content)> PushCalls = [];
-    public readonly List<(string Vm, string Path)> MkdirCalls = [];
+    public readonly List<(string Vm, string Path, int? Uid, int? Gid, string? Mode)> MkdirCalls = [];
     public readonly List<(string Vm, IReadOnlyList<string> Command)> ExecCalls = [];
 
     /// <summary>The files the VM's filesystem holds (path → content), seeded per test; a
@@ -170,9 +170,9 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     public Task<string?> ReadFileAsync(string vmName, string path, CancellationToken cancellationToken) =>
         Task.FromResult<string?>(Files.TryGetValue(path, out var content) ? content : null);
 
-    public Task CreateDirectoryAsync(string vmName, string path, CancellationToken cancellationToken)
+    public Task CreateDirectoryAsync(string vmName, string path, int? uid, int? gid, string? mode, CancellationToken cancellationToken)
     {
-        MkdirCalls.Add((vmName, path));
+        MkdirCalls.Add((vmName, path, uid, gid, mode));
         return Task.CompletedTask;
     }
 
@@ -217,6 +217,7 @@ public sealed class FakeVmProvisioner : IVmProvisioner
 public sealed class RecordingVmManager : IWorkflowVmManager
 {
     public readonly List<Guid> EnsureCalls = [];
+    public readonly List<(Guid WorkflowId, string RunDirName)> WorkspaceCalls = [];
     public readonly List<Guid> StopCalls = [];
     public readonly List<Guid> DestroyCalls = [];
     public int ReapCalls;
@@ -232,6 +233,12 @@ public sealed class RecordingVmManager : IWorkflowVmManager
 
     public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
         Endpoint is { } endpoint ? Task.FromResult(endpoint) : throw new IncusProvisioningException("no VM in the run registry");
+
+    public Task<string> EnsureWorkspaceAsync(Guid workflowId, string runDirName, CancellationToken ct)
+    {
+        WorkspaceCalls.Add((workflowId, runDirName));
+        return Task.FromResult($"/var/lib/pi-agent/workspaces/{runDirName}");
+    }
 
     public Task StopAsync(Guid workflowId, CancellationToken ct)
     {

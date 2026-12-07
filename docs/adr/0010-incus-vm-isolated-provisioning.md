@@ -17,6 +17,18 @@ docker-inspect watchdog of ADR-0003): only the daemon endpoint differs — a per
 `incus proxy device` on `127.0.0.1:<port>`, with the VM name and port stored in the run
 registry. The agent container receives `DOCKER_HOST` pointing at its VM's daemon;
 unsecured TCP is acceptable there because the VM's single tenant is that agent itself.
+**Amendment (ticket #86, live-verified 2026-12-07): the agent's workspace is VM-internal.**
+The run tree and secrets enter the VM through Incus disk devices at the *same absolute paths*
+(below — unchanged for session/logs/spool/input.json/secrets), but the agent's workspace
+clone no longer rides that share: the share is virtiofs, whose transport does not support
+mmap (`MAP_SHARED` → `ENODEV`), and MSBuild's assembly resolution memory-maps DLLs — every
+`dotnet build/test` on a bind sourced from the share failed in the acceptance run. The
+workspace now lives on the VM's own ext4 (`Incus:WorkspaceRoot/run-<run guid>`, created by
+the files API owned by the container user from birth — one call, no exec/chown), and only
+the workspace bind diverges from the direct-mode plan. Verified live: the full solution
+test suite runs green directly on `/workspace` with Testcontainers Postgres on the VM's
+daemon. Original text (the share still serves everything but the workspace):
+
 Run tree and secrets enter the VM through Incus disk devices at the *same absolute paths*
 as today (`STORAGE_HOST_ROOT`, `SECRETS_HOST_DIR`), so `HostConfig.Binds` and
 `ContainerPlan` stay byte-identical. The app host's single HTTP surface (ADR-0003,
