@@ -51,6 +51,10 @@ public sealed class RunWorkerConsumer(
     private async Task StartRunAsync(RunScheduled scheduled, long causationId, CancellationToken ct)
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
+        // the Workflow id is guarded here, before any failure path can use it: a failure
+        // (fail-closed validation, provisioning) appends RunFailed and stops the workflow's
+        // VM — a redelivery must not turn the same malformed event into duplicate RunFaileds
+        var workflowId = scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId");
         var runOptions = options.Value;
         // the provisioning key (ADR-0009): one derivation in RunTree — the Run GUID when the
         // input carries one, the numeric run id for legacy rows. The tree dir, the binds,
@@ -69,19 +73,19 @@ public sealed class RunWorkerConsumer(
             var invalid = ProfileSecretName.Validate(name);
             if (invalid is not null)
             {
-                await FailProvisioningAsync(scheduled, causationId, $"invalid secret reference: {invalid}", ct);
+                await FailProvisioningAsync(scheduled, workflowId, runId, causationId, $"invalid secret reference: {invalid}", ct);
                 return;
             }
             var managed = Path.Combine(runOptions.SecretsDir, name);
             if (runOptions.SecretsDir.Length > 0 && !File.Exists(managed))
             {
-                await FailProvisioningAsync(scheduled, causationId,
+                await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
                     $"secret_missing: profile secret '{name}' has no host-managed file under {runOptions.SecretsDir}", ct);
                 return;
             }
             if (runOptions.SecretsDir.Length > 0 && new FileInfo(managed).Length == 0)
             {
-                await FailProvisioningAsync(scheduled, causationId,
+                await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
                     $"secret_missing: profile secret '{name}' exists but is empty; supply the host-managed secret value", ct);
                 return;
             }
@@ -90,7 +94,7 @@ public sealed class RunWorkerConsumer(
 
         var token = Guid.NewGuid().ToString("N");
         var containerName = $"pi-session-{runKey}";
-        var entry = new RunEntry(runId, scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId"), scheduled.Input,
+        var entry = new RunEntry(runId, workflowId, scheduled.Input,
             containerName, token, DateTime.UtcNow);
 
         // entry env from the run input pointers (docs/run-worker.md "Run input (pointers v2)"):
@@ -204,7 +208,7 @@ public sealed class RunWorkerConsumer(
                 logger.LogWarning(
                     "run {run} container {container}: profile image {image} missing — failing quietly (command {command}, input {@input})",
                     scheduled.RunId, containerName, plan.Image, scheduled.Input.Command, scheduled.Input);
-                await FailProvisioningAsync(scheduled, causationId,
+                await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
                     $"image missing for profile {scheduled.Input.Profile}: {plan.Image}", ct);
                 return;
             }
@@ -243,29 +247,29 @@ public sealed class RunWorkerConsumer(
             // Orchestrator can retry the Run and eventually park the Workflow, so the VM
             // must not idle through the park (ticket #98) — best-effort, the next Run
             // (or a redelivery) starts it back
-            await StopVmQuietlyAsync(scheduled.WorkflowId!.Value, scheduled.RunId!.Value, ct);
+            await StopVmQuietlyAsync(workflowId, runId, ct);
         }
     }
 
     /// <summary>Fail-closed provisioning: the Run fails before the container exists, with the cause.</summary>
-    private async Task FailProvisioningAsync(RunScheduled scheduled, long causationId, string cause, CancellationToken ct)
+    private async Task FailProvisioningAsync(RunScheduled scheduled, Guid workflowId, long runId, long causationId, string cause, CancellationToken ct)
     {
         await log.AppendAsync(new RunFailed
         {
-            RunId = scheduled.RunId,
-            WorkflowId = scheduled.WorkflowId,
+            RunId = runId,
+            WorkflowId = workflowId,
             Owner = scheduled.Input.Owner,
             Repo = scheduled.Input.Repo,
             ItemNumber = scheduled.Input.ItemNumber,
             Cause = cause,
             CausationId = causationId,
         }, ct);
-        logger.LogInformation("run {run} not provisioned: {cause}", scheduled.RunId, cause);
+        logger.LogInformation("run {run} not provisioned: {cause}", runId, cause);
         // the Workflow may already carry a VM from an earlier Run (secret validation runs
         // before EnsureRunningAsync, so nothing was started here): a parked Run must not
         // leave it idling (ticket #98) — best-effort and registry-guarded, so a fresh
         // Workflow with no VM is untouched
-        await StopVmQuietlyAsync(scheduled.WorkflowId!.Value, scheduled.RunId!.Value, ct);
+        await StopVmQuietlyAsync(workflowId, runId, ct);
     }
 
     private async Task StopRunAsync(RunStopRequested stop, long causationId, CancellationToken ct)
