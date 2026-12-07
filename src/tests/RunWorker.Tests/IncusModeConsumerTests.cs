@@ -94,10 +94,22 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         // the callbacks flow through the bridge publication: the app host's HTTP surface
         // published on the bridge interface (the VM's view of the host is the gateway)
         Assert.Contains("PI_CALLBACK_BASE_URL=http://10.154.34.1:8080", plan.Env);
-        // the container plan itself is unchanged: same image reference, same binds, same name
+        // the container plan: same image reference, same name, same binds except the
+        // workspace — it binds the VM-internal ext4 directory (ticket #86), not the host
+        // run-tree share (virtiofs breaks MSBuild's mmap)
         Assert.Equal("agent-stub:latest", plan.Image);
         Assert.Equal("pi-session-7", plan.Name);
-        Assert.Contains($"{_workspace}/run-7/workspace:/workspace", plan.Binds);
+        Assert.Contains("/var/lib/pi-agent/workspaces/run-7:/workspace", plan.Binds);
+        Assert.DoesNotContain(plan.Binds, b => b.EndsWith("workspace:/workspace") && b.StartsWith(_workspace));
+        // the other run-tree binds stay on the host share (the Worker's provisioning plane)
+        Assert.Contains($"{_workspace}/run-7/logs:/logs", plan.Binds);
+        Assert.Contains($"{_workspace}/run-7/spool:/spool", plan.Binds);
+        Assert.Contains($"{_workspace}/run-7/input.json:/run/input.json:ro", plan.Binds);
+        // the VM workspace directory was created owned by the container user from birth
+        Assert.Contains(_vm.MkdirCalls, c => c.Path == "/var/lib/pi-agent/workspaces"
+            && c.Uid == 1000 && c.Gid == 1000 && c.Mode == "0755");
+        Assert.Contains(_vm.MkdirCalls, c => c.Path == "/var/lib/pi-agent/workspaces/run-7"
+            && c.Uid == 1000 && c.Gid == 1000 && c.Mode == "0755");
         // the run reached run_processing: the VM came up and the container started
         Assert.Contains((await _fx.AppendedAsync()).OfType<RunProcessing>(), _ => _.RunId == 7);
     }

@@ -154,7 +154,15 @@ NAT proxy device:
   `run_stop_requested` alone is *not* terminal: escalation parking stops the Run and the
   workflow continues on `/resume`, where the VM and its Docker cache must survive.
 - Disk devices mount the host run-tree root and secrets directory at their existing
-  absolute paths, so the container binds stay byte-identical.
+  absolute paths, so the Worker's provisioning-plane binds (session, logs, spool,
+  input.json, secrets) stay byte-identical. The **workspace alone** lives on the VM's own
+  ext4: `Incus:WorkspaceRoot/run-<dir name>`, created through the files API owned by the
+  container user from birth (mkdir + chown in one call — exec surfaces no exit code),
+  keyed by the Run's provisioning name like the host tree. The host tree's own
+  `workspace/` directory stays empty in incus mode (RunTree keeps one shape). Why not the
+  share: virtiofs does not support mmap, and MSBuild's assembly resolution memory-maps
+  DLLs — every `dotnet build/test` on a share-sourced bind failed in the acceptance run
+  (ticket #86, OBS-11).
 - Incus's VM proxy semantics shape the endpoint: VM proxies are NAT-mode only, a NAT
   proxy's connect target must be one of the instance's static IPv4 addresses, and
   host-loopback traffic is never forwarded — so the VM carries a nic pinning its static
@@ -181,12 +189,12 @@ NAT proxy device:
   the shape a mirror pull of a Docker Hub reference requests); and the provisioning flow
   pushes each VM's daemon config before creating the agent container — `daemon.json` with
   `registry-mirrors`/`insecure-registries` at `http://<bridge-ip>:<registry port>`, plus
-  the tcp-listener systemd drop-in (the current `azh-run-base` build ships neither, so the
-  provisioner repairs the drift; `Incus:RegistryPort` keys the mirror). The files are read
-  back and compared — the config restart (which would stop the VM's cached containers)
-  happens only on drift, and the daemon's return is verified by polling `/_ping` through
-  the proxy (exec surfaces no exit code without a websocket). Baking the config into the
-  image at its next rebuild remains an acceptable later simplification.
+  the tcp-listener systemd drop-in (`Incus:RegistryPort` keys the mirror; the
+  `azh-run-base` image bakes both — `deploy/incus/images/install-azh-run-base.sh` — so the
+  push is drift repair: an older image, or a changed bridge IP/mirror target). The files
+  are read back and compared — the config restart (which would stop the VM's cached
+  containers) happens only on drift, and the daemon's return is verified by polling
+  `/_ping` through the proxy (exec surfaces no exit code without a websocket).
 - The VM name and daemon port live in the run registry (`orch_vm`, keyed by the Workflow
   GUID) — stop, inspect and reconnect survive worker restarts.
 - The transport to the Incus daemon is a **restricted TLS client** (ticket #92): HTTPS to
@@ -206,10 +214,11 @@ NAT proxy device:
 The stub-Run demo — a stub-profile Run in incus mode completes end-to-end (VM up → agent
 container up → callbacks through the bridge publication → terminal event):
 
-1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
-   TCP listener and the registry mirror are repaired by provisioning, so no special baking
-   is needed) — `task incus-base-image` — then pin its fingerprint:
-   `Incus:BaseImageFingerprint`.
+1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled, version-pinned
+   docker-ce; the daemon's TCP listener and the registry mirror are baked —
+   `deploy/incus/images/install-azh-run-base.sh` — and provisioning still repairs drift,
+   e.g. an older image or a changed bridge IP) — `task incus-base-image` — then pin its
+   fingerprint: `Incus:BaseImageFingerprint`.
 2. The hardened transport (ticket #92): `task incus-setup-azh (deploy/incus/projects/setup-azh-project.sh)` — creates
    the `azh` project (a pure instance sandbox: every `features.*` off, so the project
    shares the base image, the profiles and the bridge network from the default project),
@@ -232,6 +241,27 @@ container up → callbacks through the bridge publication → terminal event):
 5. `task run-incus` (the layered stack: the bridge-only publications and
    the transport's knobs), then drive a stub Run through the loop (`@bot /start` or the
    stub levers).
+
+### Acceptance: the Testcontainers gate inside the incus mode (ticket #86)
+
+The #77 acceptance, verified live on the dev machine (2026-12-07) and repeatable: an
+`agent-azh-worker` container provisioned by a VM's daemon — the plan the Run Worker
+generates (same image, `DOCKER_HOST=tcp://<vm-ip>:2375`, workspace bound from the VM's
+own ext4 via `Incus:WorkspaceRoot`, the rest of the run tree on the host share) — runs
+the full solution test suite (`dotnet test src/PiAgent.slnx`) **directly on
+`/workspace`**, and every Postgres-backed suite starts its `postgres:17` container **on
+the VM's daemon** (Testcontainers speaks `DOCKER_HOST`). All five test projects pass;
+a deliberately broken SQL statement in `EventQueueStore` fails 67 tests locally before
+push — the #76 class of regression can no longer be handed off unseen.
+
+The workspace posture is load-bearing: the first acceptance attempt bound `/workspace`
+from the host run-tree share and `dotnet build` died with `MSB3248 ... "No such device"`
+— the VM's virtiofs disk devices do not support `mmap` (`MAP_SHARED` → `ENODEV`; no
+Incus 6.0.7 knob), and MSBuild memory-maps DLLs. The fix is the VM-internal workspace
+above, verified live: ownership-by-creation through the files API's `X-Incus-uid/gid/mode`
+headers (one call, no exec), mmap green on the ext4 bind, suite green on `/workspace`.
+The share remains correct for everything that does not mmap (clone plumbing, edits,
+`gh`, `docker compose`); see OBS-11 for what still rides it.
 
 ## Invariants
 
@@ -268,4 +298,5 @@ container up → callbacks through the bridge publication → terminal event):
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
+| `Incus:WorkspaceRoot` | the VM-internal root of the per-Run workspace directories (incus mode; default `/var/lib/pi-agent/workspaces`): the agent's workspace lives on the VM's own ext4 — the host run-tree share is virtiofs and breaks MSBuild's mmap (ticket #86, OBS-11) |
 | `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) |

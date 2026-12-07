@@ -30,7 +30,9 @@ internal static class IncusResponses
 
 /// <summary>A request snapshot: HttpClient disposes request content after sending, so the
 /// body is captured eagerly, inside the handler.</summary>
-internal sealed record RecordedRequest(HttpMethod Method, string PathAndQuery, string Body, Uri? RequestUri);
+internal sealed record RecordedRequest(
+    HttpMethod Method, string PathAndQuery, string Body, Uri? RequestUri,
+    IReadOnlyDictionary<string, IEnumerable<string>> Headers);
 
 /// <summary>A fake Incus daemon: requests are routed through predicates in registration
 /// order; an unrouted request fails the test loudly instead of faking a response.</summary>
@@ -51,7 +53,8 @@ internal sealed class FakeIncusHandler : HttpMessageHandler
             request.Method,
             request.RequestUri!.PathAndQuery,
             request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken),
-            request.RequestUri));
+            request.RequestUri,
+            request.Headers.ToDictionary(h => h.Key, h => h.Value)));
         var response = _routes.Select(route => route(request)).FirstOrDefault(matched => matched is not null);
         if (response is null)
             throw new InvalidOperationException($"unrouted request: {request.Method} {request.RequestUri}");
