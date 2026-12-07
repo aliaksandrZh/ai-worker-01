@@ -54,9 +54,14 @@ public interface IWorkflowVmManager
     Task<int> ActiveVmsAsync(CancellationToken ct);
 }
 
-/// <summary>The instance states one VM passes through that hold a slot of the VM capacity
-/// limit: Running, plus the transitional states of a VM being started (Observed Incus
-/// 6.x statuses). Stopped, Error and gone hold no slot.</summary>
+/// <summary>The instance states that hold a slot of the VM capacity limit (ticket #106).
+/// Running is the normal active state; the transitional start states (Starting/Started/
+/// Restoring) hold a slot so two sequential claims cannot both pass the ceiling while a
+/// VM boots. Frozen holds one too — a suspended VM's memory stays allocated, exactly the
+/// resource the limit guards — and Stopped, Error and gone hold none. The set is
+/// deliberately broader than the spec's "Running or starting": every extra state errs
+/// safe (an over-counted slot only delays a Run, an under-counted one freezes the
+/// machine — the failure the limit exists to prevent).</summary>
 internal static class ActiveVmStates
 {
     public static bool IsActive(string state) =>

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
@@ -93,6 +95,66 @@ public sealed class DeliverySemanticsTests : IAsyncLifetime
         var replayed = await _store.ReplayDeadLetterAsync(dead[0].Id, CancellationToken.None);
         Assert.True(replayed);
         Assert.Equal(1, await _fx.PendingCountAsync());
+    }
+
+    [Fact]
+    public async Task The_runner_maps_DeferredDeliveryException_to_a_defer_with_no_attempt_cost()
+    {
+        // the runner mapping (ADR-0010 amendment #106): the handler declines "not yet" —
+        // the runner releases the event unprocessed, restores the claim's attempt, and the
+        // event re-claims fresh. This is the loop-level seam the store test cannot cover:
+        // the catch order and the DeferAsync call live in the runner.
+        var id = await _store.AppendAsync(
+            new CommentChanged { Owner = "o", Repo = "r", ItemNumber = 1, CommentId = 10, Author = "a", Body = "b", Deleted = false }, CancellationToken.None);
+        var consumer = new DeferringConsumer();
+        var options = Options.Create(new EventLogOptions { PollIntervalSeconds = 1 });
+        var runner = new EventConsumerRunner<DeferringConsumer>(
+            consumer, _store, options, NullLogger<EventConsumerRunner<DeferringConsumer>>.Instance);
+        using var cts = new CancellationTokenSource();
+
+        await runner.StartAsync(cts.Token);
+        try
+        {
+            // the loop claims (attempts 1), the handler defers, the runner releases — the
+            // delivery row settles at attempts 0 with a not_before a minute out
+            var deferred = false;
+            for (var i = 0; i < 50 && !deferred; i++)
+            {
+                deferred = consumer.Seen.Count > 0 && await DeliveryAttemptsAsync(id) == 0;
+                if (!deferred) await Task.Delay(100, cts.Token);
+            }
+            Assert.True(deferred, "the runner never deferred the event");
+            Assert.Single(consumer.Seen);
+        }
+        finally
+        {
+            await runner.StopAsync(cts.Token);
+        }
+
+        // the deferred event is live and attempts-untouched: the next claim is attempt 1
+        await _fx.ExpireDefersAsync();
+        var reclaimed = await _store.ClaimAsync(["CommentChanged"], 10, TimeSpan.FromSeconds(1), CancellationToken.None);
+        Assert.Single(reclaimed);
+        Assert.Equal(1, reclaimed[0].Attempt);
+    }
+
+    private async Task<int> DeliveryAttemptsAsync(long id)
+    {
+        await using var cmd = _fx.DataSource.CreateCommand(
+            "SELECT attempts FROM events WHERE id = @id");
+        cmd.Parameters.AddWithValue("id", id);
+        return (int)(await cmd.ExecuteScalarAsync(CancellationToken.None))!;
+    }
+
+    private sealed class DeferringConsumer : EventConsumer<CommentChanged>
+    {
+        public List<int> Seen { get; } = [];
+
+        protected override Task HandleAsync(CommentChanged evt, int attempt, long causationId, CancellationToken ct)
+        {
+            Seen.Add(attempt);
+            throw new DeferredDeliveryException();
+        }
     }
 
     [Fact]
