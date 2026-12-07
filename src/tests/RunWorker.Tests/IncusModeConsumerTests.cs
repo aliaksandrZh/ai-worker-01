@@ -185,5 +185,10 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
 
         var failed = Assert.Single((await _fx.AppendedAsync()).OfType<RunFailed>());
         Assert.Contains("connection refused", failed.Cause);
+        // the VM was ensured running before the container create failed — the Run's failure
+        // parks it only after provisioning retries, so the VM goes idle here (ticket #98)
+        Assert.Equal("Stopped", _vm.StateOf($"pi-vm-{Workflow:N}"));
+        Assert.NotNull(await _store.GetVmAsync(Workflow)); // the registry row survives /resume
+        Assert.Empty(_vm.DeleteCalls);
     }
 }

@@ -12,7 +12,7 @@ Consumed:
 | Event | Meaning |
 |---|---|
 | `run_scheduled` | ensure the workflow's VM (incus mode), provision the workspace/session/container and start the agent |
-| `run_stop_requested` | stop the running container (the Orchestrator's stop paths: issue closure, `/stop`, and escalation parking — only the first two are workflow-terminal) |
+| `run_stop_requested` | stop the running container and idle-stop the workflow's VM (the Orchestrator's stop paths: issue closure, `/stop`, and escalation parking — only the first two are workflow-terminal) |
 | `agent_callback` | progress, tool and terminal callbacks from the Bridge |
 | `workflow_vm_release_requested` | destroy the released workflow's VM when no run is in flight (the Orchestrator's terminal VM beat — the idle close/cancel case; a release with an in-flight run defers to the stop request right ahead of it on the stream) |
 
@@ -152,7 +152,8 @@ NAT proxy device:
   when the Workflow closes or is cancelled. The destroy beat is the Orchestrator's
   `workflow_vm_release_requested` (emitted after the in-flight run's stop request) — a
   `run_stop_requested` alone is *not* terminal: escalation parking stops the Run and the
-  workflow continues on `/resume`, where the VM and its Docker cache must survive.
+  workflow continues on `/resume` — the park stops the VM too (a park is a settle of the
+  Run, ticket #98), the same VM starts back on `/resume` with its Docker cache intact.
 - Disk devices mount the host run-tree root and secrets directory at their existing
   absolute paths, so the Worker's provisioning-plane binds (session, logs, spool,
   input.json, secrets) stay byte-identical. The **workspace alone** lives on the VM's own
