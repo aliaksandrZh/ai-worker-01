@@ -206,10 +206,11 @@ NAT proxy device:
 The stub-Run demo — a stub-profile Run in incus mode completes end-to-end (VM up → agent
 container up → callbacks through the bridge publication → terminal event):
 
-1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled; the daemon's
-   TCP listener and the registry mirror are repaired by provisioning, so no special baking
-   is needed) — `task incus-base-image` — then pin its fingerprint:
-   `Incus:BaseImageFingerprint`.
+1. Build the base VM image (`azh-run-base`: Ubuntu with Docker preinstalled, version-pinned
+   docker-ce; the daemon's TCP listener and the registry mirror are baked —
+   `deploy/incus/images/install-azh-run-base.sh` — and provisioning still repairs drift,
+   e.g. an older image or a changed bridge IP) — `task incus-base-image` — then pin its
+   fingerprint: `Incus:BaseImageFingerprint`.
 2. The hardened transport (ticket #92): `task incus-setup-azh (deploy/incus/projects/setup-azh-project.sh)` — creates
    the `azh` project (a pure instance sandbox: every `features.*` off, so the project
    shares the base image, the profiles and the bridge network from the default project),
