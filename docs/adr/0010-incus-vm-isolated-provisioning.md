@@ -124,3 +124,31 @@ incus mode without `Incus:BridgeIp` — configuration the restricted certificate
 read back from the daemon. The server-certificate pin is SHA-256 (the digest the setup
 script prints); the readiness-check not-ready paths and the client loaders fail closed on
 misconfiguration.
+
+_Amended (owner decision, at implementation of ticket #106, the VM capacity limit):_
+incus mode gains a ceiling on how many provisioned VMs may be active at once
+(`Incus:MaxActiveVms`, default 3, 0 = unlimited, compose `INCUS_MAX_VMS`) — three
+6-CPU/6GiB VMs is the budget a dev machine tolerates after #100 showed one unbounded VM
+can freeze it. The Orchestrator always schedules; admission happens at the Run Worker's
+claim of `run_scheduled`: the active count is read **live from Incus** (Running or
+still-starting `pi-vm-*` instances in the project — never from the run registry, whose
+cached status drifts across a crashed worker and which never knows orphaned VMs; "the VM
+holds no authoritative state" now covers its *state*, not just its data). A claim beyond
+the ceiling is **deferred, never failed**: a new delivery primitive — a
+`DeferredDeliveryException` mapped to a store write that sets `not_before` (the claim
+query already filtered on it; nothing wrote it), releases the claim and restores the
+attempt the claim had incremented — so the event re-claims every poll interval until a
+slot frees. A deferred Run burns no watchdog budget (the registry entry, and with it the
+watchdog, begin only at container start) and publishes nothing user-visible.
+Considered and rejected: failing the claim as `run_failed` (the retry budget burns and
+each retry is a fresh session — a queue that presents itself as failures), and a cached
+`orch_vm` status column as the count source (cached truth drifts and misses orphans).
+Two consequences follow from per-stream head-of-line delivery: a deferred
+`run_scheduled` freezes its workflow's later events (stop, release) until it delivers —
+so **cancelling a queued Run happens on the Orchestrator's side**: on `/stop` and the
+close path the Orchestrator marks the workflow's unprocessed `run_scheduled` processed
+(`CancelPendingAsync` — the one sanctioned cross-consumer delivery mutation, justified
+because the stop event itself cannot be claimed while blocked) and marks the run row
+cancelled itself; the RunWorker's later stop request no-ops on the absent registry
+entry. And a slot freeing between two strictly sequential claims is race-free: the
+count check runs inside one consumer loop, so two claims cannot both pass it.

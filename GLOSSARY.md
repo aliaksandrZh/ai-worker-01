@@ -64,6 +64,18 @@ Workflows. Its lifecycle follows the **Workflow status** (stopped when a Run set
 started on resume, destroyed when the Workflow closes).
 _Avoid_: guest, Incus Container, DinD
 
+**Active VM**:
+An **Incus VM** that is Running (or still booting into Running) on the dev machine — the
+resource footprint the **VM capacity limit** counts. A stopped workflow VM is not active;
+its registry row survives for the next Run.
+_Avoid_: live VM, busy VM
+
+**VM capacity limit**:
+The maximum number of **Active VMs** the Run Worker admits: a Run beyond the limit is
+deferred — not failed, not dropped — until a slot frees. Counted live from Incus, never
+from the run registry. Direct mode has no limit.
+_Avoid_: concurrency cap, queue size, VM quota
+
 **Local registry**:
 The compose stack's `registry:2` on `127.0.0.1:5000` — the delivery path for profile
 images into an **Incus VM**'s Docker daemon. `build-agents` pushes to it (repo path
