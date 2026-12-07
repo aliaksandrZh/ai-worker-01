@@ -52,6 +52,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
     }
 
@@ -68,6 +69,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
                 WorkspaceHostRoot = workspaceHostRoot ?? "",
                 StubBehavior = stubBehavior ?? "succeed",
             }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private static RunInput StubInput() => new RunInput

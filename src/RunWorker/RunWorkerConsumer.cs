@@ -20,6 +20,7 @@ public sealed class RunWorkerConsumer(
     RunRegistryStore registryStore,
     IWorkflowVmManager vmManager,
     IOptions<RunWorkerOptions> options,
+    IOptions<IncusOptions> incusOptions,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
     public Type[] Consumes { get; } = [typeof(RunScheduled), typeof(RunStopRequested), typeof(AgentCallback), typeof(WorkflowVmReleaseRequested)];
@@ -51,6 +52,25 @@ public sealed class RunWorkerConsumer(
     private async Task StartRunAsync(RunScheduled scheduled, long causationId, CancellationToken ct)
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
+        // the VM capacity limit (ADR-0010 amendment #106): BEFORE any side effect — the run
+        // tree, the secrets checks, the VM — a claim beyond the ceiling throws
+        // DeferredDeliveryException: the runner releases the event unprocessed and it
+        // re-claims every poll until a slot frees. Never a run_failed: a queued Run is a
+        // queue, not a failure, and the retry budget and session must stay untouched.
+        // Counted live from the daemon (including orphans), never from the registry.
+        // Direct mode provisions no VMs and is never limited; 0 = unlimited.
+        var incus = incusOptions.Value;
+        if (options.Value.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
+        {
+            var active = await vmManager.ActiveVmsAsync(ct);
+            if (active >= incus.MaxActiveVms)
+            {
+                logger.LogInformation(
+                    "run {run} deferred: {active}/{max} Active VMs (Incus:MaxActiveVms)",
+                    runId, active, incus.MaxActiveVms);
+                throw new DeferredDeliveryException();
+            }
+        }
         // the Workflow id is guarded here, before any failure path can use it: a failure
         // (fail-closed validation, provisioning) appends RunFailed and stops the workflow's
         // VM — a redelivery must not turn the same malformed event into duplicate RunFaileds

@@ -19,6 +19,7 @@ public sealed class Orchestrator(
     IOrchestrationState state,
     IEventLog log,
     IEventReader eventReader,
+    IEventQueue queue,
     IOptions<OrchestrationOptions> options,
     ILogger<Orchestrator> logger)
 {
@@ -325,7 +326,7 @@ public sealed class Orchestrator(
             await ParkForHumanAsync(workflow, runId, causationId, uow, ct);
 
             if (runId is > 0)
-                await RequestStopAsync(runId.Value, workflow, uow, ct);
+                await RequestStopAsync(await state.GetRunAsync(runId.Value, uow, ct), workflow, uow, ct);
         }
 
         await uow.Events.CommitAsync(ct);
@@ -618,15 +619,35 @@ public sealed class Orchestrator(
         foreach (var run in await state.ListRunsAsync(workflow.Id, uow, ct))
         {
             if (run.Status is RunStatuses.Scheduled or RunStatuses.Processing)
-                await RequestStopAsync(run.Id, workflow, uow, ct);
+                await RequestStopAsync(run, workflow, uow, ct);
         }
     }
 
-    private async Task RequestStopAsync(long runId, WorkflowRow workflow, IOrchestrationUnitOfWork uow, CancellationToken ct)
+    private async Task RequestStopAsync(RunRow run, WorkflowRow workflow, IOrchestrationUnitOfWork uow, CancellationToken ct)
     {
+        if (run.Status == RunStatuses.Scheduled)
+        {
+            // the queued Run (ADR-0010 amendment #106): scheduled but never claimed — its
+            // run_scheduled may sit deferred behind the VM capacity limit, where it BLOCKS
+            // the stream (per-stream head-of-line): a stop request appended after it could
+            // not be claimed until the run started. So cancellation happens here, atomically:
+            // the pending delivery is cancelled and the run row cancelled in the same unit
+            // of work — the claim never happens, no VM, no container, no run_failed.
+            var cancelled = await queue.CancelPendingAsync(
+                uow.Events, new ItemRef(workflow.Owner, workflow.Repo, workflow.ItemNumber).Key,
+                EventRegistry.TypeName(typeof(RunScheduled)), ct);
+            if (cancelled > 0)
+            {
+                await state.SetRunStatusAsync(run.Id, RunStatuses.Cancelled, uow, ct);
+                return;
+            }
+            // the delivery is claimed (the worker is mid-claim — the event table no longer
+            // counts it pending): the Run starts and settles by the stop request below
+        }
+
         await log.AppendAsync(new RunStopRequested
         {
-            RunId = runId,
+            RunId = run.Id,
             Owner = workflow.Owner,
             Repo = workflow.Repo,
             ItemNumber = workflow.ItemNumber,

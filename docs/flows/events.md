@@ -86,8 +86,10 @@ labels are read-only — adding one is a human act.
 
 Only admitted commands and the review wake schedule Runs; retries and resumes schedule
 because the previous Run settled or is parked. The run worker owns the rest of the
-lifecycle: it claims a scheduled Run when capacity allows; if the Run cannot start (no
-free capacity, missing image, unavailable environment), the worker refuses and emits
+lifecycle: it claims a scheduled Run when capacity allows. **No free VM capacity defers**
+(ADR-0010 amendment #106): a claim beyond the Active-VM ceiling is released unprocessed —
+re-claimed every poll until a slot frees, never failed. If the Run cannot start for
+another reason (missing image, unavailable environment), the worker refuses and emits
 `run_failed` — the Orchestrator then applies its retry policy.
 
 | Event | Produced by | Effect |

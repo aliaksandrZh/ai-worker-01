@@ -108,6 +108,19 @@ public sealed class FakeVmProvisioner : IVmProvisioner
 
     private readonly Dictionary<string, FakeVm> _vms = new();
 
+    /// <summary>Sets a VM's state directly (the Active-VM count tests need transitional
+    /// states a start/stop cycle never produces).</summary>
+    public void SetVmState(string vmName, string state)
+    {
+        if (!_vms.TryGetValue(vmName, out var vm))
+            throw new InvalidOperationException($"fake VM {vmName} does not exist");
+        vm.State = state;
+    }
+
+    /// <summary>Plants a VM without the provisioning flow — the Active-VM count must see
+    /// system-prefixed VMs the registry knows nothing about (orphans, foreign VMs).</summary>
+    public void PlantVm(string vmName, string state) => _vms[vmName] = new FakeVm { State = state };
+
     public Task CreateAsync(VmPlan plan, CancellationToken cancellationToken)
     {
         CreatedPlans.Add(plan);
@@ -222,6 +235,10 @@ public sealed class RecordingVmManager : IWorkflowVmManager
     public readonly List<Guid> DestroyCalls = [];
     public int ReapCalls;
 
+    /// <summary>The Active-VM count ActiveVmsAsync answers — the capacity limit's count
+    /// source, scripted per test.</summary>
+    public int ActiveVms { get; set; }
+
     /// <summary>The endpoint GetEndpointAsync answers (null = throw, the not-provisioned case).</summary>
     public VmEndpoint? Endpoint { get; set; }
 
@@ -230,6 +247,8 @@ public sealed class RecordingVmManager : IWorkflowVmManager
         EnsureCalls.Add(workflowId);
         return Task.CompletedTask;
     }
+
+    public Task<int> ActiveVmsAsync(CancellationToken ct) => Task.FromResult(ActiveVms);
 
     public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
         Endpoint is { } endpoint ? Task.FromResult(endpoint) : throw new IncusProvisioningException("no VM in the run registry");

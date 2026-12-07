@@ -187,6 +187,48 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task DeferAsync(long id, TimeSpan delay, CancellationToken ct)
+    {
+        // release the claim immediately and hold the event back with not_before:
+        // the claim pre-incremented attempts, so the restore keeps a deferred Run from
+        // burning the retry budget toward dead-letter (ADR-0010 amendment #106)
+        const string sql = """
+            UPDATE events
+            SET claimed_until = NULL,
+                not_before = now() + make_interval(secs => @seconds),
+                attempts = GREATEST(attempts - 1, 0)
+            WHERE id = @id AND processed_at IS NULL
+            """;
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("seconds", delay.TotalSeconds);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<int> CancelPendingAsync(IEventTransaction tx, string streamKey, string typeName, CancellationToken ct)
+    {
+        // unclaimed only: a claimed event's handler may already be running — cancelling
+        // under it would orphan its side effects (it settles normally instead).
+        // Participates in the caller's transaction (the unwrapping contract above) — the
+        // Orchestrator commits the cancel atomically with the run-row status change.
+        const string sql = """
+            UPDATE events
+            SET processed_at = now(), claimed_until = NULL
+            WHERE stream = @stream AND type = @type
+              AND processed_at IS NULL
+              AND (claimed_until IS NULL OR claimed_until <= now())
+            """;
+        var (conn, transaction) = Unwrap(tx);
+        if (conn is null)
+            throw new InvalidOperationException(
+                "CancelPendingAsync requires an IEventTransaction owned by the event queue store");
+        await using var cmd = new NpgsqlCommand(sql, conn, transaction);
+        cmd.Parameters.AddWithValue("stream", streamKey);
+        cmd.Parameters.AddWithValue("type", typeName);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task FailAsync(long id, string error, int maxAttempts, CancellationToken ct)
     {
         // exactly one of the two statements matches (attempts already counted at claim time):

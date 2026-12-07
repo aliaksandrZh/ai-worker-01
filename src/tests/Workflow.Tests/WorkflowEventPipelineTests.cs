@@ -222,8 +222,18 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             WaitTimeout);
 
         Assert.Equal(WorkflowStatuses.Closed, workflow.Status);
-        Assert.Contains(await _fx.AppendedAsync(),
-            e => e is RunStopRequested stop && stop.RunId == runId);
+        // the queued run (never claimed — no consumer runs the run_scheduled here) settles
+        // by the Orchestrator's cancel-pending path, not a stop request (ADR-0010
+        // amendment #106): the pending delivery is cancelled, the run row cancelled, and
+        // no RunStopRequested is appended
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is RunStopRequested);
+        Assert.Equal("cancelled", (await ReadRunAsync(state, runId)).Status);
+    }
+
+    private static async Task<RunRow> ReadRunAsync(IOrchestrationState state, long runId)
+    {
+        await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
+        return await state.GetRunAsync(runId, uow, CancellationToken.None);
     }
 
     private async Task<int> ProcessedUserCommandCountAsync()

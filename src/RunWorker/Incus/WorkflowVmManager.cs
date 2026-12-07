@@ -46,6 +46,21 @@ public interface IWorkflowVmManager
     /// <summary>Worker startup reap: Incus VMs with the system's name prefix that the
     /// registry does not know are destroyed — leftovers of crashed provisioning.</summary>
     Task ReapOrphansAsync(CancellationToken ct);
+    /// <summary>How many **Active VMs** exist right now (GLOSSARY; ADR-0010 amendment #106):
+    /// the system-prefixed instances Reading or still starting, counted LIVE from the
+    /// daemon — never from the run registry, whose cached status drifts across a crashed
+    /// worker and which never knows orphaned VMs. The VM capacity limit's count source.
+    /// </summary>
+    Task<int> ActiveVmsAsync(CancellationToken ct);
+}
+
+/// <summary>The instance states one VM passes through that hold a slot of the VM capacity
+/// limit: Running, plus the transitional states of a VM being started (Observed Incus
+/// 6.x statuses). Stopped, Error and gone hold no slot.</summary>
+internal static class ActiveVmStates
+{
+    public static bool IsActive(string state) =>
+        state is "Running" or "Started" or "Starting" or "Restoring" or "Frozen";
 }
 
 /// <summary>Direct mode's VM manager: every posture change is a no-op — direct behavior is
@@ -55,6 +70,7 @@ public sealed class NullWorkflowVmManager : IWorkflowVmManager
     public static readonly NullWorkflowVmManager Instance = new();
 
     public Task EnsureRunningAsync(Guid workflowId, CancellationToken ct) => Task.CompletedTask;
+    public Task<int> ActiveVmsAsync(CancellationToken ct) => Task.FromResult(0);
     public Task<VmEndpoint> GetEndpointAsync(Guid workflowId, CancellationToken ct) =>
         throw new InvalidOperationException("direct mode resolves no VM endpoints");
     public Task<string> EnsureWorkspaceAsync(Guid workflowId, string runDirName, CancellationToken ct) =>
@@ -279,6 +295,23 @@ public sealed class WorkflowVmManager(
             logger.LogInformation("reaping orphan VM {vm} (not in the run registry)", orphan);
             await vm.DeleteAsync(orphan, ct);
         }
+    }
+
+    /// <summary>The Active VM count (ADR-0010 amendment #106): every system-prefixed VM's
+    /// state, read live per candidate — the orphan-including truth the capacity limit
+    /// admits against. The count runs inside the strictly sequential consumer loop, so two
+    /// claims can never both pass it.</summary>
+    public async Task<int> ActiveVmsAsync(CancellationToken ct)
+    {
+        var names = (await vm.ListVmsAsync(ct))
+            .Where(name => name.StartsWith(WorkflowVm.NamePrefix, StringComparison.Ordinal));
+        var active = 0;
+        foreach (var name in names)
+        {
+            if (ActiveVmStates.IsActive((await vm.GetVmStateAsync(name, ct)).State))
+                active++;
+        }
+        return active;
     }
 
     /// <summary>The VM's devices (ADR-0010): the host run-tree root and secrets directory as

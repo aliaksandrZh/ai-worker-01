@@ -53,6 +53,80 @@ public sealed class PostgresEventQueueTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Deferred_event_is_released_without_attempt_cost_and_reclaims_after_not_before()
+    {
+        var id = await _store.AppendAsync(
+            new CommentChanged { Owner = "o", Repo = "r", ItemNumber = 1, CommentId = 10, Author = "a", Body = "b", Deleted = false }, CancellationToken.None);
+
+        var claimed = await _store.ClaimAsync(CommentType, 10, TimeSpan.FromMinutes(5), CancellationToken.None);
+        Assert.Single(claimed);
+        Assert.Equal(1, claimed[0].Attempt); // the claim incremented
+
+        await _store.DeferAsync(id, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        // the claim was released, but not_before holds the event back past the visibility
+        // expiry — it is neither processed nor claimable
+        var whileDeferred = await _store.ClaimAsync(CommentType, 10, TimeSpan.FromMinutes(5), CancellationToken.None);
+        Assert.Empty(whileDeferred);
+        await _fx.ExpireClaimsAsync();
+        Assert.Empty(await _store.ClaimAsync(CommentType, 10, TimeSpan.FromMinutes(5), CancellationToken.None));
+
+        // the defer consumed no attempt: a later real failure still has the full budget
+        await _fx.ExpireDefersAsync();
+        var reclaimed = await _store.ClaimAsync(CommentType, 10, TimeSpan.FromMinutes(5), CancellationToken.None);
+        Assert.Single(reclaimed);
+        Assert.Equal(1, reclaimed[0].Attempt);
+
+        // the deferred event is still live — ack closes it like any other delivery
+        await _store.AckAsync(id, CancellationToken.None);
+        Assert.Empty(await _store.ClaimAsync(CommentType, 10, TimeSpan.FromMinutes(5), CancellationToken.None));
+    }
+
+    private static readonly string RunScheduledType = EventRegistry.TypeName(typeof(RunScheduled));
+
+    [Fact]
+    public async Task CancelPending_marks_unclaimed_unprocessed_events_of_the_stream_processed()
+    {
+        // an event a consumer currently holds (claimed_until in the future) must survive:
+        // the handler may already be running — cancelling under it orphans its side effects
+        var inFlight = await _store.AppendAsync(
+            new RunScheduled { Input = RunInput(3) }, CancellationToken.None);
+        Assert.NotEmpty(await _store.ClaimAsync([RunScheduledType], 10, TimeSpan.FromMinutes(5), CancellationToken.None));
+
+        // then two unclaimed events: the one on the cancelled stream, one on another stream
+        var queued = await _store.AppendAsync(
+            new RunScheduled { Input = RunInput(1) }, CancellationToken.None);
+        var otherStream = await _store.AppendAsync(
+            new RunScheduled { Input = RunInput(2) }, CancellationToken.None);
+
+        int cancelled;
+        await using (var tx = await _store.BeginTransactionAsync(null, CancellationToken.None))
+        {
+            cancelled = await _store.CancelPendingAsync(
+                tx, new ItemRef("o", "r", 1).Key, RunScheduledType, CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(1, cancelled); // only the queued stream's head
+
+        // the other stream's event and the in-flight claim survive (in-flight until visibility expiry)
+        await _fx.ExpireClaimsAsync();
+        var survivors = await _store.ClaimAsync([RunScheduledType], 10, TimeSpan.FromMinutes(5), CancellationToken.None);
+        Assert.Equal(2, survivors.Count);
+        Assert.Contains(survivors, e => e.Id == otherStream);
+        Assert.Contains(survivors, e => e.Id == inFlight);
+        // and the cancelled one is gone for good
+        Assert.DoesNotContain(survivors, e => e.Id == queued);
+    }
+
+    private static RunInput RunInput(long itemNumber) => new()
+    {
+        Owner = "o", Repo = "r", ItemNumber = itemNumber, PrNumber = null,
+        Profile = "azh-worker", Command = "/start", AgentBranch = null,
+        DefaultBranch = "main", ReviewHeadSha = null,
+    };
+
+    [Fact]
     public async Task Read_by_run_id_returns_only_that_runs_events_oldest_first()
     {
         await _fx.SeedCorrelationAsync(2, 7);

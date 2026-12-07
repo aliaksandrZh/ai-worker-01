@@ -44,7 +44,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, Options.Create(new IncusOptions()), NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -339,6 +339,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         var consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
         var input = StubInput();
         await RunContainerSchema.SeedRunAsync(_fx, runId: 7,
@@ -508,6 +509,36 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         await _manager.StopAsync(TestWorkflowIds.Two, CancellationToken.None);
 
         Assert.Empty(_vm.StopCalls);
+    }
+
+    [Fact]
+    public async Task The_active_vm_count_reads_live_states_of_system_prefixed_instances_only()
+    {
+        // the capacity limit's count source (ADR-0010 amendment #106): a Running VM, a VM
+        // still starting (holds a slot), a Stopped one (holds none), an Error one (holds
+        // none), plus a non-system VM and an orphan — the daemon-side truth includes what
+        // the registry does not know
+        await _vm.CreateAsync(new VmPlan("pi-vm-" + TestWorkflowIds.Two.ToString("N"), "fpr", []), CancellationToken.None);
+        _vm.SetVmState("pi-vm-" + TestWorkflowIds.Two.ToString("N"), "Running");
+        await _vm.CreateAsync(new VmPlan("pi-vm-" + TestWorkflowIds.For(3).ToString("N"), "fpr", []), CancellationToken.None);
+        _vm.SetVmState("pi-vm-" + TestWorkflowIds.For(3).ToString("N"), "Starting");
+        await _vm.CreateAsync(new VmPlan("pi-vm-" + TestWorkflowIds.For(4).ToString("N"), "fpr", []), CancellationToken.None);
+        _vm.SetVmState("pi-vm-" + TestWorkflowIds.For(4).ToString("N"), "Stopped");
+        _vm.PlantVm("pi-vm-orphaned-crash", "Running");
+        _vm.PlantVm("some-other-project-vm", "Running");
+        _vm.PlantVm("pi-vm-broken", "Error");
+
+        var active = await _manager.ActiveVmsAsync(CancellationToken.None);
+
+        Assert.Equal(3, active); // running + starting + orphan; stopped, error and foreign hold no slot
+    }
+
+    [Fact]
+    public async Task Direct_mode_counts_zero_active_vms()
+    {
+        _vm.PlantVm("pi-vm-" + TestWorkflowIds.Two.ToString("N"), "Running");
+
+        Assert.Equal(0, await NullWorkflowVmManager.Instance.ActiveVmsAsync(CancellationToken.None));
     }
 
     [Fact]
