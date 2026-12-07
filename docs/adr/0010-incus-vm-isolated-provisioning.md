@@ -127,7 +127,7 @@ misconfiguration.
 
 _Amended (owner decision, at implementation of ticket #106, the VM capacity limit):_
 incus mode gains a ceiling on how many provisioned VMs may be active at once
-(`Incus:MaxActiveVms`, default 3, 0 = unlimited, compose `INCUS_MAX_VMS`) — three
+(`Incus:MaxActiveVms`, default 3, 0 = unlimited) — three
 6-CPU/6GiB VMs is the budget a dev machine tolerates after #100 showed one unbounded VM
 can freeze it. The Orchestrator always schedules; admission happens at the Run Worker's
 claim of `run_scheduled`: the active count is read **live from Incus** (Running or
