@@ -38,7 +38,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         _workspace = Path.Combine(Path.GetTempPath(), "pi-incus-consumer-tests", Guid.NewGuid().ToString("N"));
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
-            Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1", RegistryPort = 5000 }),
+            Options.Create(TestIncus.Options()),
             Options.Create(TestRunWorkerSettings.Env(o => { o.SecretsHostDir = "/host/secrets"; o.WorkspaceRoot = _workspace; })),
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
