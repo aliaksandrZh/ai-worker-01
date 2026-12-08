@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Exports the deployment/build plane (deploy/config/settings.json's `Build` group plus the
 # agent image tag, RunWorker:ImageTag) as environment variables for docker compose
@@ -8,15 +8,17 @@
 # build args, both sourced from here by the task recipes that run docker.
 #
 # Sourced, never executed: `source deploy/config/settings-env.sh`.
+# POSIX sh — the task runner executes command lines with its own shell, not bash.
 # Fails (exit 1) when the settings file is missing or a value is empty — a broken
 # build plane must fail loudly, not build unpinned images.
 #
-set -euo pipefail
+set -eu
 
-_settings_env_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_settings_env_file="$_settings_env_dir/settings.json"
-[ -f "$_settings_env_file" ] || {
-  echo "settings-env: missing $_settings_env_file (it is committed to the repo — restore it)" >&2
+# resolved relative to the caller's CWD — the task recipes run from the repo root;
+# elsewhere, pass PI_AGENT_SETTINGS_FILE=/path/to/settings.json
+SETTINGS_FILE="${PI_AGENT_SETTINGS_FILE:-deploy/config/settings.json}"
+[ -f "$SETTINGS_FILE" ] || {
+  echo "settings-env: missing $SETTINGS_FILE (run from the repo root, or set PI_AGENT_SETTINGS_FILE)" >&2
   exit 1
 }
 
@@ -40,16 +42,16 @@ _settings_env_json="$(awk '
       }
     }
     print out
-  }' "$_settings_env_file")"
+  }' "$SETTINGS_FILE")"
 
 _settings_env_export() {   # _settings_env_export <ENV_NAME> <jq-path>
-  local name="$1" value
-  value="$(jq -r "$2" <<<"$_settings_env_json")"
-  if [ -z "$value" ] || [ "$value" = "null" ]; then
-    echo "settings-env: $2 is missing or empty in $_settings_env_file — every Build value is explicit" >&2
+  _settings_env_name="$1"
+  _settings_env_value="$(printf '%s' "$_settings_env_json" | jq -r "$2")"
+  if [ -z "$_settings_env_value" ] || [ "$_settings_env_value" = "null" ]; then
+    echo "settings-env: $2 is missing or empty in $SETTINGS_FILE — every Build value is explicit" >&2
     exit 1
   fi
-  export "$name=$value"
+  export "$_settings_env_name=$_settings_env_value"
 }
 
 _settings_env_export DOTNET_SDK_IMAGE      '.Build.DotnetSdkImage'
