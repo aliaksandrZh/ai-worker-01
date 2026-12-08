@@ -3,7 +3,7 @@ using PiAgent.Platform.GitHub;
 
 namespace PiAgent.GithubSync.Github;
 
-/// <summary>The production GitHub read adapter: REST, per_page paging, since-params.</summary>
+/// <summary>The production GitHub read adapter: REST, page-1-of-everything working-set reads (per_page=100, newest update first).</summary>
 public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

@@ -10,8 +10,7 @@ using PiAgent.Platform.Config;
 using PiAgent.Platform.Http;
 using PiAgent.Platform.Logging;
 
-// The single app host (docs/adr/0004): EventLog consumers register here stage by stage.
-// So far: the EventLog + the Orchestrator reactor (docs/orchestrator.md).
+// The single app host (docs/adr/0004): every EventLog consumer module registers here.
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
@@ -19,7 +18,7 @@ builder.Logging.AddPiJsonLogging("app-host");
 // the settings file (ADR-0011) joins the config plane before any Settings group binds it
 builder.Configuration.AddSettingsFile(builder.Configuration["PI_AGENT_CONFIG_DIR"]);
 builder.Services.AddEventLog(builder.Configuration);
-builder.Services.AddPiPersistence(builder.Configuration); // the shared EF model the Orchestration read side queries
+builder.Services.AddPiPersistence(builder.Configuration); // the shared EF model (registry reads + migrations)
 builder.Services.AddOrchestrator(builder.Configuration);
 builder.Services.AddPublisher(builder.Configuration);
 builder.Services.AddGithubSync(builder.Configuration);

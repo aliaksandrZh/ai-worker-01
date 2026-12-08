@@ -14,7 +14,7 @@ public interface IEventLog
 
     /// <summary>Begins a unit of orchestration work the caller commits explicitly. The
     /// causation event id stamps every event appended in the transaction that does not
-    /// carry its own (docs/event-correlation.md).</summary>
+    /// carry its own (docs/persistence.md).</summary>
     Task<IEventTransaction> BeginTransactionAsync(long? causationEventId, CancellationToken ct);
 }
 

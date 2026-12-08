@@ -409,7 +409,6 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Equal(RunStatuses.Cancelled, (await RunAsync(runId)).Status);
         Assert.DoesNotContain(await AppendedAsync(), e => e is RunStopRequested);
         // the pending delivery is gone — a consumer will never claim it
-        // the pending delivery is gone — a consumer will never claim it
         Assert.Empty(await _log.ClaimAsync([EventRegistry.TypeName(typeof(RunScheduled))], 10, TimeSpan.FromMinutes(5), CancellationToken.None));
         // the workflow-terminal VM beat still fires: an idle workflow's release destroys its VM
         Assert.Contains(await AppendedAsync(), e => e is WorkflowVmReleaseRequested);

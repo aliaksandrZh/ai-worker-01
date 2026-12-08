@@ -19,6 +19,7 @@ public sealed class PublisherOptions
 {
     public const string SectionName = "Publisher";
 
-    /// <summary>The only GitHub write credential in the system (mounted read-only secret).</summary>
+    /// <summary>Bound but never read — the Publisher's credential comes from the
+    /// PI_AGENT_GITHUB_PAT_FILE env var, not this property.</summary>
     public string? PatFile { get; set; }
 }

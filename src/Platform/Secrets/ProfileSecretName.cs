@@ -5,12 +5,12 @@ namespace PiAgent.Platform.Secrets;
 /// <summary>
 /// Profile secret reference grammar: names identify host-managed files mounted read-only
 /// at `/run/secrets/<name>`. Only names travel through configuration — values never do. The grammar is
-/// enforced twice: by the Config Loader at startup over the YAML source, and by the Runtime API at
-/// container-plan build over the frozen `environment_configuration` rows (fail closed).
+/// enforced twice: by the Orchestrator's settings validation at startup, and again at
+/// provisioning before any container exists (fail closed).
 /// </summary>
 public static partial class ProfileSecretName
 {
-    /// <summary>The per-Run callback credential's container path — reserved by the Runtime API;
+    /// <summary>The per-Run callback credential's container path — reserved for it;
     /// a profile secret of the same name would collide with its mount.</summary>
     public const string ReservedCallbackToken = "callback-token";
 

@@ -72,7 +72,7 @@ public static class ToolEventAdapter
 
     /// <summary>Translates one observed call into the typed event of docs/flows/events.md.
     /// causationId stamps the translated event with the callback log row that produced it
-    /// (docs/event-correlation.md).</summary>
+    /// (docs/persistence.md).</summary>
     public static IEvent Translate(ToolCallback callback, RunEntry entry, long? causationId = null)
     {
         if (!Map.TryGetValue(callback.ToolName, out var build))

@@ -9,7 +9,7 @@ using PiAgent.Platform.Http;
 namespace PiAgent.RunWorker.Docker;
 
 
-/// <summary>Docker failure — the Runtime API surfaces it as a 502 (transient: retried by the dispatcher).</summary>
+/// <summary>Docker provisioning failure — the consumer turns it into a run_failed event (transient: the Orchestrator retries).</summary>
 public sealed class DockerProvisioningException(string message) : Exception(message);
 
 /// <summary>The container parameters one Run's agent container needs (provisioning from Orchestrator-owned rows).</summary>
@@ -29,10 +29,9 @@ public sealed record ContainerPlan(
 public sealed record ContainerSnapshot(string State, long? ExitCode, bool? OomKilled, DateTime? FinishedAtUtc = null);
 
 /// <summary>
-/// The minimal Docker Engine surface this system needs (the Runtime API abstracts the
-/// provisioner). One container per Run: create → start → inspect → stop → remove over the unix socket
-/// (same raw-HTTP posture as the Build Worker's engine client and the Host Monitor).
-/// Failure semantics (the ones Komodo's locks used to provide): 404 = the container is gone (stop/remove
+/// The minimal Docker Engine surface this system needs.
+/// One container per Run: create → start → inspect → stop → remove over the unix socket.
+/// Failure semantics: 404 = the container is gone (stop/remove
 /// treat it as already-done, inspect reports `removed`); socket/daemon failures throw — desired state is
 /// preserved and the caller retries.
 /// </summary>
@@ -40,8 +39,9 @@ public interface IContainerProvisioner
 {
     /// <summary>Creates the container; returns the Docker container id (null when creation failed).
     /// A name collision (409) force-removes the stale container and creates again — the name is
-    /// `pi-session-{runId}` and provisioning is idempotent-guarded by the ContainerInstance row, so an
-    /// existing container can only be a leftover from a crashed provisioning.</summary>
+    /// `pi-session-{runId}` and provisioning is idempotent-guarded by the run-registry
+    /// `run_container` row, so an existing container can only be a leftover from a crashed
+    /// provisioning.</summary>
     Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken);
     /// <summary>Starts the container then polls its state until `running`; false on exit/timeout.</summary>
     Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, CancellationToken cancellationToken);
@@ -76,8 +76,9 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
 
     /// <summary>Creates the container; returns the Docker container id (null when creation failed).
     /// A name collision (409) force-removes the stale container and creates again — the name is
-    /// `pi-session-{runId}` and provisioning is idempotent-guarded by the ContainerInstance row, so an
-    /// existing container can only be a leftover from a crashed provisioning. A 404 "No such image"
+    /// `pi-session-{runId}` and provisioning is idempotent-guarded by the run-registry
+    /// `run_container` row, so an existing container can only be a leftover from a crashed
+    /// provisioning. A 404 "No such image"
     /// pulls the image through this daemon (the Engine API never pulls at container create —
     /// observed against a VM daemon whose mirror was configured and serving) and retries the
     /// create once — ticket #85's delivery decision: the mirror serves the profile image, the

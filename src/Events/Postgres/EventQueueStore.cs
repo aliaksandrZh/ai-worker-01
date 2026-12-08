@@ -6,8 +6,8 @@ namespace PiAgent.Events.Postgres;
 
 /// <summary>
 /// The Postgres event log: one store implementing the producer side (IEventLog), the
-/// delivery side (IEventQueue) and the read side (IEventReader). Idempotent DDL at
-/// startup — the formal baseline migration lands with the stage-3 schema reset (docs/adr/0004).
+/// delivery side (IEventQueue) and the read side (IEventReader). Schema owned by the
+/// central EF Core migration (docs/adr/0004).
 /// </summary>
 public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
 {
@@ -74,7 +74,7 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
         // target-less ON CONFLICT; the redelivered lookup mirrors the scope via NOT DISTINCT.
         var payload = EventRegistry.Serialize(evt);
         var root = evt as RootEvent;
-        // correlation (docs/event-correlation.md): the event carries what it knows at
+        // correlation (docs/persistence.md): the event carries what it knows at
         // creation; the transaction's processed event is the default causation
         const string sql = """
             WITH inserted AS (

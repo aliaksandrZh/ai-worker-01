@@ -656,14 +656,14 @@ public sealed class Orchestrator(
         }, uow.Events, ct);
     }
 
-    /// <summary>
-    /// The RunWorker's quiet-early-exit cause ("image missing for profile X: image"): the run
-    /// failed before provisioning, deterministically, and a GitHub comment would only feed the
-    /// poller's resume loop (docs/incident-2026-11-26-follow-ups.md Block 2.2.1).
-    /// </summary>
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
+    /// <summary>
+    /// The RunWorker's quiet-early-exit cause ("image missing for profile X: image"): the run
+    /// failed before provisioning, deterministically, and a GitHub comment would only feed the
+    /// sync's resume loop.
+    /// </summary>
     private static bool IsImageMissingCause(string? cause) =>
         cause is not null && cause.StartsWith("image missing", StringComparison.Ordinal);
 
