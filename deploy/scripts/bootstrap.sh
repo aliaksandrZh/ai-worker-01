@@ -522,6 +522,14 @@ if [ "$(env_value INCUS_BRIDGE_IP)" != "$bridge_ip" ]; then
 else
   echo "» INCUS_BRIDGE_IP is in sync ($bridge_ip)"
 fi
+# the settings mirror must carry the same bridge IP — the compose publish (INCUS_BRIDGE_IP)
+# and the .NET mirror (Incus:BridgeIp) stay paired, and no env line overrides the file anymore
+if [ "$(setting_str BridgeIp)" != "$bridge_ip" ]; then
+  sed -i "s|^\(    \"BridgeIp\": \"\).*\"|\1${bridge_ip}\"|" "$SETTINGS_CONFIG"
+  echo "» drift fixed: Incus:BridgeIp → $bridge_ip"
+else
+  echo "» Incus:BridgeIp is in sync ($bridge_ip)"
+fi
 
 # ── 4. build everything ─────────────────────────────────────────────────────────────
 echo "── 4/5 build ────────────────────────────────────────────────────"
@@ -597,7 +605,7 @@ fi
 
 echo
 echo "═══════════════════════════════════════════════════════════════════"
-echo "» converged. provision mode: $(env_value RunWorker__ProvisionMode)"
+echo "» converged. provision mode: $(setting_str ProvisionMode) (the settings file)"
 echo "» base image fingerprint: $base_fp"
 echo "» bridge IP: $bridge_ip"
 echo "» next: task run-incus"

@@ -9,32 +9,35 @@ or interpolates, and while compose still forwards `Section__Name` lines those li
 variables — env wins only where the machine must differ); **repo-table** moves into the
 repository registry in Postgres, **—** is dead or not a Setting.
 
-## deploy/.env (the override/compose plane)
+## deploy/.env (the compose infrastructure plane)
 
-| Variable | Feeds | Destination | Note |
-|---|---|---|---|
-| `POSTGRES_DB/USER/PASSWORD/HOST_PORT` | postgres, connection strings | env | the DB itself |
-| `STORAGE_ROOT`, `STORAGE_HOST_ROOT` | compose bind, override of `RunWorker:WorkspaceHostRoot` | env | host paths |
-| `SECRETS_DIR`, `SECRETS_HOST_DIR` | compose bind, override of `RunWorker:SecretsHostDir` | env | secret files |
-| `RunWorker__StubBehavior` | override of `RunWorker:StubBehavior` | env | the stack-level scenario lever |
-| `RunWorker__StubSpecApproval` | override of `RunWorker:StubSpecApproval` | env | the worker_loop lever |
-| `RunWorker__IncusCallbackPort` | compose publish + override of `RunWorker:IncusCallbackPort` | env | publish value and its settings mirror stay paired |
-| `Incus__Endpoint` | override of `Incus:Endpoint` | env | the containerized host's address |
-| `INCUS_BRIDGE_IP` | compose publish + override of `Incus:BridgeIp` | env | publish shape and settings mirror stay paired |
-| `REGISTRY_HOST_PORT` | compose publish + override of `Incus:RegistryPort` | env | publish value and its settings mirror stay paired |
-| `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | compose publish | env | |
-| `GRAFANA_ADMIN_USER/PASSWORD` | grafana | env | |
-| `RunWorker__ProvisionMode` | override of `RunWorker:ProvisionMode` | env | transitional (compose still forwards `-direct`); the file carries the machine's posture |
+Every application, RunWorker, Incus, Runtime Bridge and deployment/build setting —
+including every machine value — lives in the settings file; **compose forwards no app
+settings** (the ADR-0011 amendment). The app host's `environment:` is exactly two keys:
+`PI_AGENT_CONFIG_DIR` (the config plane's location — the one thing the settings file
+cannot carry itself) and the secret-bearing `ConnectionStrings__DefaultDb`. The port
+publishes pair with the settings-file mirrors — keep them in step when changing a port.
+A host-run app host (`task dev-app`) overrides its paths through `dev/env/shared.env`
+(that is the override channel: env sits above the file).
 
-Removed from `.env`: `RunWorker__IdleSweepSeconds`,
-`RunWorker__IdleVmStopMinutes` (→ file). Never added: `RunWorker__ImageTag`,
-`RunWorker__AgentNetwork`, `RunWorker__CallbackBaseUrl` are Settings-file keys
-(RunWorker group) — compose carries no duplicates of them. The dead
-`Publisher__PatFile` was removed with its never-read DTO property.
-Removed with the machine-plane collapse (the ADR-0011 amendment): the
-`PI_AGENT_GITHUB_PAT_FILE`/`PI_AGENT_GITHUB_WRITE_PAT_FILE` env keys (the paths became
-settings-file keys, `GitHub:SyncPatFile`/`WritePatFile` — the old names do not override
-anything) and the `Incus__BaseImageFingerprint` env line (Bootstrap re-syncs
+| Variable | Feeds | Note |
+|---|---|---|
+| `POSTGRES_DB/USER/PASSWORD/HOST_PORT` | postgres, connection strings | the DB itself |
+| `STORAGE_ROOT`, `STORAGE_HOST_ROOT` | the compose bind of the run tree | host paths; the file's `RunWorker:WorkspaceRoot`/`WorkspaceHostRoot` are the .NET mirrors — edit the bind pair and the file keys together (a host-run app host overrides them through shared.env) |
+| `SECRETS_DIR`, `SECRETS_HOST_DIR` | the compose bind of the secret files | the file's `RunWorker:SecretsDir`/`SecretsHostDir` are the .NET mirrors — same pairing |
+| `INCUS_BRIDGE_IP` | the app-host and registry publishes on the bridge | shapes the publishes; the file's `Incus:BridgeIp` is the .NET mirror — Bootstrap drift-repairs both |
+| `REGISTRY_HOST_PORT` | the registry publish | the file's `Incus:RegistryPort` is the .NET mirror |
+| `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | the observability publishes | |
+| `GRAFANA_ADMIN_USER/PASSWORD` | grafana | third-party image credentials |
+
+Removed from `.env` (all of them settings-file keys now, compose forwards nothing):
+`RunWorker__IdleSweepSeconds`, `RunWorker__IdleVmStopMinutes`, the stub levers
+(`RunWorker__StubBehavior`/`StubSpecApproval`), `RunWorker__ProvisionMode`,
+`RunWorker__IncusCallbackPort`, `Incus__Endpoint`, `Incus__Project`,
+`Incus__ServerFingerprint`, `Incus__RegistryPort`, `Incus__CertificateFile`, and —
+with the machine-plane collapse — the `PI_AGENT_GITHUB_PAT_FILE`/
+`PI_AGENT_GITHUB_WRITE_PAT_FILE` env keys (the paths became `GitHub:SyncPatFile`/
+`WritePatFile`) and the `Incus__BaseImageFingerprint` env line (Bootstrap re-syncs
 `Incus:BaseImageFingerprint` into the file; an empty-default override would blank the
 file's value for every stack that leaves it unset).
 

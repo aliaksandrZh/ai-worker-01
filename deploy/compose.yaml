@@ -55,41 +55,11 @@ services:
       ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:-pi_agent};Username=${POSTGRES_USER:-pi_agent};Password=${POSTGRES_PASSWORD}
       # the config plane's location — the one env key the settings file cannot carry itself
       PI_AGENT_CONFIG_DIR: /etc/pi-agent/config
-      # Worker gates (docs/eventlog.md invariant 7): the consumers this instance runs —
-      # settings now (Workers group, settings.json); these lines stay as explicit overrides
-      # until the compose rework drops them
-      Workers__Orchestrator__Enabled: "true"
-      Workers__Publisher__Enabled: "true"
-      Workers__GithubSync__Enabled: "true"
-      Workers__RunWorker__Enabled: "true"
-      # Run Worker provisioning (docs/run-worker.md) — the settings-file keys are overridden
-      # here (same section paths) while compose still wires the machine plane.
-      RunWorker__WorkspaceRoot: /var/lib/pi-agent/runs
-      # Bind sources resolve on the HOST daemon: the agent containers mount the run tree and
-      # the host-managed secret files by their ABSOLUTE host paths (same directories the
-      # compose binds below expose to the app host at the container paths).
-      RunWorker__WorkspaceHostRoot: ${STORAGE_HOST_ROOT:-/var/lib/pi-agent/runs}
-      RunWorker__SecretsDir: /etc/pi-agent/secrets
-      RunWorker__SecretsHostDir: ${SECRETS_HOST_DIR:-/etc/pi-agent/secrets}
-      # the agent network, the callback base and the agent image tag are Settings-file keys
-      # (RunWorker:AgentNetwork / CallbackBaseUrl / ImageTag, ADR-0011 — the committed
-      # settings.json is mounted at /etc/pi-agent/config; compose's own network topology
-      # below keeps its literal name as infrastructure). No env duplicates them.
-      # The stub's scenario levers (only the stub reads them; a stack-level acceptance
-      # driver) — one variable per knob: the .NET config key, interpolated verbatim
-      # (single-variable convention, ticket #108)
-      RunWorker__StubBehavior: ${RunWorker__StubBehavior:-succeed}
-      # the worker_loop lever's spec-approval gate (the profile setting `require_spec_approval`,
-      # simulated for the stub so the gate scenario is drivable without a rebuild)
-      RunWorker__StubSpecApproval: ${RunWorker__StubSpecApproval:-false}
-      # Incus provisioning (ADR-0010) is opt-in per dev machine — CI and stub runs stay direct;
-      # the transport is a restricted TLS client (ticket #92) — the override file wires its knobs.
-      # The mode is .env-wired (deploy/.env: RunWorker__ProvisionMode=direct|incus) — without
-      # this interpolation the .env value never reaches the container (observed).
-      RunWorker__ProvisionMode: ${RunWorker__ProvisionMode:-direct}
-      # The base-image fingerprint is a settings-file key now (Incus:BaseImageFingerprint,
-      # Bootstrap re-syncs it into the file): no env line here — an empty-default override
-      # would blank the file's value for every stack that leaves it unset.
+      # Every setting — application, worker gates, the Run Worker provisioning plane, the
+      # Incus transport, the stub levers — comes from the mounted settings.json
+      # (deploy/config → /etc/pi-agent/config, ADR-0011): no env duplicates any of it.
+      # The committed file carries this machine's values; a host-run app host overrides
+      # the paths it needs differently through dev/env/shared.env (env sits above the file).
     volumes:
       # The Run Worker provisions agent containers — the Docker socket, read-write. The Incus
       # socket is deliberately ABSENT (ticket #92): the Incus transport is a restricted TLS
@@ -104,7 +74,10 @@ services:
       # settings.json is the config plane's only file: the repository registry is Postgres
       # rows, system.json is deleted with its last reader (ticket #118).
       - ../deploy/config:/etc/pi-agent/config:ro
-      # Host-managed secrets (read-only).
+      # Host-managed secret files (read-only): the PAT paths and the Incus client
+      # certificate are settings-file keys pointing INTO this mount (GitHub:SyncPatFile /
+      # WritePatFile, Incus:CertificateFile — ADR-0001: values never travel through
+      # configuration).
       - ${SECRETS_DIR:-../secrets}:/etc/pi-agent/secrets:ro
     depends_on:
       postgres:
