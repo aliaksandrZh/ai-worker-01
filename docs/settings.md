@@ -23,19 +23,20 @@ moves into the repository registry in Postgres, **—** is dead or not a Setting
 | `REGISTRY_HOST_PORT` | compose publish + `IncusOptions.RegistryPort` | env | publish value and its mirror stay paired |
 | `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | compose publish | env | |
 | `GRAFANA_ADMIN_USER/PASSWORD` | grafana | env | |
-| `PI_AGENT_GITHUB_PAT_FILE`, `PI_AGENT_GITHUB_WRITE_PAT_FILE` | sync read PAT, Publisher PAT | env | secret file *paths* only |
-| `RunWorker__ProvisionMode` | `RunWorkerEnvOptions.ProvisionMode` | env | machine posture (CI has no Incus); pinned at registration; agent-scoped later |
-| `RunWorker__WorkspaceRoot`, `RunWorker__SecretsDir` | `RunWorkerEnvOptions` | env | compose bind targets — paired with the mounts |
+| `PI_AGENT_GITHUB_PAT_FILE`, `PI_AGENT_GITHUB_WRITE_PAT_FILE` | sync read PAT; the Publisher is wired to `PI_AGENT_GITHUB_PAT_FILE` (the write-PAT var is set in compose but read by no code — wiring bug) | env | secret file *paths* only |
+| `RunWorker__ProvisionMode` | `RunWorkerEnvOptions.ProvisionMode` | env | machine posture (CI has no Incus); required — a missing value is a startup error |
 
-Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
+Compose `environment:` constants (not `.env` variables): `RunWorker__WorkspaceRoot`,
+`RunWorker__SecretsDir` — compose bind targets, paired with the mounts.
+
+Removed from `.env`: `RunWorker__IdleSweepSeconds`,
 `RunWorker__IdleVmStopMinutes` (→ file).
 
 ## deploy/config/settings.json (new)
 
 | Setting | Today's source | Note |
 |---|---|---|
-| `RunWorker:ProvisionMode` | env (`direct`) | read once at provisioning, stored as a fact |
-| `RunWorker:IdleSweepSeconds` (60) | env | |
+| `RunWorker:IdleSweepSeconds` (60) | migrated from `.env` | |
 | `RunWorker:IdleVmStopMinutes` (10) | env | |
 | `RunWorker:RunTimeoutSeconds` (4·3600) | hardcoded | |
 | `RunWorker:StopGraceSeconds` (60) | hardcoded | |
@@ -52,19 +53,22 @@ Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
 | `Orchestrator:WorkerProfile` (`azh-worker`) | hardcoded | profile *name*, not agent settings |
 | `Orchestrator:MaxRunRetries` (2) | hardcoded | |
 | `Orchestrator:DefaultBranchFallback` (`main`) | hardcoded | |
-| `Orchestrator:ProfileSecrets` | system.json | names only; frozen in run_scheduled |
-| `Orchestrator:ProfileResumeSession` | system.json | frozen in run_scheduled |
+| `Orchestrator:ProfileSecrets` | migrated from system.json | names only; frozen in run_scheduled |
+| `Orchestrator:ProfileResumeSession` | migrated from system.json | frozen in run_scheduled |
 | `Orchestrator:StatusLabels` (5 labels) | hardcoded | |
 | `Orchestrator:AwaitingUserLabel` (`awaiting-user`) | hardcoded | |
 | `EventLog:PollIntervalSeconds` (2), `VisibilityTimeoutSeconds` (300), `MaxAttempts` (5), `Batch` (10) | hardcoded | delivery tuning |
-| `GithubSync:PollIntervalSeconds` (60) | system.json `poll_interval` | |
-| `GithubSync:BotLogin` | system.json `github.bot_login` | |
+| `GithubSync:PollIntervalSeconds` (60) | migrated from system.json `poll_interval` | |
+| `GithubSync:BotLogin` | migrated from system.json `github.bot_login` | |
 
 Stays hardcoded *in code* or env-class wiring, not user-facing settings:
 `RunWorker:WorkspaceHostRoot` / `SecretsHostDir` (compose-derived env overrides),
 `Incus:CertificateFile`, `Incus:BridgeIp`, `Incus:ServerFingerprint`,
 `Incus:BaseImageFingerprint`, `Incus:Endpoint`, `Incus:Project` (machine/machine-derived),
-`Publisher:PatFile`, `DockerOptions:SocketPath`.
+`DockerOptions:SocketPath`.
+
+Dead: `Publisher:PatFile` — bound but never read; the Publisher's credential comes from
+`PI_AGENT_GITHUB_PAT_FILE` (see the `.env` table).
 
 ## deploy/config/repositories.json → Postgres (repo-table)
 

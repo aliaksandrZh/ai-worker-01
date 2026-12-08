@@ -12,6 +12,7 @@ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persisten
   carries no identity sequence and no separate GUID column exists
 - `events`, `dead_letter`
 - `run_container`
+- `orch_vm` — one row per Workflow: the Incus VM's name and daemon port (ADR-0010)
 - `publish_marker`
 - `repository` — the repository registry (ADR-0011): registered repositories as rows
   (owner/name/enabled/allowlist/PR base branch) — the only configuration in the database
@@ -53,7 +54,8 @@ initial baseline. The initial migration is not a data migration from the old boo
 
 ## Query and transaction ownership
 
-Use EF Core for ordinary entity reads and writes in Orchestration, Run Worker, and Publisher.
+All component SQL is raw Npgsql; EF Core is the migration/model surface (the `Migrator`,
+`AppDbContext`) plus the wiring-time repository-registry read.
 Keep PostgreSQL-specific SQL where its semantics are important:
 
 - EventLog append deduplication and correlation-column writes.
@@ -61,11 +63,11 @@ Keep PostgreSQL-specific SQL where its semantics are important:
 - Idempotent inserts using `ON CONFLICT DO NOTHING`.
 
 Orchestration state changes and events announcing those changes must stay atomic. The
-Orchestrator unit of work therefore uses one EF Core transaction and gives its underlying
-Npgsql connection/transaction to EventQueueStore. Before commit, EF Core saves any pending
-tracked changes; the same transaction then commits both the state and event rows.
+Orchestrator unit of work therefore uses one raw Npgsql transaction
+(`PostgresOrchestrationState`) and hands it to `EventQueueStore` via `WrapTransaction`; the
+same transaction commits both the state and event rows.
 
 Foreign keys from `events` and `dead_letter` to workflow and run, and from
 `orch_run` to `orch_workflow`, use `ON DELETE RESTRICT`. Do not replace these with
-cascading deletes. Event correlation is workflow + run (`workflow_id`, `run_id`) —
-the `task_id` column is gone with the Task entity.
+cascading deletes. Event correlation is workflow + run + causation (`workflow_id`,
+`run_id`, `causation_id`) — the `task_id` column is gone with the Task entity.
