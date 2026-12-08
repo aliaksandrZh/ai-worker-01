@@ -155,7 +155,7 @@ if [ -f "$ENV_FILE" ]; then
   done
 fi
 
-# the host-managed secret files (names travel in deploy/config/system.json, values never leave secrets/)
+# the host-managed secret files (names travel in deploy/config/settings.json — Orchestrator:ProfileSecrets, values never leave secrets/)
 for f in "$SECRETS_DIR/github-sync-pat.txt" "$SECRETS_DIR/github-write-pat.txt" \
          "$SECRETS_DIR/auth.json" "$SECRETS_DIR/incus-client.pem"; do
   [ -s "$f" ] || problem "missing or empty secret file: $f" "create it (see the README quick start for the PAT files; incus-client.pem comes from deploy/incus/projects/setup-azh-project.sh)"

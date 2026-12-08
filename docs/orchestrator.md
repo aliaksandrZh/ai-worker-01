@@ -167,7 +167,7 @@ row and the `run_scheduled` event, and a resumed Run inherits the *session home'
 provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`;
 [run-session-id.md](run-session-id.md)). Retries deliberately do the
 opposite: a fresh session, so a failed Run's context is never resumed. Continuation is
-a profile setting (`profile_resume_session`), on by default for `azh-worker`.
+a profile setting (settings.json `Orchestrator:ProfileResumeSession`), on by default for `azh-worker` (ADR-0011).
 
 The Run's own identity follows the same rule ([ADR-0009](adr/0009-run-guid-provisioning.md)):
 every fresh run row — retry and resume alike — carries a globally unique `RunGuid`, and
@@ -193,4 +193,4 @@ about module seams, not processes.
 | **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
 | **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested` / `workflow_vm_release_requested`, emits terminal events; it owns container execution, sessions, the workflow's Incus VM, and the run watchdog ([run-worker.md](run-worker.md)) |
 | **Publisher** | out | consumes `publish_comment` / `publish_label` — Status labels and system notifications; no publication beats come back (ADR-0008) ([publisher.md](publisher.md)) |
-| **Config plane** | in | JSON (`system.json`) loaded at startup: permission tier, worker profile, status-label vocabulary, retry budget, profile secrets/session maps; desired configuration lives in files, never in the DB — the repository registry is the one exception (ADR-0011, default branches read from Postgres rows) |
+| **Config plane** | in | the settings file (`settings.json`, ADR-0011) — the Orchestrator group: permission tier, worker profile, status-label vocabulary, retry budget, default-branch fallback, awaiting-user label, profile secrets/session maps; desired configuration lives in files, never in the DB — the repository registry is the one exception (ADR-0011, default branches read from Postgres rows) |

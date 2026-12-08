@@ -12,6 +12,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Publisher;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -59,7 +60,8 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             await command.ExecuteNonQueryAsync();
         }
 
-        // the EventLog delivery tuning comes from the settings file (ADR-0011)
+        // the EventLog delivery tuning and the Orchestrator group come from the settings
+        // file (ADR-0011) — the production shape; the run's profile secrets freeze from it
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
@@ -69,6 +71,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "VisibilityTimeoutSeconds": 30,
                 "MaxAttempts": 3,
                 "Batch": 10
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
               }
             }
             """);

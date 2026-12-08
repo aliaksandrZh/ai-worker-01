@@ -81,10 +81,6 @@ services:
       # .env-wired like the mode: empty → direct mode is unaffected; incus mode without it
       # fails closed at the readiness gate naming the knob (the designed posture, ticket #83)
       Incus__BaseImageFingerprint: ${Incus__BaseImageFingerprint:-}
-      # the Orchestrator's worker profile is config-only (no event field carries it) —
-      # pass the knob through so a deploy/.env override (e.g. the stub-profile test
-      # posture) reaches the container instead of dying at the default
-      Orchestration__WorkerProfile: ${Orchestration__WorkerProfile:-azh-worker}
     volumes:
       # The Run Worker provisions agent containers — the Docker socket, read-write. The Incus
       # socket is deliberately ABSENT (ticket #92): the Incus transport is a restricted TLS
@@ -96,8 +92,8 @@ services:
       # Configuration plane — a directory bind: single-file binds break on atomic rename, so
       # reload-on-change (the settings file, ADR-0011) needs the whole directory, and nothing
       # mounts under it (a mountpoint inside the read-only parent bind fails mkdirat → EROFS).
-      # The repository registry is Postgres rows (ADR-0011), not a config-plane file; the
-      # Orchestrator still reads system.json until its group moves (ticket #118).
+      # settings.json is the config plane's only file: the repository registry is Postgres
+      # rows, system.json is deleted with its last reader (ticket #118).
       - ../deploy/config:/etc/pi-agent/config:ro
       # Host-managed secrets (read-only).
       - ${SECRETS_DIR:-../secrets}:/etc/pi-agent/secrets:ro

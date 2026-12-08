@@ -11,5 +11,38 @@
   "GithubSync": {
     "PollIntervalSeconds": 60,
     "BotLogin": "jsxhuz"
+  },
+  "Orchestrator": {
+    // MinCommandPermission — the minimum GitHub permission a command author must have.
+    // WorkerProfile — the agent profile every Run runs on; the run tree, container and
+    //   session mounts key on it. A profile name, not agent settings.
+    // MaxRunRetries — auto-retries of a failed Run before the Workflow parks for a human.
+    // DefaultBranchFallback — the PR base branch for a repository with no registry branch
+    //   (per-repository branches live in the repository registry, Postgres, ticket #116).
+    // ProfileSecrets — secret NAMES per agent profile: the Orchestrator freezes them into
+    //   run_scheduled; the Run Worker mounts the host-managed files read-only at
+    //   /run/secrets/<name>. Names only — values never travel through configuration.
+    // StatusLabels — the fixed Status label vocabulary the worker reports through
+    //   report_progress; unknown statuses are logged and never published.
+    // AwaitingUserLabel — the overlay label applied when a Workflow parks for a human,
+    //   removed on /resume.
+    // ProfileResumeSession — profiles whose /resume CONTINUES the previous Run's pi
+    //   session: the resumed Run inherits the previous Run's SessionId and the worker
+    //   mounts its session directory. Absent profile = fresh session (the default).
+    "MinCommandPermission": "write",
+    "WorkerProfile": "azh-worker",
+    "MaxRunRetries": 2,
+    "DefaultBranchFallback": "main",
+    "ProfileSecrets": {
+      "azh-worker": ["github-write-pat.txt", "auth.json"],
+      "stub": []
+    },
+    "StatusLabels": [
+      "grilling", "writing-spec", "implementing", "verifying", "delivered"
+    ],
+    "AwaitingUserLabel": "awaiting-user",
+    "ProfileResumeSession": {
+      "azh-worker": true
+    }
   }
 }

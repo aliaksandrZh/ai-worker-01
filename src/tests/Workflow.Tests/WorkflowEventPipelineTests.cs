@@ -11,6 +11,7 @@ using PiAgent.Orchestration;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -27,7 +28,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
     private readonly PostgresFixture _fx;
     private readonly string _configRoot = Path.Combine(
-        Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N"));
+        Path.GetTempPath(), "pi-agent-workflow-event-tests", Guid.NewGuid().ToString("N"));
     private IHost? _host;
 
     public WorkflowEventPipelineTests(PostgresFixture fx)
@@ -39,8 +40,8 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
 
-        // the EventLog delivery tuning comes from the settings file (ADR-0011) — the
-        // pipeline observes the cadence/attempts behavior from this fixture file
+        // the EventLog delivery tuning and the Orchestrator group come from the fixture
+        // settings file (ADR-0011) — the production shape the pipeline asserts
         Directory.CreateDirectory(_configRoot);
         await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
             {
@@ -49,6 +50,16 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
                 "VisibilityTimeoutSeconds": 30,
                 "MaxAttempts": 3,
                 "Batch": 10
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
               }
             }
             """);
@@ -85,6 +96,13 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             _host = null;
         }
 
+<<<<<<< HEAD
+=======
+        await _host.StopAsync();
+        _host.Dispose();
+        _host = null;
+
+>>>>>>> origin/main
         if (Directory.Exists(_configRoot))
             Directory.Delete(_configRoot, recursive: true);
     }
