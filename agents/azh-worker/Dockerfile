@@ -7,7 +7,7 @@
 # transport; there is no GitHub MCP server — `gh` is the worker's one GitHub interface
 # (ADR-0008; the gh CLI below shares the write PAT with git push).
 # The .NET SDK the worker builds/tests with is a FLEET policy, not a per-repository fit: the
-# worker runs against every repository in deploy/config/repositories.json, so the image carries
+# worker runs against every registered repository (the repository registry, ADR-0011), so the image carries
 # the latest SDK of the major the fleet is expected to use. A target repo's own global.json
 # (it arrives via the workspace clone) remains the repo's lever. Supporting a NEW SDK major =
 # bump this ARG = a profile image bump. Copied from the official image, never a curl|bash

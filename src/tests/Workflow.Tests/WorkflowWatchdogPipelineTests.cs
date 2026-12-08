@@ -9,6 +9,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
@@ -45,27 +46,30 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 publish_marker,
                 run_container,
                 orch_run,
-                orch_workflow
+                orch_workflow,
+                repository
             RESTART IDENTITY CASCADE
             """))
         {
             await command.ExecuteNonQueryAsync();
         }
 
+        // the registered repository comes from the repository registry in Postgres (ADR-0011),
+        // seeded through the fixture's DbContext — not from a config-plane file
+        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
+        {
+            context.Repositories.Add(new RepositoryEntity
+            {
+                Owner = "workflow-tests",
+                Name = "watchdog-fixture",
+                Enabled = true,
+                DefaultBranch = "main",
+            });
+            await context.SaveChangesAsync();
+        }
+
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        await File.WriteAllTextAsync(Path.Combine(configRoot, "repositories.json"), """
-            {
-              "repositories": [
-                {
-                  "owner": "workflow-tests",
-                  "name": "watchdog-fixture",
-                  "enabled": true,
-                  "default_branch": "main"
-                }
-              ]
-            }
-            """);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "system.json"), "{}");
 
         var settings = new Dictionary<string, string?>

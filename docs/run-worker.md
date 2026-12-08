@@ -77,7 +77,7 @@ RunInput {
   Profile,                        // azh-worker (the one profile; stub for pipeline tests)
   PrNumber?,                      // linked PR, if any
   AgentBranch?,                   // resumed Run: continue this branch/PR
-  DefaultBranch,                  // PR base (repositories config)
+  DefaultBranch,                  // PR base (the repository registry, ADR-0011)
   ReviewHeadSha?,                 // the pinned revision a review-feedback Run reviews
   SessionId,                      // the globally unique pi session id (run-session-id.md)
   RunGuid?,                       // the globally unique Run identity (ADR-0009)
@@ -89,7 +89,7 @@ RunInput {
 The Orchestrator fills every pointer from Workflow state at `run_scheduled`:
 `AgentBranch`/`ReviewHeadSha` are the Workflow's recorded pointers (the agent branch a
 resumed Run continues; the head sha pinned from `review_added`/`pr_updated`),
-`DefaultBranch` comes from the repositories config injected via Orchestrator options,
+`DefaultBranch` comes from the repository registry (ADR-0011) injected via Orchestrator options,
 `SessionId`/`ResumeRunId` implement the session-continuation rule
 ([orchestrator.md](orchestrator.md) §7). `RunGuid`/`ResumeRunGuid` implement the
 Run identity rule ([ADR-0009](adr/0009-run-guid-provisioning.md)): the Orchestrator

@@ -114,11 +114,13 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         Assert.Null(scheduled.Input.AgentBranch); // a fresh round clones plain
         Assert.Null(scheduled.Input.ReviewHeadSha);
         Assert.Null(scheduled.Input.PrNumber);
-        Assert.Equal("main", scheduled.Input.DefaultBranch); // fallback: no config entry
+        Assert.Equal("main", scheduled.Input.DefaultBranch); // fallback: no registry entry
     }
 
+    // the wiring fills Options.DefaultBranches from the repository registry in Postgres
+    // (ADR-0011); the reactor resolves the per-repo branch from the options map
     [Fact]
-    public async Task Default_branch_comes_from_the_repositories_config()
+    public async Task Default_branch_comes_from_the_repository_registry()
     {
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
             Options.Create(new OrchestrationOptions
