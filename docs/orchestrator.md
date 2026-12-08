@@ -164,8 +164,7 @@ The worker's `/resume` reply continues the previous Run's pi session (GLOSSARY
 "Handoff"): the globally unique session id is generated per Run, persisted on the run
 row and the `run_scheduled` event, and a resumed Run inherits the *session home's* id
 — the anchor run whose tree holds the session file — via `ResumeRunId` plus the anchor's
-provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`;
-[run-session-id.md](run-session-id.md)). Retries deliberately do the
+provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`). Retries deliberately do the
 opposite: a fresh session, so a failed Run's context is never resumed. Continuation is
 a profile setting (settings.json `Orchestrator:ProfileResumeSession`), on by default for `azh-worker` (ADR-0011).
 

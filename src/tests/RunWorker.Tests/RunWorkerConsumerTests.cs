@@ -332,7 +332,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     [Fact]
     public async Task A_callback_from_another_session_is_skipped_entirely()
     {
-        // the stale-spool scenario (docs/run-session-id.md "Instance-scoped callbacks"): a
+        // the stale-spool scenario (the "Instance-scoped callbacks" fix): a
         // previous DB lifetime's terminal must not settle the fresh run
         await StartRunAsync(StubInput() with { SessionId = "fresh" });
 
@@ -373,7 +373,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
     public async Task A_callback_without_a_sessionId_is_skipped_too()
     {
         // strict guard: after the session-id rollout a session-less body has no legitimate
-        // sender (docs/run-session-id.md) — pre-fix spool entries included
+        // sender — pre-fix spool entries included
         await StartRunAsync(StubInput() with { SessionId = "fresh" });
 
         await _consumer.HandleAsync(new AgentCallback

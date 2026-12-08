@@ -131,7 +131,7 @@ public sealed class RunWorkerConsumer(
             // the Run GUID (ADR-0009): the Bridge scopes its terminal, tool and heartbeat
             // eventIds by it — legacy rows keep the numeric id as the Bridge-facing key
             $"PI_RUN_ID={runKey}",
-            // the globally unique pi session id (docs/run-session-id.md): the Bridge opens pi
+            // the globally unique pi session id: the Bridge opens pi
             // with it and scopes terminal eventIds by it. Rows created before the field existed
             // carry null — the run id keeps them bootable on the legacy, run-id-scoped identity.
             $"PI_SESSION_ID={scheduled.Input.SessionId ?? scheduled.RunId.ToString()}",
@@ -376,7 +376,7 @@ public sealed class RunWorkerConsumer(
             return;
         }
 
-        // instance-scoped callback guard (docs/run-session-id.md "Instance-scoped callbacks"):
+        // instance-scoped callback guard:
         // a callback settles this run only if it names the run's own session. Anything else —
         // a mismatched or session-less body (pre-fix spool entries, foreign instances) — is not
         // ours; skip it entirely (covers every route incl. `tool`, which would otherwise post
@@ -568,7 +568,7 @@ public sealed class RunWorkerConsumer(
     }
 
     /// <summary>
-    /// The callback body's sessionId (docs/run-session-id.md) — parsed tolerantly like the git
+    /// The callback body's sessionId — parsed tolerantly like the git
     /// facts; the guard treats a missing one as "not ours".
     /// </summary>
     private static string? ParseSessionId(string? body)

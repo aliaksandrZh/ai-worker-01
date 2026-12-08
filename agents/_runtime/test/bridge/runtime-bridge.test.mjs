@@ -230,7 +230,7 @@ test("completedTerminal carries summary, git facts and session path — never ar
   // swallow the later run's terminal as the earlier run's redelivery (the run-12 incident)
   const laterRun = completedTerminal("sess-run-1", 2, "/session/run-1.jsonl", "s", gitFacts(workspace));
   assert.notEqual(laterRun.body.eventId, terminal.body.eventId);
-  assert.equal(terminal.body.sessionId, "sess-run-1"); // the guard key (docs/run-session-id.md)
+  assert.equal(terminal.body.sessionId, "sess-run-1"); // the guard key
   assert.equal(terminal.body.sessionFilePath, "/session/run-1.jsonl");
   assert.equal(terminal.body.result.summary, "s");
   assert.equal(terminal.body.result.branch, "agent/pipe-stub");
@@ -537,7 +537,7 @@ test("cancelledTerminal: deterministic id, reason and session path carried", () 
   assert.equal(entry.id, "evt-sess-run-7-7-cancelled");
   assert.equal(entry.route, "cancelled");
   assert.equal(entry.body.eventId, "evt-sess-run-7-7-cancelled");
-  assert.equal(entry.body.sessionId, "sess-run-7"); // the guard key (docs/run-session-id.md)
+  assert.equal(entry.body.sessionId, "sess-run-7"); // the guard key
   assert.equal(entry.body.reason, "stop_requested");
   assert.equal(entry.body.sessionFilePath, "/session/2026-11-21T15-31-18-187Z_run-7.jsonl");
   // the session path is absent when the handshake never discovered one
@@ -692,8 +692,8 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   assert.equal(cancelled.sessionId, `sess-${runId}`); // the terminal is instance-scoped
   assert.equal(cancelled.reason, "container stopped");
   assert.match(cancelled.sessionFilePath ?? "", /\.jsonl$/); // the discovered session path rides along
-  // the abort settled the agent: the session history carries it — under the session id
-  // (docs/run-session-id.md): the pi session file is named by `--session-id`
+  // the abort settled the agent: the session history carries it under the session id
+  // — the pi session file is named by `--session-id`
   const session = readFileSync(join(sessionDir, `sess-${runId}.jsonl`), "utf8");
   assert.match(session, /"aborted":true/);
   // the bridge recorded its terminal marker
@@ -817,7 +817,7 @@ test("bridge end-to-end tool route: a GUID-shaped PI_RUN_ID scopes every eventId
     `${runId}-tool-call-4`,
   ]);
   const terminal = fake.completedBodies[0];
-  // the double scope (docs/run-session-id.md): evt-<sessionId>-<runId>-terminal — both
+  // the double scope: evt-<sessionId>-<runId>-terminal — both
   // identifiers are the GUID here (the e2e derives the session id from PI_RUN_ID)
   assert.equal(terminal.eventId, `evt-sess-${runId}-${runId}-terminal`);
   assert.equal(terminal.sessionId, `sess-${runId}`);

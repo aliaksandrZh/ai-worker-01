@@ -459,7 +459,7 @@ public sealed class Orchestrator(
             DefaultBranch = DefaultBranchFor(workflow.Owner, workflow.Repo),
             ReviewHeadSha = resume ? workflow.HeadSha : null,
         };
-        // the globally unique pi session id (docs/run-session-id.md): generated here, persisted
+        // the globally unique pi session id: generated here, persisted
         // on the run row and the run_scheduled event — they must agree. A session-continuation
         // resume inherits the previous run's id instead (and names it via ResumeRunId); a
         // previous run without a session id (legacy row) falls back to a fresh id.

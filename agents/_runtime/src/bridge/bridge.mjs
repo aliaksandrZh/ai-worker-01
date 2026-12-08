@@ -35,7 +35,7 @@ import { completedTerminal, gitFacts } from "./terminal.mjs";
 
 const env = process.env;
 const runId = env.PI_RUN_ID || fail("PI_RUN_ID is required");
-// the Orchestrator's globally unique pi session id (docs/run-session-id.md): opens pi with
+// the Orchestrator's globally unique pi session id: opens pi with
 // `--session-id` and scopes the terminal eventIds — a reused run tree can never reopen another
 // run's session, and the worker's callback guard keys on this id.
 const sessionId = env.PI_SESSION_ID || fail("PI_SESSION_ID is required");
@@ -173,7 +173,7 @@ const headers = () => ({
 /** One HTTP call to the app host's events endpoint; resolves {ok, status, retryable, detail} — never throws. */
 async function post(route, body) {
   try {
-    // every spooled body carries the session id (docs/run-session-id.md): the worker's callback
+    // every spooled body carries the session id: the worker's callback
     // guard settles nothing that does not name this run's session — terminals, tool calls and
     // event echoes alike
     const stamped = { sessionId, ...body };
@@ -263,7 +263,7 @@ function terminalRejected(result) {
 
 function terminalBody(code, message) {
   return {
-    // terminal ids are scoped by the session id AND the run id (docs/run-session-id.md): a stale
+    // terminal ids are scoped by the session id AND the run id: a stale
     // spool terminal from a previous life never collides, and a continued session's later runs
     // stay distinct from earlier runs' terminals — the dedup must not swallow them
     id: `evt-${sessionId}-${runId}-failed`,

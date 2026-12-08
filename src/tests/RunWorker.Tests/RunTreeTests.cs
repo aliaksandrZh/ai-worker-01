@@ -5,8 +5,7 @@ using Xunit;
 namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
-/// Provisioning wipes the run tree's spool (docs/run-session-id.md "Instance-scoped callbacks",
-/// fix B): a reprovision means the previous attempt never settled, and its undelivered entries —
+/// Provisioning wipes the run tree's spool (the "Instance-scoped callbacks" fix B): a reprovision means the previous attempt never settled, and its undelivered entries —
 /// especially pre-session-id ones with no sessionId in the body — must never reach the Bridge.
 /// </summary>
 public sealed class RunTreeTests : IDisposable
