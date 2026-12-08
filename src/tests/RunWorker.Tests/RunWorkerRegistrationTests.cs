@@ -18,6 +18,30 @@ namespace PiAgent.RunWorker.Tests;
 /// </summary>
 public sealed class RunWorkerRegistrationTests
 {
+    /// <summary>The Incus group's effective values the incus-mode host carries: the
+    /// machine plane from env (compose.incus.yaml) and the settings-file keys from the
+    /// committed settings.json (ticket #120) — here as one flat list, since these tests
+    /// observe registration shape, not the file machinery.</summary>
+    private static readonly (string Key, string Value)[] IncusConfig =
+    [
+        ("Incus:Endpoint", "https://127.0.0.1:8443"),
+        ("Incus:CertificateFile", "/etc/pi-agent/secrets/incus-client.pem"),
+        ("Incus:Project", "azh"),
+        ("Incus:BridgeIp", "10.154.34.1"),
+        ("Incus:ServerFingerprint", ""),
+        ("Incus:BaseImageFingerprint", "base-fingerprint"),
+        ("Incus:RegistryPort", "5000"),
+        ("Incus:VmCpu", "6"),
+        ("Incus:VmMemory", "6GiB"),
+        ("Incus:MaxActiveVms", "3"),
+        ("Incus:DaemonPortBase", "23000"),
+        ("Incus:DaemonPortRange", "200"),
+        ("Incus:VmStartTimeoutSeconds", "120"),
+        ("Incus:DaemonRestartTimeoutSeconds", "30"),
+        ("Incus:VmAgentBootTimeoutSeconds", "60"),
+        ("Incus:WorkspaceRoot", "/var/lib/pi-agent/workspaces"),
+    ];
+
     private static ServiceProvider Host(params (string Key, string Value)[] settings)
     {
         var configuration = new ConfigurationBuilder()
@@ -76,8 +100,9 @@ public sealed class RunWorkerRegistrationTests
     {
         // the real manager resolves the durable registry, so the host must carry a db string
         using var host = Host(
-            ("RunWorker:ProvisionMode", "incus"),
-            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+            [("RunWorker:ProvisionMode", "incus"),
+             ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"),
+             ..IncusConfig]);
 
         var manager = host.GetRequiredService<IWorkflowVmManager>();
         Assert.IsType<WorkflowVmManager>(manager);
@@ -93,8 +118,9 @@ public sealed class RunWorkerRegistrationTests
         Assert.IsType<DirectContainerProvisionerSource>(direct.GetRequiredService<IContainerProvisionerSource>());
 
         using var incus = Host(
-            ("RunWorker:ProvisionMode", "incus"),
-            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+            [("RunWorker:ProvisionMode", "incus"),
+             ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"),
+             ..IncusConfig]);
         Assert.IsType<IncusContainerProvisionerSource>(incus.GetRequiredService<IContainerProvisionerSource>());
     }
 

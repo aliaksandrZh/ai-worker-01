@@ -30,12 +30,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         _fx = fx;
         _store = RunContainerSchema.Store(fx);
         _workspace = Path.Combine(Path.GetTempPath(), "pi-vm-daemon-tests", Guid.NewGuid().ToString("N"));
-        var incusOptions = Options.Create(new IncusOptions
-        {
-            BaseImageFingerprint = "base-fingerprint",
-            BridgeIp = "10.154.34.1",
-            RegistryPort = 5000,
-        });
+        var incusOptions = Options.Create(TestIncus.Options());
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions,
             Options.Create(new RunWorkerOptions
@@ -138,12 +133,9 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         // the probe answers false forever → the bounded wait throws — provisioning fails
         // with a named cause, never wedges (the consumer turns it into RunFailed)
         _probe.Alive = false;
-        var incusOptions = Options.Create(new IncusOptions
-        {
-            BaseImageFingerprint = "base-fingerprint",
-            BridgeIp = "10.154.34.1",
-            DaemonRestartTimeoutSeconds = 1,
-        });
+        var incus = TestIncus.Options();
+        incus.DaemonRestartTimeoutSeconds = 1;
+        var incusOptions = Options.Create(incus);
         var manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions,
             Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),

@@ -384,7 +384,7 @@ public sealed class WorkflowVmManager(
         var devices = new List<VmDevice>
         {
             new VmProxyDevice("docker-daemon", $"tcp:{bridgeIp}:{port}", $"tcp:{vmIp}:2375"),
-            new VmNicDevice("eth0", _incus.BridgeNetwork, vmIp),
+            new VmNicDevice("eth0", IncusOptions.BridgeNetwork, vmIp),
             new VmDiskDevice("runs", WorkspaceHostRoot, WorkspaceHostRoot),
         };
         if (SecretsHostDir.Length > 0)
