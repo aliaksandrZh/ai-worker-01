@@ -112,6 +112,27 @@ bridge IP from Incus (the source of truth) and reports everything else as missin
 wrong without changing it.
 _Avoid_: stale config, desync, env rot
 
+### Settings
+
+**Setting**:
+One typed configuration value read by the control plane or the worker — a knob with a
+name, a type, and an explicit value in the **Settings file** (system settings) or on a
+repository's registry record (repository settings). Machine-dependent values stay in
+`deploy/.env`; secret values never enter configuration.
+_Avoid_: config value, option, env var (that is a different plane), hardcode
+
+**Settings file**:
+The single home of system (global) **Settings**: `deploy/config/settings.json`,
+committed to the repo, every value explicit, reloaded on change. A missing or invalid
+value is an error — there are no defaults in code.
+_Avoid_: appsettings.json, env, config store
+
+**Repository settings**:
+The **Settings** specific to one repository, stored on its registry record in Postgres
+(today the PR base branch; VM image and agent settings are a future direction). Not the
+**Grilled label**, not user settings — there is no user scope.
+_Avoid_: project settings, per-repo overrides (informal)
+
 ### Commands
 
 **Command**:
