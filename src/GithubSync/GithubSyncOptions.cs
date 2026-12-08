@@ -16,10 +16,15 @@ public sealed class GithubSyncOptions
     /// <summary>The bot's GitHub login — command mentions only this user.</summary>
     public string BotLogin { get; init; } = "";   // required key; the initializer only satisfies nullability
 
+    /// <summary>The REST page size (per_page) the read API uses for issues, comments and reviews.</summary>
+    public int PageSize { get; init; }
+
     public static void Validate(GithubSyncOptions options)
     {
         if (options.PollIntervalSeconds <= 0)
             throw new ConfigException("configuration error: GithubSync:PollIntervalSeconds must be a positive integer");
+        if (options.PageSize <= 0)
+            throw new ConfigException("configuration error: GithubSync:PageSize must be a positive integer");
         if (string.IsNullOrWhiteSpace(options.BotLogin))
             throw new ConfigException("configuration error: GithubSync:BotLogin must be a non-empty login");
     }

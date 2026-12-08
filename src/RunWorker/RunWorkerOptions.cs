@@ -56,6 +56,15 @@ public sealed class RunWorkerOptions
     /// its claim's EnsureRunningAsync starts the VM back and frees the capacity slot.</summary>
     public int IdleVmStopMinutes { get; set; }
 
+    /// <summary>How long a newly started agent container may take to become running (seconds).</summary>
+    public int ContainerStartTimeoutSeconds { get; set; }
+
+    /// <summary>The interval the provisioner polls a starting container's state (seconds).</summary>
+    public int ContainerStatusPollIntervalSeconds { get; set; }
+
+    /// <summary>The watchdog sweep's cadence (seconds).</summary>
+    public int WatchdogPollIntervalSeconds { get; set; }
+
     public static void Validate(RunWorkerOptions options)
     {
         if (options.RunTimeoutSeconds <= 0)
@@ -68,6 +77,12 @@ public sealed class RunWorkerOptions
             throw new ConfigException("configuration error: RunWorker:IdleSweepSeconds must be a positive integer");
         if (options.IdleVmStopMinutes <= 0)
             throw new ConfigException("configuration error: RunWorker:IdleVmStopMinutes must be a positive integer");
+        if (options.ContainerStartTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: RunWorker:ContainerStartTimeoutSeconds must be a positive integer");
+        if (options.ContainerStatusPollIntervalSeconds <= 0)
+            throw new ConfigException("configuration error: RunWorker:ContainerStatusPollIntervalSeconds must be a positive integer");
+        if (options.WatchdogPollIntervalSeconds <= 0)
+            throw new ConfigException("configuration error: RunWorker:WatchdogPollIntervalSeconds must be a positive integer");
         if (string.IsNullOrWhiteSpace(options.AgentNetwork))
             throw new ConfigException("configuration error: RunWorker:AgentNetwork must be a non-empty network name");
         if (string.IsNullOrWhiteSpace(options.CallbackBaseUrl))

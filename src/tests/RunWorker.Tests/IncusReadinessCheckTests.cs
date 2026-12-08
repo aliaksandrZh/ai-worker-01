@@ -28,6 +28,8 @@ public sealed class IncusReadinessCheckTests
             Project = "azh",
             BridgeIp = "10.154.34.1",
             BaseImageFingerprint = fingerprint ?? "",
+            // the check's ceiling as the committed settings file carries it
+            ReadinessTimeoutSeconds = 3,
         };
         // the production shape (IncusTlsClient), with the fake daemon standing in for TLS —
         // the inner-handler overload keeps the transport's project scoping and base address

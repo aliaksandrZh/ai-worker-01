@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PiAgent.Events.Delivery;
 using PiAgent.Persistence;
 using PiAgent.Platform.Config;
@@ -38,6 +39,9 @@ public static class GithubSyncServiceCollectionExtensions
             };
         });
 
+        // the shared GitHub HTTP client settings (ADR-0011, ticket #132)
+        services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
+
         if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
             return services;
 
@@ -48,13 +52,15 @@ public static class GithubSyncServiceCollectionExtensions
 
         services.AddSingleton<IGithubReadApi>(sp =>
         {
+            var github = sp.GetRequiredService<IOptionsMonitor<GitHubOptions>>().CurrentValue;
+            var sync = sp.GetRequiredService<IOptionsMonitor<GithubSyncOptions>>().CurrentValue;
             var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_PAT_FILE"], "PI_AGENT_GITHUB_PAT_FILE",
                 "the sync polls with a fine-grained read-only PAT");
             return new RestGithubReadApi(GitHubHttp.Initialize(new HttpClient
             {
                 BaseAddress = new Uri("https://api.github.com/"),
-                Timeout = TimeSpan.FromSeconds(30),
-            }, pat, "pi-agent-sync"));
+                Timeout = TimeSpan.FromSeconds(github.HttpTimeoutSeconds),
+            }, pat, "pi-agent-sync"), sync.PageSize);
         });
         services.AddHostedService<GithubSyncWorker>();
         return services;

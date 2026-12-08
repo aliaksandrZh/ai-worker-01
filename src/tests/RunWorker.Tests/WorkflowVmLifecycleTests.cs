@@ -45,7 +45,9 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions, envOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, envOptions, incusOptions, NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions,
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()), envOptions, incusOptions,
+            NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -123,7 +125,16 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
               "DaemonRestartTimeoutSeconds": 30,
               "VmAgentBootTimeoutSeconds": 60,
               "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """);
 
@@ -505,6 +516,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         var consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(TestIncus.Options()),
             NullLogger<RunWorkerConsumer>.Instance);

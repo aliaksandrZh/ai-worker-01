@@ -40,6 +40,15 @@ public sealed class RunWorkerRegistrationTests
         ("Incus:VmAgentBootTimeoutSeconds", "60"),
         ("Incus:WorkspaceRoot", "/var/lib/pi-agent/workspaces"),
         ("Incus:DaemonDropInName", "40-tcp-listener.conf"),
+        ("Incus:BridgeNetwork", "incusbr0"),
+        ("Incus:DockerDaemonPort", "2375"),
+        ("Incus:BaseImageAlias", "azh-run-base"),
+        ("Incus:BaseImageBuildVm", "azh-img-build"),
+        ("Incus:OperationWaitSeconds", "600"),
+        ("Incus:ConnectTimeoutSeconds", "5"),
+        ("Incus:ReadinessTimeoutSeconds", "3"),
+        ("Incus:AgentBootPollIntervalSeconds", "1"),
+        ("Incus:DaemonPollIntervalSeconds", "1"),
     ];
 
     private static ServiceProvider Host(params (string Key, string? Value)[] settings)
@@ -50,6 +59,14 @@ public sealed class RunWorkerRegistrationTests
             ? []
             : new List<KeyValuePair<string, string?>> { new("RunWorker:ProvisionMode", "direct") };
         allSettings.AddRange(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)));
+        // the Docker Settings group as the committed settings.json carries it (a test may
+        // override any of these by passing the same key)
+        allSettings.AddRange(new List<KeyValuePair<string, string?>> {
+            new("Docker:SocketPath", "/var/run/docker.sock"),
+            new("Docker:SocketConnectTimeoutSeconds", "5"),
+            new("Docker:ReadinessConnectTimeoutSeconds", "2"),
+            new("Docker:ReadinessRequestTimeoutSeconds", "3"),
+        });
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(allSettings)
             .Build();

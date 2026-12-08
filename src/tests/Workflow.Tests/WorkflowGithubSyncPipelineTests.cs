@@ -52,7 +52,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
-                "BotLogin": "workflow-bot"
+                "BotLogin": "workflow-bot",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",
@@ -189,7 +190,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 0,
-                "BotLogin": "workflow-bot"
+                "BotLogin": "workflow-bot",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",
@@ -240,7 +242,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
-                "BotLogin": "workflow-bot-2"
+                "BotLogin": "workflow-bot-2",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",

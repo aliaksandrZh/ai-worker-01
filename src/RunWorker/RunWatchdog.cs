@@ -20,7 +20,9 @@ public sealed class RunWatchdog(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        // the cadence is read once (a PeriodicTimer's period is fixed at start); the per-Run
+        // budgets below re-read at every sweep, so an edited settings file applies live
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.CurrentValue.WatchdogPollIntervalSeconds));
         while (!stoppingToken.IsCancellationRequested)
         {
             try

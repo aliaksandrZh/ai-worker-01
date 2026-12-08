@@ -23,9 +23,12 @@ mirror must not be editable in separate places), bind paths (`STORAGE_*`, `SECRE
 `INCUS_BRIDGE_IP`, the Incus endpoint, certificate, server/base-image fingerprints and
 project, the PAT file paths, the Grafana admin credentials, the CI stub levers, the provisioning
 posture (ADR-0010's mode — it depends on what the machine has; CI has no Incus), and the
-container-internal bind targets the compose mounts pair with (`/var/lib/pi-agent/runs`,
-`/etc/pi-agent/secrets`). The posture is an agent-level knob in the larger picture — a
-repository/agent-scoped value later, not a system setting.
+app host's own container bind targets the compose mounts pair with
+(`/var/lib/pi-agent/runs`, `/etc/pi-agent/secrets`). The agent containers' internal paths
+are NOT machine plane: they moved into the settings file's Bridge group (ticket #132 —
+the worker injects them into the container, and they double as the container bind targets
+so mounts and runtime can never disagree). The posture is an agent-level knob in the
+larger picture — a repository/agent-scoped value later, not a system setting.
 
 The **repository registry is the only configuration that lives in Postgres**:
 `repositories.json` is deleted and the registry becomes rows

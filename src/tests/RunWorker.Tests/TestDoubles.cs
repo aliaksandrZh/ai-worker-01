@@ -5,6 +5,47 @@ using PiAgent.RunWorker.Incus;
 namespace PiAgent.RunWorker.Tests;
 
 /// <summary>
+/// The Runtime Bridge's Settings group as the committed deploy/config/settings.json carries
+/// it (ticket #132) — the tests' explicit baseline; a test overrides the members it exercises.
+/// </summary>
+public static class TestBridgeSettings
+{
+    public static BridgeOptions CommittedGroup() => new()
+    {
+        HttpDeliveryTimeoutSeconds = 30,
+        RetryBackoffSeconds = [1, 2, 4, 8, 16, 30],
+        TerminalRetryIntervalSeconds = 30,
+        EmptySpoolPollIntervalMs = 200,
+        RpcCommandTimeoutMs = 60000,
+        StopSettleWaitMs = 30000,
+        StdinGraceMs = 10000,
+        SigtermGraceMs = 5000,
+        ChildProcessPollIntervalMs = 250,
+        ChildProcessWaitIntervalMs = 3000,
+        InputFile = "/run/input.json",
+        Workspace = "/workspace",
+        SessionDir = "/session",
+        LogsDir = "/logs",
+        SpoolDir = "/spool",
+        MaxLogMb = 50,
+        GitAuthorName = "pi-coder-agent",
+        GitAuthorEmail = "pi-coder-agent@users.noreply.github.com",
+        AgentManifest = "/opt/pi-agent/profile/agent.json",
+        CcCompletionGuard = "",
+        StubStayAlive = false,
+    };
+
+    /// <summary>The committed group with the test's overrides applied.</summary>
+    public static BridgeOptions Group(params Action<BridgeOptions>[] overrides)
+    {
+        var options = CommittedGroup();
+        foreach (var apply in overrides)
+            apply(options);
+        return options;
+    }
+}
+
+/// <summary>
 /// A complete Incus options DTO for the fake-provisioner tests: the values the committed
 /// settings file carries (ticket #120 — the DTO has no code defaults, so tests state what
 /// the fixture file would). Machine-plane values mirror compose.incus.yaml's wiring.
@@ -30,6 +71,15 @@ public static class TestIncus
         VmAgentBootTimeoutSeconds = 60,
         WorkspaceRoot = "/var/lib/pi-agent/workspaces",
         DaemonDropInName = "40-tcp-listener.conf",
+        BridgeNetwork = "incusbr0",
+        DockerDaemonPort = 2375,
+        BaseImageAlias = "azh-run-base",
+        BaseImageBuildVm = "azh-img-build",
+        OperationWaitSeconds = 600,
+        ConnectTimeoutSeconds = 5,
+        ReadinessTimeoutSeconds = 3,
+        AgentBootPollIntervalSeconds = 1,
+        DaemonPollIntervalSeconds = 1,
     };
 }
 
@@ -60,7 +110,7 @@ public sealed class RecordingProvisioner : IContainerProvisioner
         return Task.FromResult<string?>("container-1");
     }
 
-    public Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, CancellationToken cancellationToken) =>
+    public Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, TimeSpan pollInterval, CancellationToken cancellationToken) =>
         Task.FromResult(true);
 
     public Task<ContainerSnapshot> GetContainerStateAsync(string container, CancellationToken cancellationToken) =>

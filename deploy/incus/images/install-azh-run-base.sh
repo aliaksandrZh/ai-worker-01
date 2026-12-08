@@ -12,6 +12,8 @@
 #   __BRIDGE_IP__          — the Incus bridge's host-side IPv4 (registry mirror target)
 #   __LAZYDOCKER_VERSION__ — the pinned lazydocker version (no leading "v")
 #   __DROP_IN_NAME__       — the docker systemd drop-in's file name (Incus:DaemonDropInName)
+#   __DAEMON_PORT__        — the VM's Docker TCP listener port (Incus:DockerDaemonPort —
+#                            the same key the worker's drift-repair baseline reads)
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -30,7 +32,7 @@ mkdir -p /etc/systemd/system/docker.service.d
 cat > /etc/systemd/system/docker.service.d/__DROP_IN_NAME__ <<EOF
 [Service]
 ExecStart=
-ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock
+ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:__DAEMON_PORT__ --containerd=/run/containerd/containerd.sock
 EOF
 # (An empty ExecStart= resets the stock unit line; `hosts` in daemon.json must NOT
 # be used — it conflicts with socket activation.)

@@ -171,14 +171,15 @@ NAT proxy device:
   address (derived from its daemon port) on the Incus bridge, the proxy listens on the
   bridge's host-side IPv4 (`tcp:<bridge>:<port>`, never `127.0.0.1`), and the daemon
   endpoint the registry's port keys is `tcp://<bridge-ip>:<port>`. The base image's
-  Docker daemon must listen on `tcp://0.0.0.0:2375` (a systemd drop-in; part of the
-  manually built image for now).
+  Docker daemon must listen on `tcp://0.0.0.0:<Incus:DockerDaemonPort>` (the settings
+  file's key — the same value the systemd drop-in and the worker's drift-repair baseline
+  use, ticket #132; part of the manually built image for now).
 - The agent container is provisioned **by the VM's daemon** (ticket #85): the same
   `ContainerPlan` and Docker API contract as direct mode — only the endpoint differs. The
   provisioning client resolves the endpoint from the run registry (per-workflow, cached);
   the consumer, the stop paths and the watchdog all resolve per-workflow too, so create,
   inspect and stop always speak to the daemon the container lives on.
-- The agent container receives `DOCKER_HOST=tcp://<vm-ip>:2375` — its own VM's daemon
+- The agent container receives `DOCKER_HOST=tcp://<vm-ip>:<Incus:DockerDaemonPort>` — its own VM's daemon
   (unsecured TCP is acceptable there: the VM's single tenant is that agent itself), and
   the per-Run callback base points at the bridge gateway + the app host's published port
   (`RunWorker:IncusCallbackPort`) — the app host's HTTP surface is published on the Incus

@@ -1,7 +1,13 @@
 # One multi-stage Dockerfile for the control plane.
-# Build: docker build --build-arg SERVICE=AppHost src/
+# Build: docker compose build (the task recipes export the image pins from the settings
+# file's Build group, deploy/config/settings.json — ticket #132; no defaults here).
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# the image pins are global ARGs so both FROMs resolve them (the task recipes pass the
+# settings file's Build group as build args — no defaults here, ticket #132)
+ARG DOTNET_SDK_IMAGE
+ARG DOTNET_ASPNET_IMAGE
+
+FROM ${DOTNET_SDK_IMAGE} AS build
 ARG SERVICE
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Packages.props PiAgent.slnx ./
@@ -15,7 +21,7 @@ COPY RunWorker/ ./RunWorker/
 COPY Hosts/ ./Hosts/
 RUN dotnet publish "Hosts/$SERVICE/PiAgent.$SERVICE.csproj" -c Release -o /app -p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM ${DOTNET_ASPNET_IMAGE}
 ARG SERVICE
 # curl is used by compose healthchecks (/healthz).
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*

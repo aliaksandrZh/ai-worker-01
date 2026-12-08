@@ -63,7 +63,7 @@ public static class SettingsOptionsExtensions
                     if (section[property.Name] is null)
                         throw new ConfigException($"configuration error: {keyPath} is missing from the settings file");
                 }
-                else if (property.PropertyType.IsClass)
+                else if (property.PropertyType.IsClass && !IsCollection(property.PropertyType))
                 {
                     var nested = section.GetSection(property.Name);
                     if (!nested.Exists())
@@ -72,6 +72,12 @@ public static class SettingsOptionsExtensions
                 }
             }
         }
+
+        // collections (arrays, IReadOnlyList<T>, …) bind through the config binder as a
+        // whole: their elements carry no settings keys, so the key-level checks stay the
+        // group's own validation concern (e.g. StatusLabels, RetryBackoffSeconds)
+        private static bool IsCollection(Type type) =>
+            typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
 
         private static bool IsScalar(Type type) =>
             type.IsPrimitive || type.IsEnum

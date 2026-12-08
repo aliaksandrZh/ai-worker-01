@@ -50,6 +50,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     private RunWorkerConsumer IncusConsumer(IncusOptions? incus = null, int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o =>
             {
                 o.WorkspaceRoot = _workspace;
@@ -61,6 +62,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     private RunWorkerConsumer DirectConsumer() =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
@@ -126,7 +128,16 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
               "DaemonRestartTimeoutSeconds": 30,
               "VmAgentBootTimeoutSeconds": 60,
               "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """);
 

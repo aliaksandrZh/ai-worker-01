@@ -2,8 +2,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
 using PiAgent.Publisher.Github;
@@ -21,6 +23,8 @@ public static class PublisherServiceCollectionExtensions
     public static IServiceCollection AddPublisher(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<PublisherOptions>().Bind(configuration.GetSection(PublisherOptions.SectionName));
+        // the shared GitHub HTTP client settings (ADR-0011, ticket #132)
+        services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
         services.AddSingleton(sp => new PostgresPublishMarkerStore(
             new Npgsql.NpgsqlDataSourceBuilder(configuration.GetConnectionString("DefaultDb")
                 ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")).Build(),
@@ -32,12 +36,13 @@ public static class PublisherServiceCollectionExtensions
 
         services.AddSingleton<IGithubWriteApi>(sp =>
         {
+            var github = sp.GetRequiredService<IOptionsMonitor<GitHubOptions>>().CurrentValue;
             var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_WRITE_PAT_FILE"], "PI_AGENT_GITHUB_WRITE_PAT_FILE",
                 "the Publisher publishes with a repo-scoped contents+write PAT");
             return new RestGithubWriteApi(GitHubHttp.Initialize(new HttpClient
             {
                 BaseAddress = new Uri("https://api.github.com/"),
-                Timeout = TimeSpan.FromSeconds(30),
+                Timeout = TimeSpan.FromSeconds(github.HttpTimeoutSeconds),
             }, pat, "pi-agent-publisher"), pat);
         });
 

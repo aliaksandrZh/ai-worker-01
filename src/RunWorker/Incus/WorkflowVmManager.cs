@@ -110,12 +110,13 @@ internal sealed record VmAddresses(string BridgeIp, string VmIp, int Port);
 /// proxy's listen, `tcp://{bridge-gateway}:{port}`), the VM's pinned static address (the
 /// agent container's DOCKER_HOST — its daemon is reachable there from inside the VM), and
 /// the bridge gateway (the app host's published HTTP surface, the callback base).</summary>
-public sealed record VmEndpoint(string BridgeIp, int Port, string VmIp)
+public sealed record VmEndpoint(string BridgeIp, int Port, string VmIp, int DockerDaemonPort)
 {
     /// <summary>The agent container's daemon handle: inside the VM the daemon listens on
-    /// 0.0.0.0:2375 and the VM's pinned address delivers there (unsecured TCP is acceptable
-    /// — the VM's single tenant is that agent itself, ADR-0010).</summary>
-    public string DockerHost => $"tcp://{VmIp}:2375";
+    /// 0.0.0.0:<DockerDaemonPort> (Incus:DockerDaemonPort) and the VM's pinned address
+    /// delivers there (unsecured TCP is acceptable — the VM's single tenant is that agent
+    /// itself, ADR-0010).</summary>
+    public string DockerHost => $"tcp://{VmIp}:{DockerDaemonPort}";
 }
 
 public sealed class WorkflowVmManager(
@@ -200,7 +201,7 @@ public sealed class WorkflowVmManager(
             ?? throw new IncusProvisioningException(
                 $"workflow {workflowId}: no VM in the run registry — incus provisioning never completed");
         var bridgeIp = BridgeHostIp(_incus.BridgeIp);
-        return new VmEndpoint(bridgeIp, registered.Port, VmIpFromPort(bridgeIp, registered.Port));
+        return new VmEndpoint(bridgeIp, registered.Port, VmIpFromPort(bridgeIp, registered.Port), _incus.DockerDaemonPort);
     }
 
     /// <summary>
@@ -222,10 +223,10 @@ public sealed class WorkflowVmManager(
             await vm.PushFileAsync(vmName, DaemonJsonPath, DaemonJson(addresses.BridgeIp), ct);
             drift = true;
         }
-        if (await vm.ReadFileAsync(vmName, DaemonDropInPath, ct) != DaemonDropIn)
+        if (await vm.ReadFileAsync(vmName, DaemonDropInPath, ct) != DaemonDropIn(_incus.DockerDaemonPort))
         {
             await vm.CreateDirectoryAsync(vmName, DaemonDropInDir, null, null, null, ct);
-            await vm.PushFileAsync(vmName, DaemonDropInPath, DaemonDropIn, ct);
+            await vm.PushFileAsync(vmName, DaemonDropInPath, DaemonDropIn(_incus.DockerDaemonPort), ct);
             drift = true;
         }
         if (!drift)
@@ -248,7 +249,7 @@ public sealed class WorkflowVmManager(
         {
             if (await daemonProbe.PingAsync(addresses.BridgeIp, addresses.Port, ct))
                 return;
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            await Task.Delay(TimeSpan.FromSeconds(_incus.DaemonPollIntervalSeconds), ct);
         }
         throw new IncusProvisioningException(
             $"VM daemon on tcp://{addresses.BridgeIp}:{addresses.Port} did not answer /_ping within {timeout.TotalSeconds:0.#}s of the config restart");
@@ -270,11 +271,13 @@ public sealed class WorkflowVmManager(
 
     /// <summary>The systemd drop-in adding the TCP listener to the stock dockerd ExecStart
     /// (the mirror's daemon.json must not carry `hosts`, which conflicts with socket activation).
-    /// A base-image change to the stock ExecStart means updating this string too.</summary>
-    internal const string DaemonDropIn = """
+    /// The listener port is Incus:DockerDaemonPort — the same key the base image's install
+    /// script bakes, so the drift repair's read-back compare sees the baked file. A
+    /// base-image change to the stock ExecStart means updating this string too.</summary>
+    internal static string DaemonDropIn(int dockerDaemonPort) => $"""
         [Service]
         ExecStart=
-        ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock
+        ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:{dockerDaemonPort} --containerd=/run/containerd/containerd.sock
         """;
 
     public async Task StopAsync(Guid workflowId, CancellationToken ct)
@@ -389,8 +392,8 @@ public sealed class WorkflowVmManager(
         var (bridgeIp, vmIp, port) = addresses;
         var devices = new List<VmDevice>
         {
-            new VmProxyDevice("docker-daemon", $"tcp:{bridgeIp}:{port}", $"tcp:{vmIp}:2375"),
-            new VmNicDevice("eth0", IncusOptions.BridgeNetwork, vmIp),
+            new VmProxyDevice("docker-daemon", $"tcp:{bridgeIp}:{port}", $"tcp:{vmIp}:{_incus.DockerDaemonPort}"),
+            new VmNicDevice("eth0", _incus.BridgeNetwork, vmIp),
             new VmDiskDevice("runs", WorkspaceHostRoot, WorkspaceHostRoot),
         };
         if (SecretsHostDir.Length > 0)
@@ -554,7 +557,7 @@ public interface IVmDaemonProbe
 /// <summary>The production probe: HTTP over plain TCP through the NAT proxy, one client per
 /// endpoint (cached — the manager polls). Connect/read failures answer false, so a
 /// connection timeout can never leak as a cancellation out of the provisioning flow.</summary>
-public sealed class VmDaemonProbe : IVmDaemonProbe
+public sealed class VmDaemonProbe(IOptions<DockerOptions> dockerOptions) : IVmDaemonProbe
 {
     private readonly ConcurrentDictionary<string, HttpClient> _clients = [];
 
@@ -563,7 +566,7 @@ public sealed class VmDaemonProbe : IVmDaemonProbe
         try
         {
             var client = _clients.GetOrAdd($"{bridgeIp}:{port}",
-                _ => SocketHttpClient.CreateTcp(bridgeIp, port));
+                _ => SocketHttpClient.CreateTcp(bridgeIp, port, dockerOptions.Value.SocketConnectTimeoutSeconds));
             using var response = await client.GetAsync("http://localhost/_ping", ct);
             return response.IsSuccessStatusCode;
         }

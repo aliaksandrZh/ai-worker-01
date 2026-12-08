@@ -47,7 +47,9 @@ ENV_EXAMPLE="deploy/.env.example"
 SETTINGS_CONFIG="deploy/config/settings.json"
 SECRETS_DIR="secrets"
 PROJECT="azh"
-ALIAS="azh-run-base"
+# the base image identity is the settings file's Incus group (ticket #132)
+ALIAS="$(sed -n 's/^[[:space:]]*"BaseImageAlias"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
+[ -n "$ALIAS" ] || { echo "Incus:BaseImageAlias is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
 COMPOSE="docker compose --env-file deploy/.env -f deploy/compose.yaml"
 COMPOSE_INCUS="$COMPOSE -f deploy/compose.incus.yaml"
 COMPOSE_PROJECT="pi-agent-control-plane"
@@ -195,6 +197,16 @@ def resumemap($p):   # Orchestrator:ProfileResumeSession — profile → boolean
     | flatten
   end;
 
+def posints($p):   # a non-empty array of positive integers (Bridge:RetryBackoffSeconds)
+  if (type == "array") and (length > 0) and ([.[] | (type == "number") and (. > 0) and (. == floor)] | all)
+  then [] else e($p; "must be a non-empty sequence of positive integers") end;
+
+def boolean($p):   # a JSON boolean (Bridge:StubStayAlive)
+  if type == "boolean" then [] else e($p; "must be a boolean") end;
+
+def stringish($p):   # a JSON string, possibly empty (Bridge:CcCompletionGuard — empty = off)
+  if type == "string" then [] else e($p; "must be a string (empty = off)") end;
+
 def valid($spec; $p):
   if $spec[0] == "posint" then posint($p)
   elif $spec[0] == "nonnegint" then nonnegint($p)
@@ -203,6 +215,9 @@ def valid($spec; $p):
   elif $spec[0] == "names" then names($p)
   elif $spec[0] == "labels" then labels($p)
   elif $spec[0] == "resumemap" then resumemap($p)
+  elif $spec[0] == "posints" then posints($p)
+  elif $spec[0] == "boolean" then boolean($p)
+  elif $spec[0] == "stringish" then stringish($p)
   else [] end;
 
 def group($name; $spec):
@@ -226,7 +241,10 @@ def group($name; $spec):
     Batch: ["posint"] }),
   group("GithubSync"; {
     PollIntervalSeconds: ["posint"],
-    BotLogin: ["nonempty", "login"] }),
+    BotLogin: ["nonempty", "login"],
+    PageSize: ["posint"] }),
+  group("GitHub"; {
+    HttpTimeoutSeconds: ["posint"] }),
   group("Orchestrator"; {
     MinCommandPermission: ["perm"],
     WorkerProfile: ["nonempty", "profile name"],
@@ -245,7 +263,56 @@ def group($name; $spec):
     VmStartTimeoutSeconds: ["posint"],
     DaemonRestartTimeoutSeconds: ["posint"],
     VmAgentBootTimeoutSeconds: ["posint"],
-    WorkspaceRoot: ["nonempty", "VM-internal path"] }),
+    WorkspaceRoot: ["nonempty", "VM-internal path"],
+    BridgeNetwork: ["nonempty", "network name"],
+    DockerDaemonPort: ["posint"],
+    BaseImageAlias: ["nonempty", "image alias"],
+    BaseImageBuildVm: ["nonempty", "VM name"],
+    OperationWaitSeconds: ["posint"],
+    ConnectTimeoutSeconds: ["posint"],
+    ReadinessTimeoutSeconds: ["posint"],
+    AgentBootPollIntervalSeconds: ["posint"],
+    DaemonPollIntervalSeconds: ["posint"] }),
+  group("Docker"; {
+    SocketPath: ["nonempty", "socket path"],
+    SocketConnectTimeoutSeconds: ["posint"],
+    ReadinessConnectTimeoutSeconds: ["posint"],
+    ReadinessRequestTimeoutSeconds: ["posint"] }),
+  group("Bridge"; {
+    HttpDeliveryTimeoutSeconds: ["posint"],
+    RetryBackoffSeconds: ["posints"],
+    TerminalRetryIntervalSeconds: ["posint"],
+    EmptySpoolPollIntervalMs: ["posint"],
+    RpcCommandTimeoutMs: ["posint"],
+    StopSettleWaitMs: ["posint"],
+    StdinGraceMs: ["posint"],
+    SigtermGraceMs: ["posint"],
+    ChildProcessPollIntervalMs: ["posint"],
+    ChildProcessWaitIntervalMs: ["posint"],
+    InputFile: ["nonempty", "container path"],
+    Workspace: ["nonempty", "container path"],
+    SessionDir: ["nonempty", "container path"],
+    LogsDir: ["nonempty", "container path"],
+    SpoolDir: ["nonempty", "container path"],
+    MaxLogMb: ["posint"],
+    GitAuthorName: ["nonempty", "git author name"],
+    GitAuthorEmail: ["nonempty", "git author email"],
+    AgentManifest: ["nonempty", "manifest path"],
+    CcCompletionGuard: ["stringish"],
+    StubStayAlive: ["boolean"] }),
+  group("Build"; {
+    PiVersion: ["nonempty", "version pin"],
+    NodeImage: ["nonempty", "image pin"],
+    DotnetSdkImage: ["nonempty", "image pin"],
+    DotnetAspnetImage: ["nonempty", "image pin"],
+    DockerCliImage: ["nonempty", "image pin"],
+    DockerComposeImage: ["nonempty", "image pin"],
+    GhVersion: ["nonempty", "version pin"],
+    PostgresImage: ["nonempty", "image pin"],
+    RegistryImage: ["nonempty", "image pin"],
+    LokiImage: ["nonempty", "image pin"],
+    AlloyImage: ["nonempty", "image pin"],
+    GrafanaImage: ["nonempty", "image pin"] }),
   group("RunWorker"; {
     RunTimeoutSeconds: ["posint"],
     StopGraceSeconds: ["nonnegint"],
@@ -254,7 +321,10 @@ def group($name; $spec):
     IdleVmStopMinutes: ["posint"],
     AgentNetwork: ["nonempty", "network name"],
     CallbackBaseUrl: ["nonempty", "base URL"],
-    ImageTag: ["nonempty", "tag"] }) ]
+    ImageTag: ["nonempty", "tag"],
+    ContainerStartTimeoutSeconds: ["posint"],
+    ContainerStatusPollIntervalSeconds: ["posint"],
+    WatchdogPollIntervalSeconds: ["posint"] }) ]
 | flatten | .[]
 ';
 
@@ -386,7 +456,10 @@ if [ "$REBUILD_BASE" = 1 ]; then
 fi
 
 base_fp="$(incus image list --format json "$ALIAS" | jq -r '.[0].fingerprint')"
-bridge_ip="$(incus network get incusbr0 ipv4.address | cut -d/ -f1)"
+# the managed bridge's name is the settings file's Incus:BridgeNetwork (ticket #132)
+BRIDGE_NETWORK="$(sed -n 's/^[[:space:]]*"BridgeNetwork"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
+[ -n "$BRIDGE_NETWORK" ] || { echo "Incus:BridgeNetwork is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
+bridge_ip="$(incus network get "$BRIDGE_NETWORK" ipv4.address | cut -d/ -f1)"
 
 if [ "$(env_value Incus__BaseImageFingerprint)" != "$base_fp" ]; then
   upsert_env Incus__BaseImageFingerprint "$base_fp"
@@ -417,14 +490,18 @@ fi
 echo "── 5/5 end-state ────────────────────────────────────────────────"
 FAILURES=0
 
-# every agent profile image (agents/<profile>/ → agent-<profile>:latest)
+# the agent image tag is the settings file's RunWorker:ImageTag (ticket #132)
+AGENT_IMAGE_TAG="$(sed -n 's/^[[:space:]]*"ImageTag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
+[ -n "$AGENT_IMAGE_TAG" ] || { echo "RunWorker:ImageTag is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
+
+# every agent profile image (agents/<profile>/ → agent-<profile>:<ImageTag>)
 for dir in agents/*/; do
   profile="$(basename "$dir")"
   [ "$profile" = "_runtime" ] && continue
-  if docker image inspect "agent-${profile}:latest" >/dev/null 2>&1; then
-    echo "» agent image present: agent-${profile}:latest"
+  if docker image inspect "agent-${profile}:${AGENT_IMAGE_TAG}" >/dev/null 2>&1; then
+    echo "» agent image present: agent-${profile}:${AGENT_IMAGE_TAG}"
   else
-    echo "✗ agent image missing: agent-${profile}:latest" >&2
+    echo "✗ agent image missing: agent-${profile}:${AGENT_IMAGE_TAG}" >&2
     FAILURES=$((FAILURES + 1))
   fi
 done

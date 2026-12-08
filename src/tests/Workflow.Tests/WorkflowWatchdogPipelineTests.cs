@@ -87,6 +87,64 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     ["AgentNetwork"] = "pi-agent-net",
                     ["CallbackBaseUrl"] = "http://app-host:8080",
                     ["ImageTag"] = "latest",
+                    ["ContainerStartTimeoutSeconds"] = "30",
+                    ["ContainerStatusPollIntervalSeconds"] = "1",
+                    ["WatchdogPollIntervalSeconds"] = "30",
+                },
+                ["Bridge"] = new Dictionary<string, object>
+                {
+                    ["HttpDeliveryTimeoutSeconds"] = 30,
+                    ["RetryBackoffSeconds"] = new[] { 1, 2, 4, 8, 16, 30 },
+                    ["TerminalRetryIntervalSeconds"] = 30,
+                    ["EmptySpoolPollIntervalMs"] = 200,
+                    ["RpcCommandTimeoutMs"] = 60000,
+                    ["StopSettleWaitMs"] = 30000,
+                    ["StdinGraceMs"] = 10000,
+                    ["SigtermGraceMs"] = 5000,
+                    ["ChildProcessPollIntervalMs"] = 250,
+                    ["ChildProcessWaitIntervalMs"] = 3000,
+                    ["InputFile"] = "/run/input.json",
+                    ["Workspace"] = "/workspace",
+                    ["SessionDir"] = "/session",
+                    ["LogsDir"] = "/logs",
+                    ["SpoolDir"] = "/spool",
+                    ["MaxLogMb"] = 50,
+                    ["GitAuthorName"] = "pi-coder-agent",
+                    ["GitAuthorEmail"] = "pi-coder-agent@users.noreply.github.com",
+                    ["AgentManifest"] = "/opt/pi-agent/profile/agent.json",
+                    ["CcCompletionGuard"] = "",
+                    ["StubStayAlive"] = false,
+                },
+                ["Docker"] = new Dictionary<string, object>
+                {
+                    ["SocketPath"] = "/var/run/docker.sock",
+                    ["SocketConnectTimeoutSeconds"] = 5,
+                    ["ReadinessConnectTimeoutSeconds"] = 2,
+                    ["ReadinessRequestTimeoutSeconds"] = 3,
+                },
+                ["Incus"] = new Dictionary<string, object>
+                {
+                    // direct mode never reads the Incus group; the keys ride along so the
+                    // fixture file mirrors the committed one
+                    ["VmCpu"] = 6,
+                    ["VmMemory"] = "6GiB",
+                    ["MaxActiveVms"] = 3,
+                    ["DaemonPortBase"] = 23000,
+                    ["DaemonPortRange"] = 200,
+                    ["VmStartTimeoutSeconds"] = 120,
+                    ["DaemonRestartTimeoutSeconds"] = 30,
+                    ["VmAgentBootTimeoutSeconds"] = 60,
+                    ["WorkspaceRoot"] = "/var/lib/pi-agent/workspaces",
+                    ["DaemonDropInName"] = "40-tcp-listener.conf",
+                    ["BridgeNetwork"] = "incusbr0",
+                    ["DockerDaemonPort"] = 2375,
+                    ["BaseImageAlias"] = "azh-run-base",
+                    ["BaseImageBuildVm"] = "azh-img-build",
+                    ["OperationWaitSeconds"] = 600,
+                    ["ConnectTimeoutSeconds"] = 5,
+                    ["ReadinessTimeoutSeconds"] = 3,
+                    ["AgentBootPollIntervalSeconds"] = 1,
+                    ["DaemonPollIntervalSeconds"] = 1,
                 },
                 ["Orchestrator"] = new Dictionary<string, object>
                 {
@@ -387,7 +445,7 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             Task.FromResult<string?>("fake-container-" + plan.Name);
 
         public Task<bool> StartAndWaitRunningAsync(
-            string container, TimeSpan timeout, CancellationToken cancellationToken) =>
+            string container, TimeSpan timeout, TimeSpan pollInterval, CancellationToken cancellationToken) =>
             Task.FromResult(true);
 
         public Task<ContainerSnapshot> GetContainerStateAsync(

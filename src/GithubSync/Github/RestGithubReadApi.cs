@@ -3,15 +3,16 @@ using PiAgent.Platform.GitHub;
 
 namespace PiAgent.GithubSync.Github;
 
-/// <summary>The production GitHub read adapter: REST, page-1-of-everything working-set reads (per_page=100, newest update first).</summary>
-public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
+/// <summary>The production GitHub read adapter: REST, page-1-of-everything working-set reads
+/// (per_page = GithubSync:PageSize, newest update first).</summary>
+public sealed class RestGithubReadApi(HttpClient httpClient, int pageSize) : IGithubReadApi
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<GithubItem>> ListItemsAsync(
         string owner, string repo, CancellationToken ct)
     {
-        var url = $"repos/{owner}/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc";
+        var url = $"repos/{owner}/{repo}/issues?state=all&per_page={pageSize}&sort=updated&direction=desc";
         var array = await GetArrayAsync(url, ct);
         var items = new List<GithubItem>();
         foreach (var item in array)
@@ -37,7 +38,7 @@ public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
     public async Task<IReadOnlyList<GithubComment>> ListCommentsAsync(
         string owner, string repo, long itemNumber, CancellationToken ct)
     {
-        var url = $"repos/{owner}/{repo}/issues/{itemNumber}/comments?per_page=100&sort=updated&direction=desc";
+        var url = $"repos/{owner}/{repo}/issues/{itemNumber}/comments?per_page={pageSize}&sort=updated&direction=desc";
         var array = await GetArrayAsync(url, ct);
         return array.Select(c => new GithubComment(
                 c.GetProperty("id").GetInt64(),
@@ -62,7 +63,7 @@ public sealed class RestGithubReadApi(HttpClient httpClient) : IGithubReadApi
     public async Task<IReadOnlyList<GithubReview>> ListReviewsAsync(
         string owner, string repo, long prNumber, CancellationToken ct)
     {
-        var array = await GetArrayAsync($"repos/{owner}/{repo}/pulls/{prNumber}/reviews?per_page=100", ct);
+        var array = await GetArrayAsync($"repos/{owner}/{repo}/pulls/{prNumber}/reviews?per_page={pageSize}", ct);
         return array
             .Where(r => r.TryGetProperty("submitted_at", out var submitted) && submitted.ValueKind == JsonValueKind.String)
             .Select(r => new GithubReview(

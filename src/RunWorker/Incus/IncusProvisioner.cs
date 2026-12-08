@@ -21,12 +21,6 @@ public sealed class IncusOptions
 {
     public const string SectionName = "Incus";
 
-    /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
-    /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses. A
-    /// machine constant, not a Setting: deploy/incus's scripts and the setup tooling
-    /// hardcode the same name.</summary>
-    public const string BridgeNetwork = "incusbr0";
-
     // --- machine plane (env via compose, ADR-0011) ---
 
     /// <summary>The daemon's HTTPS listener (its `core.https_address`): the unix socket is
@@ -130,6 +124,45 @@ public sealed class IncusOptions
     /// nullability.</summary>
     public string WorkspaceRoot { get; set; } = "";
 
+    /// <summary>The managed bridge network the VMs attach to (ticket #132): the nic
+    /// device's parent. The Incus deployment scripts read the same key, so the image,
+    /// the worker and the scripts can never disagree on the network.</summary>
+    public string BridgeNetwork { get; set; } = "";
+
+    /// <summary>The Docker TCP listener port INSIDE each VM (ticket #132): the daemon
+    /// drop-in's `-H` and the NAT proxy's connect target — one value across the runtime
+    /// and the base-image install/build scripts (the build script renders the same key
+    /// into the baked drop-in).</summary>
+    public int DockerDaemonPort { get; set; }
+
+    /// <summary>The base VM image's alias (`azh-run-base`): the build script re-points it
+    /// at the new fingerprint and Bootstrap/`.env` checks resolve to it (readiness checks
+    /// the fingerprint, never the alias).</summary>
+    public string BaseImageAlias { get; set; } = "";
+
+    /// <summary>The throwaway VM the base image is built in (`azh-img-build`).</summary>
+    public string BaseImageBuildVm { get; set; } = "";
+
+    /// <summary>How long the daemon may take to finish one VM operation (create/start/
+    /// stop/delete). The wait blocks on the daemon's own `/wait` endpoint, so this bounds
+    /// the block, not the poll.</summary>
+    public int OperationWaitSeconds { get; set; }
+
+    /// <summary>The TLS transport's connect ceiling (seconds): a dev-machine daemon on
+    /// host-loopback connects in milliseconds; anything longer is an outage.</summary>
+    public int ConnectTimeoutSeconds { get; set; }
+
+    /// <summary>One readiness check's ceiling (seconds; connect is bounded separately by
+    /// the TLS transport).</summary>
+    public int ReadinessTimeoutSeconds { get; set; }
+
+    /// <summary>The polling interval while waiting for the VM's Incus agent to boot (seconds).</summary>
+    public int AgentBootPollIntervalSeconds { get; set; }
+
+    /// <summary>The polling interval while waiting for the VM Docker daemon to answer
+    /// after its config restart (seconds).</summary>
+    public int DaemonPollIntervalSeconds { get; set; }
+
     /// <summary>The group's startup validation: every provisioning knob must carry a usable
     /// value — a missing key is already rejected by the binding (ADR-0011); an explicit but
     /// unusable one fails here, naming the key. The machine-plane values are not validated
@@ -155,6 +188,24 @@ public sealed class IncusOptions
             throw new ConfigException("configuration error: Incus:VmAgentBootTimeoutSeconds must be a positive integer");
         if (string.IsNullOrWhiteSpace(options.WorkspaceRoot))
             throw new ConfigException("configuration error: Incus:WorkspaceRoot must be a non-empty VM-internal path");
+        if (string.IsNullOrWhiteSpace(options.BridgeNetwork))
+            throw new ConfigException("configuration error: Incus:BridgeNetwork must be a non-empty network name");
+        if (options.DockerDaemonPort <= 0)
+            throw new ConfigException("configuration error: Incus:DockerDaemonPort must be a positive integer");
+        if (string.IsNullOrWhiteSpace(options.BaseImageAlias))
+            throw new ConfigException("configuration error: Incus:BaseImageAlias must be a non-empty image alias");
+        if (string.IsNullOrWhiteSpace(options.BaseImageBuildVm))
+            throw new ConfigException("configuration error: Incus:BaseImageBuildVm must be a non-empty VM name");
+        if (options.OperationWaitSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:OperationWaitSeconds must be a positive integer");
+        if (options.ConnectTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:ConnectTimeoutSeconds must be a positive integer");
+        if (options.ReadinessTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:ReadinessTimeoutSeconds must be a positive integer");
+        if (options.AgentBootPollIntervalSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:AgentBootPollIntervalSeconds must be a positive integer");
+        if (options.DaemonPollIntervalSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:DaemonPollIntervalSeconds must be a positive integer");
         if (string.IsNullOrWhiteSpace(options.DaemonDropInName)
             || options.DaemonDropInName.Contains('/')
             || !options.DaemonDropInName.EndsWith(".conf", StringComparison.Ordinal))
@@ -277,25 +328,43 @@ public static class VmDevices
 
 public sealed class IncusProvisioningClient : IVmProvisioner
 {
-    /// <summary>How long the daemon may take to finish one VM operation (create/start/stop/delete).
-    /// The wait blocks on the daemon's own `/wait` endpoint, so this bounds the block, not the poll.</summary>
-    private const int OperationWaitSeconds = 600;
-
     private readonly ILogger<IncusProvisioningClient> _logger;
 
     public IncusProvisioningClient(IOptions<IncusOptions> incusOptions, ILogger<IncusProvisioningClient> logger)
-        : this(new Lazy<HttpClient>(() => IncusTlsClient.Create(incusOptions.Value)),
-            TimeSpan.FromSeconds(incusOptions.Value.VmAgentBootTimeoutSeconds), logger) { }
+        : this(
+            incusOptions.Value.OperationWaitSeconds,
+            TimeSpan.FromSeconds(incusOptions.Value.AgentBootPollIntervalSeconds),
+            new Lazy<HttpClient>(() => IncusTlsClient.Create(incusOptions.Value)),
+            TimeSpan.FromSeconds(incusOptions.Value.VmAgentBootTimeoutSeconds),
+            logger) { }
 
-    internal IncusProvisioningClient(Lazy<HttpClient> http, TimeSpan agentBootTimeout, ILogger<IncusProvisioningClient> logger)
+    /// <summary>The tests' constructor: the same surface over a caller-provided HTTP client
+    /// (the fake daemon), with the operation wait and the agent-boot poll stated explicitly.</summary>
+    internal IncusProvisioningClient(
+        HttpClient http, int agentBootTimeoutMs, int operationWaitSeconds, int agentBootPollIntervalMs,
+        ILogger<IncusProvisioningClient> logger)
+        : this(operationWaitSeconds, TimeSpan.FromMilliseconds(agentBootPollIntervalMs),
+            new Lazy<HttpClient>(() => http), TimeSpan.FromMilliseconds(agentBootTimeoutMs), logger) { }
+
+    private IncusProvisioningClient(
+        int operationWaitSeconds, TimeSpan agentBootPollInterval, Lazy<HttpClient> http,
+        TimeSpan agentBootTimeout, ILogger<IncusProvisioningClient> logger)
     {
+        _operationWaitSeconds = operationWaitSeconds;
+        _agentBootPollInterval = agentBootPollInterval;
         _http = http;
         AgentBootTimeout = agentBootTimeout;
         _logger = logger;
     }
 
-    internal IncusProvisioningClient(HttpClient http, int agentBootTimeoutMs, ILogger<IncusProvisioningClient> logger)
-        : this(new Lazy<HttpClient>(() => http), TimeSpan.FromMilliseconds(agentBootTimeoutMs), logger) { }
+    /// <summary>How long the daemon may take to finish one VM operation (create/start/stop/delete,
+    /// Incus:OperationWaitSeconds). The wait blocks on the daemon's own `/wait` endpoint, so
+    /// this bounds the block, not the poll.</summary>
+    private readonly int _operationWaitSeconds;
+
+    /// <summary>The polling interval while waiting for the VM's Incus agent to boot
+    /// (Incus:AgentBootPollIntervalSeconds).</summary>
+    private readonly TimeSpan _agentBootPollInterval;
 
     /// <summary>The transport is built on first use: a missing certificate file is a
     /// misconfiguration the readiness check names, not a constructor-time crash of the
@@ -390,7 +459,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
             ? url.GetString()!
             : response.Headers.Location?.ToString()
                 ?? throw new IncusProvisioningException($"incus {what} '{vm}' answered 202 without an operation");
-        using var wait = await Http.GetAsync($"{operation}/wait?timeout={OperationWaitSeconds}", cancellationToken);
+        using var wait = await Http.GetAsync($"{operation}/wait?timeout={_operationWaitSeconds}", cancellationToken);
         var waitBody = await wait.Content.ReadAsStringAsync(cancellationToken);
         if (!wait.IsSuccessStatusCode)
             throw new IncusProvisioningException($"incus {what} '{vm}' wait answered {wait.StatusCode:D}: {waitBody}");
@@ -609,8 +678,6 @@ public sealed class IncusProvisioningClient : IVmProvisioner
     /// (observed against the real daemon). The daemon-config ensure must wait it out — a
     /// bounded poll of the same call, not a caller-visible failure that wedges a Run on a
     /// boot the VM is already performing.</summary>
-    private static readonly TimeSpan AgentBootPollInterval = TimeSpan.FromSeconds(1);
-
     internal readonly TimeSpan AgentBootTimeout;
 
     private Task WaitForVmAgentAsync(string vm, CancellationToken cancellationToken, Func<Task> operation) =>
@@ -630,7 +697,7 @@ public sealed class IncusProvisioningClient : IVmProvisioner
                 && DateTime.UtcNow < deadline)
             {
                 _logger.LogDebug("incus VM {vm}: the agent is still booting — retrying ({message})", vm, exception.Message);
-                await Task.Delay(AgentBootPollInterval, cancellationToken);
+                await Task.Delay(_agentBootPollInterval, cancellationToken);
             }
         }
     }

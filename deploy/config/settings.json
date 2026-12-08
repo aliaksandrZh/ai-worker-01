@@ -10,7 +10,15 @@
   },
   "GithubSync": {
     "PollIntervalSeconds": 60,
-    "BotLogin": "jsxhuz"
+    "BotLogin": "jsxhuz",
+    // PageSize — the REST page size (per_page) the sync's read API uses for issues,
+    //   comments and reviews.
+    "PageSize": 100
+  },
+  // the GitHub HTTP client's shared timeout — both GitHub clients (the sync's read
+  // client and the Publisher's write client) ride it.
+  "GitHub": {
+    "HttpTimeoutSeconds": 30
   },
   "Orchestrator": {
     // MinCommandPermission — the minimum GitHub permission a command author must have.
@@ -55,12 +63,36 @@
     "DaemonRestartTimeoutSeconds": 30,
     "VmAgentBootTimeoutSeconds": 60,
     "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
+    // the managed bridge network the VMs attach to — its name is also read by the Incus
+    //   deployment scripts (the bridge IP's source of truth), so image/worker/scripts can
+    //   never disagree on the network.
+    "BridgeNetwork": "incusbr0",
+    // the Docker TCP listener port INSIDE each VM (the daemon drop-in's -H and the
+    //   NAT proxy's connect target) — one value across the runtime and the base-image
+    //   install/build scripts (the build script renders the same key into the drop-in).
+    "DockerDaemonPort": 2375,
+    // the base VM image's alias (`azh-run-base`) and the throwaway build VM name
+    //   (`azh-img-build`) — read by the image build script and Bootstrap.
+    "BaseImageAlias": "azh-run-base",
+    "BaseImageBuildVm": "azh-img-build",
     // the docker systemd drop-in's FILE NAME (under /etc/systemd/system/docker.service.d) —
     // the path half of the drift-repair baseline; the base image bakes the same name: the
     // build script (deploy/incus/images/build-azh-run-base.sh) reads this key, so image and
     // worker can never disagree on the path (content stays byte-identical to
     // WorkflowVmManager.DaemonDropIn)
-    "DaemonDropInName": "40-tcp-listener.conf"
+    "DaemonDropInName": "40-tcp-listener.conf",
+    // how long the daemon may take to finish ONE VM operation (create/start/stop/delete);
+    //   the wait blocks on the daemon's own /wait endpoint.
+    "OperationWaitSeconds": 600,
+    // the TLS transport's connect ceiling — a dev-machine daemon on host-loopback connects
+    //   in milliseconds; anything longer is an outage, not a wait.
+    "ConnectTimeoutSeconds": 5,
+    // one readiness check's ceiling (connect is bounded separately by the TLS transport).
+    "ReadinessTimeoutSeconds": 3,
+    // polling interval while waiting for the VM's Incus agent to boot.
+    "AgentBootPollIntervalSeconds": 1,
+    // polling interval while waiting for the VM Docker daemon to answer after its restart.
+    "DaemonPollIntervalSeconds": 1
   },
   // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the agent
   // network, the direct-mode callback base and the agent image tag. The provisioning
@@ -77,6 +109,74 @@
     "IdleVmStopMinutes": 10,
     "AgentNetwork": "pi-agent-net",
     "CallbackBaseUrl": "http://app-host:8080",
-    "ImageTag": "latest"
+    "ImageTag": "latest",
+    // how long a newly started agent container may take to become running, and the
+    //   interval the provisioner polls its state while waiting.
+    "ContainerStartTimeoutSeconds": 30,
+    "ContainerStatusPollIntervalSeconds": 1,
+    // the watchdog sweep's cadence.
+    "WatchdogPollIntervalSeconds": 30
+  },
+  // the Docker Engine surface the worker and the readiness gate speak (the Unix socket in
+  // direct mode; the socket PATH is the same on every machine compose targets). The Incus
+  // mode's provisioning client rides the same Docker contract over TCP — the connect
+  // ceiling here bounds its TCP connects too.
+  "Docker": {
+    "SocketPath": "/var/run/docker.sock",
+    "SocketConnectTimeoutSeconds": 5,
+    // the readiness check's separate connect and request budgets.
+    "ReadinessConnectTimeoutSeconds": 2,
+    "ReadinessRequestTimeoutSeconds": 3
+  },
+  // the Runtime Bridge's operational settings (ticket #132): the worker injects them into
+  // the agent container as env (PI_* / BRIDGE_* / GIT_* / AGENT_* / CC_* / STUB_*), so the
+  // image carries no second copy — the bridge, entry, MCP server and stub read env and fail
+  // loudly when a value is missing. RetryBackoffSeconds is the spooled events' retry backoff
+  // sequence (seconds; terminal entries retry on TerminalRetryIntervalSeconds instead).
+  "Bridge": {
+    "HttpDeliveryTimeoutSeconds": 30,
+    "RetryBackoffSeconds": [1, 2, 4, 8, 16, 30],
+    "TerminalRetryIntervalSeconds": 30,
+    "EmptySpoolPollIntervalMs": 200,
+    "RpcCommandTimeoutMs": 60000,
+    "StopSettleWaitMs": 30000,
+    "StdinGraceMs": 10000,
+    "SigtermGraceMs": 5000,
+    "ChildProcessPollIntervalMs": 250,
+    "ChildProcessWaitIntervalMs": 3000,
+    // the container paths (the worker's bind targets are the same values) and the log cap.
+    "InputFile": "/run/input.json",
+    "Workspace": "/workspace",
+    "SessionDir": "/session",
+    "LogsDir": "/logs",
+    "SpoolDir": "/spool",
+    "MaxLogMb": 50,
+    // the agent commits' author identity (the entry sets it for branch-continue runs).
+    "GitAuthorName": "pi-coder-agent",
+    "GitAuthorEmail": "pi-coder-agent@users.noreply.github.com",
+    // the MCP server's fallback manifest path (no CLI argument).
+    "AgentManifest": "/opt/pi-agent/profile/agent.json",
+    // the workspace completion guard's workspace — empty = the guard stays off (the
+    // azh-worker's clarify/spec runs settle without a pushed branch; deliberate).
+    "CcCompletionGuard": "",
+    // test switch: keeps the stub process alive after a scenario settles (tests only).
+    "StubStayAlive": false
+  },
+  // the deployment/build plane (ticket #132): the pinned images and versions the
+  // Dockerfiles and compose interpolate — read by the task recipes (settings-env helper)
+  // and passed on as build args / image refs. Nothing duplicates them elsewhere.
+  "Build": {
+    "PiVersion": "1.6.0",
+    "NodeImage": "node:24-bookworm-slim",
+    "DotnetSdkImage": "mcr.microsoft.com/dotnet/sdk:10.0",
+    "DotnetAspnetImage": "mcr.microsoft.com/dotnet/aspnet:10.0",
+    "DockerCliImage": "docker:29.10.1-cli",
+    "DockerComposeImage": "docker:29.10.1-dind",
+    "GhVersion": "2.106.1",
+    "PostgresImage": "postgres:17",
+    "RegistryImage": "registry:2",
+    "LokiImage": "grafana/loki:3.6.22",
+    "AlloyImage": "grafana/alloy:v1.22.0",
+    "GrafanaImage": "grafana/grafana:13.3.1"
   }
 }

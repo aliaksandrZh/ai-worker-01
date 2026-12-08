@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#
+# Exports the deployment/build plane (deploy/config/settings.json's `Build` group plus the
+# agent image tag, RunWorker:ImageTag) as environment variables for docker compose
+# interpolation and docker build args (ticket #132). The committed settings file is the
+# single home of these values — compose and the Dockerfiles carry no duplicates: compose
+# interpolates `${POSTGRES_IMAGE:?...}`-style refs and the Dockerfiles take them as
+# build args, both sourced from here by the task recipes that run docker.
+#
+# Sourced, never executed: `source deploy/config/settings-env.sh`.
+# Fails (exit 1) when the settings file is missing or a value is empty — a broken
+# build plane must fail loudly, not build unpinned images.
+#
+set -euo pipefail
+
+_settings_env_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_settings_env_file="$_settings_env_dir/settings.json"
+[ -f "$_settings_env_file" ] || {
+  echo "settings-env: missing $_settings_env_file (it is committed to the repo — restore it)" >&2
+  exit 1
+}
+
+# `//` line comments out, string-aware (the settings grammar's comment handling — the
+# same strip deploy/scripts/bootstrap.sh applies before jq)
+_settings_env_json="$(awk '
+  {
+    line = $0; out = ""; in_str = 0; i = 1
+    while (i <= length(line)) {
+      c = substr(line, i, 1)
+      if (in_str) {
+        out = out c
+        if (c == "\\" && i < length(line)) { out = out substr(line, i + 1, 1); i += 2; continue }
+        if (c == "\"") in_str = 0
+        i++
+      } else {
+        if (c == "/" && substr(line, i + 1, 1) == "/") break
+        out = out c
+        if (c == "\"") in_str = 1
+        i++
+      }
+    }
+    print out
+  }' "$_settings_env_file")"
+
+_settings_env_export() {   # _settings_env_export <ENV_NAME> <jq-path>
+  local name="$1" value
+  value="$(jq -r "$2" <<<"$_settings_env_json")"
+  if [ -z "$value" ] || [ "$value" = "null" ]; then
+    echo "settings-env: $2 is missing or empty in $_settings_env_file — every Build value is explicit" >&2
+    exit 1
+  fi
+  export "$name=$value"
+}
+
+_settings_env_export DOTNET_SDK_IMAGE      '.Build.DotnetSdkImage'
+_settings_env_export DOTNET_ASPNET_IMAGE   '.Build.DotnetAspnetImage'
+_settings_env_export POSTGRES_IMAGE        '.Build.PostgresImage'
+_settings_env_export REGISTRY_IMAGE        '.Build.RegistryImage'
+_settings_env_export LOKI_IMAGE            '.Build.LokiImage'
+_settings_env_export ALLOY_IMAGE           '.Build.AlloyImage'
+_settings_env_export GRAFANA_IMAGE         '.Build.GrafanaImage'
+_settings_env_export PI_VERSION            '.Build.PiVersion'
+_settings_env_export NODE_IMAGE            '.Build.NodeImage'
+_settings_env_export DOCKER_CLI_IMAGE      '.Build.DockerCliImage'
+_settings_env_export DOCKER_COMPOSE_IMAGE  '.Build.DockerComposeImage'
+_settings_env_export GH_VERSION            '.Build.GhVersion'
+_settings_env_export AGENT_IMAGE_TAG       '.RunWorker.ImageTag'
+
+# the profile layers build FROM the shared runtime base at the configured tag — one
+# reference, both images built with it
+export AGENT_BASE_IMAGE="agent-runtime-base:${AGENT_IMAGE_TAG}"

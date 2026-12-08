@@ -43,8 +43,9 @@ public interface IContainerProvisioner
     /// `run_container` row, so an existing container can only be a leftover from a crashed
     /// provisioning.</summary>
     Task<string?> CreateContainerAsync(ContainerPlan plan, CancellationToken cancellationToken);
-    /// <summary>Starts the container then polls its state until `running`; false on exit/timeout.</summary>
-    Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, CancellationToken cancellationToken);
+    /// <summary>Starts the container then polls its state until `running`; false on exit/timeout.
+    /// The poll cadence is the caller's (RunWorker:ContainerStatusPollIntervalSeconds).</summary>
+    Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, TimeSpan pollInterval, CancellationToken cancellationToken);
     /// <summary>Observed container state; `removed` when Docker reports no such container; throws on outage.</summary>
     Task<ContainerSnapshot> GetContainerStateAsync(string container, CancellationToken cancellationToken);
     /// <summary>`docker stop`; true on stopped/already-stopped/already-gone, false when it cannot stop now.</summary>
@@ -198,7 +199,7 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
             throw new DockerProvisioningException($"docker network create '{network}' answered {response.StatusCode:D}: {body}");
     }
 
-    public async Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, CancellationToken cancellationToken)
+    public async Task<bool> StartAndWaitRunningAsync(string container, TimeSpan timeout, TimeSpan pollInterval, CancellationToken cancellationToken)
     {
         using var response = await _http.PostAsync($"http://localhost/containers/{container}/start", content: null, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -219,7 +220,7 @@ public sealed class DockerProvisioningClient : IContainerProvisioner
                     _logger.LogWarning("docker container {container} exited/dead while waiting for start", container);
                     return false;
             }
-            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            await Task.Delay(pollInterval, cancellationToken);
         }
         _logger.LogWarning("docker container {container} did not reach running within {timeout}", container, timeout);
         return false;

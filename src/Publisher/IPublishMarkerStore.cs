@@ -19,7 +19,6 @@ public sealed class PublisherOptions
 {
     public const string SectionName = "Publisher";
 
-    /// <summary>Bound but never read — the Publisher's credential comes from the
-    /// PI_AGENT_GITHUB_WRITE_PAT_FILE env var, not this property.</summary>
-    public string? PatFile { get; set; }
+    // no PatFile: the Publisher's credential comes from the PI_AGENT_GITHUB_WRITE_PAT_FILE
+    // env var — the bound-but-never-read Publisher:PatFile key was removed (ticket #132)
 }

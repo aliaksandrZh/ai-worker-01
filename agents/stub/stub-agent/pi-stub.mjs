@@ -248,8 +248,10 @@ function answerPrompt() {
   // one-shot sessions: after settling the agent is done with this run — exit regardless
   // of stdin state (the Bridge closes stdin after settle either way). STUB_STAY_ALIVE keeps the
   // process alive instead (exit on stdin EOF) so nudge-loop tests are deterministic — the agent
-  // answers the Bridge's follow-up prompts the same way.
-  if (process.env.STUB_STAY_ALIVE)
+  // answers the Bridge's follow-up prompts the same way. The switch's authoritative value is
+  // the central settings' Bridge group (Bridge:StubStayAlive), injected as env by the Run
+  // Worker; tests set it directly. Strict "true" — the worker always injects the explicit state.
+  if (process.env.STUB_STAY_ALIVE === "true")
     process.stdin.on("end", () => process.exit(0));
   else
     setTimeout(() => process.exit(0), 200);

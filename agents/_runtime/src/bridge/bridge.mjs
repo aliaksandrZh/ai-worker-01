@@ -39,14 +39,26 @@ const runId = env.PI_RUN_ID || fail("PI_RUN_ID is required");
 // `--session-id` and scopes the terminal eventIds — a reused run tree can never reopen another
 // run's session, and the worker's callback guard keys on this id.
 const sessionId = env.PI_SESSION_ID || fail("PI_SESSION_ID is required");
-const baseUrl = (env.PI_CALLBACK_BASE_URL || "http://app-host:8080").replace(/\/$/, "");
+const baseUrl = (env.PI_CALLBACK_BASE_URL || fail("PI_CALLBACK_BASE_URL is required")).replace(/\/$/, "");
 // the per-run token minted by the Run Worker at run_scheduled: the only credential the
 // container holds — it authorizes appending events for this run and nothing else (ADR-0001)
 const runToken = env.PI_RUN_TOKEN || fail("PI_RUN_TOKEN is required");
-// the run input (docs/run-worker.md): pointers written by the worker into the run tree
-const inputFile = env.PI_INPUT_FILE || "/run/input.json";
-const workspace = env.PI_WORKSPACE || "/workspace";
-const sessionDir = env.PI_SESSION_DIR || "/session";
+// the run input (docs/run-worker.md): pointers written by the worker into the run tree.
+// The container's paths and timings are the Bridge group of the central settings file
+// (deploy/config/settings.json, ADR-0011): the Run Worker injects them as env — the image
+// carries no second copy, so every value below is required, never defaulted.
+const inputFile = requiredEnv("PI_INPUT_FILE");
+const workspace = requiredEnv("PI_WORKSPACE");
+const sessionDir = requiredEnv("PI_SESSION_DIR");
+const httpDeliveryTimeoutMs = requiredInt("BRIDGE_HTTP_DELIVERY_TIMEOUT_SECONDS") * 1000;
+const backoffs = requiredIntList("BRIDGE_RETRY_BACKOFF_SECONDS");
+const terminalRetrySeconds = requiredInt("BRIDGE_TERMINAL_RETRY_INTERVAL_SECONDS");
+const emptySpoolPollMs = requiredInt("BRIDGE_EMPTY_SPOOL_POLL_INTERVAL_MS");
+const rpcCommandTimeoutMs = requiredInt("BRIDGE_RPC_COMMAND_TIMEOUT_MS");
+const maxLogBytes = requiredInt("PI_MAX_LOG_MB") * 1024 * 1024;
+const logsDir = requiredEnv("PI_LOGS_DIR");
+const spoolDir = requiredEnv("PI_SPOOL_DIR");
+const terminalMarker = join(spoolDir, ".terminal-delivered");
 // the image is the sole source of the runtime configuration — the baked env picks the
 // agent binary and its fixed flags; the Bridge appends only the per-Run session flags.
 // The agent process runs with cwd = the workspace (that cwd is pi's project scope). The stub default
@@ -60,6 +72,8 @@ const agentArgs = (env.PI_AGENT_ARGS || defaultStubAgent).split(" ").filter(Bool
 // the call is nudged back into the same RPC session (a follow-up prompt) at most PI_COMPLETION_NUDGES
 // times, then fails the run with `outcome_missing` (the task ends Failed).
 const COMPLETION_TOOL = "report_completion";
+// the nudge budget is baked image env (the Dockerfile's PI_COMPLETION_NUDGES — an image
+// contract, not a Bridge-group setting), so it keeps its clamp here
 const completionNudges = (() => {
   const parsed = Number(env.PI_COMPLETION_NUDGES);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 2;
@@ -69,10 +83,6 @@ const completionNudges = (() => {
 const mcpProbeTimeoutMs = clampSeconds(env.PI_MCP_PROBE_TIMEOUT_SECONDS, 5) * 1000;
 const heartbeatSeconds = clampSeconds(env.PI_HEARTBEAT_SECONDS, 15);
 const eventCadenceSeconds = clampSeconds(env.PI_EVENT_CADENCE_SECONDS, 5);
-const maxLogBytes = Number(env.PI_MAX_LOG_MB || 50) * 1024 * 1024;
-const logsDir = env.PI_LOGS_DIR || "/logs";
-const spoolDir = env.PI_SPOOL_DIR || "/spool";
-const terminalMarker = join(spoolDir, ".terminal-delivered");
 
 /** One readable console line per mapped RunEvent (the mapper's stream — only the allow-listed
  * route-`events` types actually reach the durable spool and the worker's `/events` endpoint). */
@@ -90,6 +100,26 @@ function echoRunEvent(body) {
 function fail(message) {
   process.stderr.write(`bridge: ${message}\n`);
   process.exit(4);
+}
+// every Bridge-group value arrives through env from the Run Worker (the settings file's
+// Bridge group, ticket #132) — a missing value is a wiring bug, never a default to hide
+function requiredEnv(name) {
+  const value = env[name];
+  if (typeof value !== "string" || value.length === 0)
+    fail(`${name} is required (the Run Worker injects the central settings' Bridge group)`);
+  return value;
+}
+function requiredInt(name) {
+  const parsed = Number(requiredEnv(name));
+  if (!Number.isFinite(parsed) || parsed <= 0)
+    fail(`${name} must be a positive number (got: ${env[name]})`);
+  return parsed;
+}
+function requiredIntList(name) {
+  const values = requiredEnv(name).split(",").map((part) => Number(part.trim()));
+  if (values.length === 0 || values.some((value) => !Number.isFinite(value) || value <= 0))
+    fail(`${name} must be a comma-separated list of positive numbers (got: ${env[name]})`);
+  return values;
 }
 function clampSeconds(value, fallback) {
   const parsed = Number(value);
@@ -181,7 +211,7 @@ async function post(route, body) {
       method: "post",
       headers: headers(),
       body: JSON.stringify({ route, body: stamped }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(httpDeliveryTimeoutMs),
     });
     if (response.ok) return { ok: true, status: response.status };
     const detail = (await response.text()).slice(0, 400);
@@ -206,8 +236,6 @@ const spool = openSpool(spoolDir, {
 /** Non-retryable statuses back off too, then park — but a parked entry is never dropped: a bridge
  * or container restart redelivers it (the endpoint restart cases), which is exactly the spool
  * redelivery contract. */
-const backoffs = [1, 2, 4, 8, 16, 30];
-
 async function deliverNext() {
   const entry = await spool.next();
   if (!entry) return null;
@@ -246,7 +274,9 @@ async function deliverNext() {
       log(`entry ${entry.id} parked as rejected — operator follow-up required\n`);
       process.exit(5);
     }
-    const wait = unbounded ? 30 : backoffs[Math.min(attempt, backoffs.length - 1)];
+    // terminal routes retry forever on their own interval; everything else walks the
+    // backoff sequence and parks when it is exhausted (the spool redelivers it later)
+    const wait = unbounded ? terminalRetrySeconds : backoffs[Math.min(attempt, backoffs.length - 1)];
     log(`retrying entry ${entry.id} in ${wait}s (${result.detail})\n`);
     await sleep(wait * 1000);
   }
@@ -282,7 +312,7 @@ function terminalBody(code, message) {
 async function senderLoop() {
   while (true) {
     const worked = await deliverNext();
-    if (worked === null) await sleep(200); // spool momentarily empty; producers keep appending
+    if (worked === null) await sleep(emptySpoolPollMs); // spool momentarily empty; producers keep appending
   }
 }
 
@@ -380,7 +410,7 @@ async function main() {
 
   // pi docs rpc.md: commands carry an id; the matching `response` repeats it. The correlator consumes
   // response records; every other stdout line is the realtime event stream.
-  const correlator = new RpcCorrelator((line) => agent.stdin.write(line + "\n"));
+  const correlator = new RpcCorrelator((line) => agent.stdin.write(line + "\n"), rpcCommandTimeoutMs);
   agent.on("error", (error) => log(`agent spawn error: ${error.message}\n`));
   agent.on("exit", (code, signal) => log(`agent exited code ${code} signal ${signal}\n`));
   const onAgentExit = new Promise((resolve) => {
@@ -464,6 +494,11 @@ async function main() {
         isSettled: () => settled,
         waitForExit: (ms) => Promise.race([onAgentExit, sleep(ms)]),
         log,
+        settleWaitMs: requiredInt("BRIDGE_STOP_SETTLE_WAIT_MS"),
+        stdinGraceMs: requiredInt("BRIDGE_STDIN_GRACE_MS"),
+        sigtermGraceMs: requiredInt("BRIDGE_SIGTERM_GRACE_MS"),
+        childProcessPollIntervalMs: requiredInt("BRIDGE_CHILD_PROCESS_POLL_INTERVAL_MS"),
+        childProcessWaitIntervalMs: requiredInt("BRIDGE_CHILD_PROCESS_WAIT_INTERVAL_MS"),
       });
       await finishCancelled();
     })().catch((error) => {
