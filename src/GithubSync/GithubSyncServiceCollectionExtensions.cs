@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events.Delivery;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
 using PiAgent.GithubSync.Github;
@@ -23,6 +24,11 @@ public static class GithubSyncServiceCollectionExtensions
 
         if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
             return services;
+
+        // the GithubSync Settings group (ADR-0011): reload-aware, a missing or invalid key
+        // fails host startup naming the key (the worker reads it at startup)
+        services.AddSettingsGroup<GithubSyncOptions>(
+            configuration, GithubSyncOptions.SectionName, GithubSyncOptions.Validate);
 
         services.AddSingleton<IGithubReadApi>(sp =>
         {

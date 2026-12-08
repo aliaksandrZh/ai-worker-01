@@ -11,6 +11,7 @@ using PiAgent.GithubSync;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -40,10 +41,11 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         await _fx.ResetAsync();
 
         Directory.CreateDirectory(_configRoot);
-        await File.WriteAllTextAsync(Path.Combine(_configRoot, "system.json"), """
+        await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
             {
-              "github": {
-                "bot_login": "workflow-bot"
+              "GithubSync": {
+                "PollIntervalSeconds": 1,
+                "BotLogin": "workflow-bot"
               }
             }
             """);
@@ -80,10 +82,16 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
-        _host = Host.CreateDefaultBuilder()
+        _host = SyncHostBuilder(_configRoot, settings).Build();
+
+        await _host.StartAsync();
+    }
+
+    private IHostBuilder SyncHostBuilder(string configRoot, IReadOnlyDictionary<string, string?> settings) =>
+        Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
@@ -93,11 +101,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
                 services.AddGithubSync(context.Configuration);
                 services.RemoveAll<IGithubReadApi>();
                 services.AddSingleton<IGithubReadApi>(_github);
-            })
-            .Build();
-
-        await _host.StartAsync();
-    }
+            });
 
     public async Task DisposeAsync()
     {
@@ -110,6 +114,105 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
 
         if (Directory.Exists(_configRoot))
             Directory.Delete(_configRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task Missing_settings_key_fails_host_startup_naming_the_key()
+    {
+        var configRoot = Path.Combine(_configRoot, "missing-bot-login");
+        Directory.CreateDirectory(configRoot);
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+            {
+              "GithubSync": {
+                "PollIntervalSeconds": 60
+              }
+            }
+            """);
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["EventLog:PollIntervalSeconds"] = "1",
+            ["EventLog:VisibilityTimeoutSeconds"] = "30",
+            ["EventLog:MaxAttempts"] = "3",
+            ["EventLog:Batch"] = "10",
+            ["Workers:GithubSync:Enabled"] = "true",
+            ["PI_AGENT_CONFIG_DIR"] = configRoot,
+        };
+        using var host = SyncHostBuilder(configRoot, settings).Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync());
+
+        Assert.IsType<ConfigException>(failure);
+        Assert.Contains("GithubSync:BotLogin", failure!.Message);
+    }
+
+    [Fact]
+    public async Task Invalid_settings_key_fails_host_startup_naming_the_key()
+    {
+        var configRoot = Path.Combine(_configRoot, "invalid-cadence");
+        Directory.CreateDirectory(configRoot);
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+            {
+              "GithubSync": {
+                "PollIntervalSeconds": 0,
+                "BotLogin": "workflow-bot"
+              }
+            }
+            """);
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["EventLog:PollIntervalSeconds"] = "1",
+            ["EventLog:VisibilityTimeoutSeconds"] = "30",
+            ["EventLog:MaxAttempts"] = "3",
+            ["EventLog:Batch"] = "10",
+            ["Workers:GithubSync:Enabled"] = "true",
+            ["PI_AGENT_CONFIG_DIR"] = configRoot,
+        };
+        using var host = SyncHostBuilder(configRoot, settings).Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync());
+
+        Assert.IsType<ConfigException>(failure);
+        Assert.Contains("GithubSync:PollIntervalSeconds", failure!.Message);
+    }
+
+    [Fact]
+    public async Task Rewriting_the_settings_file_mid_run_applies_on_the_next_sync_cycle()
+    {
+        // cycle 1 ran under the committed fixture settings — the fixture command proves it:
+        // only the old bot login (workflow-bot) derives a command from "@workflow-bot /start"
+        var firstCycle = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<UserCommand>().ToArray(),
+            commands => commands.Length == 1,
+            "the first sync cycle to derive the fixture command",
+            commands => $"UserCommand count: {commands.Length}");
+        Assert.Equal("start", firstCycle[0].Command);
+
+        await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
+            {
+              "GithubSync": {
+                "PollIntervalSeconds": 1,
+                "BotLogin": "workflow-bot-2"
+              }
+            }
+            """);
+        _github.Comments[301] =
+        [
+            new GithubComment(9002, "tester", "@workflow-bot-2 /start", DateTime.UtcNow, DateTime.UtcNow),
+        ];
+
+        // the mention only parses as a command under the NEW bot login — a UserCommand from
+        // comment 9002 proves the running worker re-read the settings file without a restart
+        var reloaded = await EventuallyAsync(
+            async () => (await _fx.AppendedAsync()).OfType<UserCommand>()
+                .Where(c => c.CommentId == 9002).ToArray(),
+            commands => commands.Length == 1,
+            "the next sync cycle to derive the command under the reloaded bot login",
+            commands => $"UserCommand count for comment 9002: {commands.Length}");
+        Assert.Equal("start", Assert.Single(reloaded).Command);
     }
 
     [Fact]

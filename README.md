@@ -87,7 +87,7 @@ One comment travels like this:
 See `src/README.md` for the full walkthrough; the short version:
 
 ```sh
-mkdir -p secrets               # sync PAT: its login must equal github.bot_login
+mkdir -p secrets               # sync PAT: its login must equal GithubSync:BotLogin in deploy/config/settings.json
 printf '<pat>' > secrets/github-sync-pat.txt
 printf '<write-pat>' > secrets/github-write-pat.txt
 task run                         # postgres + one-shot migrator + app-host + logging stack (direct)

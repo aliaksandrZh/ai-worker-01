@@ -93,10 +93,10 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Per-Run trees (workspace + session + input).
       - ${STORAGE_ROOT:-../runtime/runs}:/var/lib/pi-agent/runs
-      # Configuration plane — per-file mounts (a read-only parent bind can't host nested
-      # mountpoints; compose mkdirat → EROFS). The sync reads repositories.json + system.json.
-      - ../deploy/config/system.json:/etc/pi-agent/config/system.json:ro
-      - ../deploy/config/repositories.json:/etc/pi-agent/config/repositories.json:ro
+      # Configuration plane — a directory bind: single-file binds break on atomic rename, so
+      # reload-on-change (the settings file, ADR-0011) needs the whole directory. The sync
+      # reads settings.json + repositories.json; the Orchestrator reads system.json.
+      - ../deploy/config:/etc/pi-agent/config:ro
       # Host-managed secrets (read-only).
       - ${SECRETS_DIR:-../secrets}:/etc/pi-agent/secrets:ro
     depends_on:
