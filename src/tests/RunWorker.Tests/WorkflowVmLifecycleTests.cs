@@ -35,7 +35,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _log = fx.Log;
         _store = RunContainerSchema.Store(fx);
         _workspace = Path.Combine(Path.GetTempPath(), "pi-vm-lifecycle-tests", Guid.NewGuid().ToString("N"));
-        var incusOptions = Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" });
+        var incusOptions = Options.Create(TestIncus.Options());
         var runOptions = Options.Create(new RunWorkerOptions
         {
             WorkspaceRoot = _workspace,
@@ -44,7 +44,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, Options.Create(new IncusOptions()), NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, Options.Create(TestIncus.Options()), NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -105,16 +105,37 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_provisioned_vm_plan_carries_the_default_resource_limits()
+    public async Task The_vm_plan_s_limits_come_from_the_settings_file()
     {
-        // ticket #100: an unbounded VM (no limits.* — the default-profile shape) froze under
-        // a full solution build inside it; the provisioned plan pins the resource shape from
-        // the Incus:VmCpu / Incus:VmMemory knobs (configurable per dev machine)
-        await StartRunAsync(runId: 7);
+        // tickets #100 + #120: an unbounded VM (no limits.* — the default-profile shape)
+        // froze under a full solution build inside it; the provisioned plan pins the
+        // resource shape from the settings file's Incus:VmCpu / Incus:VmMemory — the DTO
+        // carries no code defaults (ADR-0011), so the file's values are what provisions
+        var incus = IncusSettingsTests.Resolve("""
+            {
+              "VmCpu": 2,
+              "VmMemory": "3GiB",
+              "MaxActiveVms": 3,
+              "DaemonPortBase": 23000,
+              "DaemonPortRange": 200,
+              "VmStartTimeoutSeconds": 120,
+              "DaemonRestartTimeoutSeconds": 30,
+              "VmAgentBootTimeoutSeconds": 60,
+              "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
+            }
+            """);
+
+        var manager = new WorkflowVmManager(
+            _vm, _probe, _store, Options.Create(incus),
+            Options.Create(new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
+
+        // the registry's VM row needs the workflow's parent row (the FK)
+        await _fx.SeedCorrelationAsync(2, 7);
+        await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
         var plan = Assert.Single(_vm.CreatedPlans);
-        Assert.Equal("6", plan.Config!["limits.cpu"]);
-        Assert.Equal("6GiB", plan.Config!["limits.memory"]);
+        Assert.Equal("2", plan.Config!["limits.cpu"]);
+        Assert.Equal("3GiB", plan.Config!["limits.memory"]);
     }
 
     [Fact]
@@ -532,13 +553,13 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
-            Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" }),
+            Options.Create(TestIncus.Options()),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
     private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null) =>
-        new(_vm, _probe, _store, Options.Create(incus ?? new IncusOptions()),
+        new(_vm, _probe, _store, Options.Create(incus ?? TestIncus.Options()),
             Options.Create(run ?? new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
 
     [Fact]
@@ -546,13 +567,10 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         // ticket #100: the limits are configuration (Incus:VmCpu / Incus:VmMemory), not
         // constants — each dev machine pins its own resource shape
-        var manager = Manager(incus: new IncusOptions
-        {
-            BaseImageFingerprint = "base-fingerprint",
-            BridgeIp = "10.154.34.1",
-            VmCpu = 8,
-            VmMemory = "16GiB",
-        });
+        var incus = TestIncus.Options();
+        incus.VmCpu = 8;
+        incus.VmMemory = "16GiB";
+        var manager = Manager(incus: incus);
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
@@ -580,8 +598,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.For(3), "pi-vm-other", 23000));
 
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" });
-        await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
+        await Manager(incus: TestIncus.Options()).EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
         var registered = await _store.GetVmAsync(TestWorkflowIds.Two);
         Assert.Equal(23001, registered!.Port); // the claimed 23000 was skipped
@@ -593,8 +610,10 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         // the bridge IP is configuration (Incus:BridgeIp, compose's INCUS_BRIDGE_IP): a
         // restricted certificate sees a redacted network config, so the manager has no
         // daemon-side fallback — empty configuration is the misconfigured case
+        var incus = TestIncus.Options();
+        incus.BridgeIp = "";
         await Assert.ThrowsAsync<IncusProvisioningException>(
-            () => Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "" })
+            () => Manager(incus: incus)
                 .EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None));
         Assert.Null(await _store.GetVmAsync(TestWorkflowIds.Two));
     }
@@ -685,7 +704,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     [Fact]
     public async Task The_device_plan_omits_secrets_when_none_are_configured()
     {
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
+        var manager = Manager(incus: TestIncus.Options(),
             run: new RunWorkerOptions { WorkspaceRoot = "/host/runs", SecretsHostDir = "", SecretsDir = "" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
@@ -699,7 +718,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         // the worker's own container view differs from the host path (ADR-0010): the disk
         // device must carry the HOST path the VM's daemon resolves the binds from
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
+        var manager = Manager(incus: TestIncus.Options(),
             run: new RunWorkerOptions { WorkspaceRoot = "/var/lib/pi-agent/runs", WorkspaceHostRoot = "/host/runs" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
@@ -739,11 +758,16 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
     }
 
-    private WorkflowVmManager Manager() =>
-        new(_vm, _probe, _store,
-            Options.Create(new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1", DaemonPortBase = 23790, DaemonPortRange = 20 }),
+    private WorkflowVmManager Manager()
+    {
+        var incus = TestIncus.Options();
+        incus.DaemonPortBase = 23790;
+        incus.DaemonPortRange = 20;
+        return new(_vm, _probe, _store,
+            Options.Create(incus),
             Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
             NullLogger<WorkflowVmManager>.Instance);
+    }
 
     [Fact]
     public async Task An_orphan_vm_claims_its_port_so_its_derived_ip_is_not_double_booked()

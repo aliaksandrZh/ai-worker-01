@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
@@ -22,7 +23,12 @@ public static class RunWorkerServiceCollectionExtensions
     {
         services.AddOptions<RunWorkerOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
         services.AddDockerSocket(configuration);
-        services.AddOptions<IncusOptions>().Bind(configuration.GetSection(IncusOptions.SectionName));
+        // the Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from
+        // the settings file, the machine-plane values from env — no defaults, validated on
+        // first read. Incus-mode consumers read the group at startup (the readiness gate,
+        // the VM manager), so a missing or invalid key fails host startup naming the key;
+        // direct mode never reads the group.
+        services.AddSettingsGroup<IncusOptions>(configuration, IncusOptions.SectionName, IncusOptions.Validate);
         // ADR-0010: incus mode is opt-in; direct (the default) keeps today's readiness set
         // unchanged. In incus mode the app host's readiness set gains the Incus gate — daemon
         // reachable, base VM image present — so misconfiguration fails fast, not mid-Run.

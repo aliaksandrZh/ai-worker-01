@@ -13,11 +13,11 @@ public sealed class IncusConfigurationException(string message) : Exception(mess
 
 /// <summary>
 /// The hardened Incus transport (ticket #92, amending ADR-0010): the Run Worker is a
-/// restricted TLS client — HTTPS to the daemon's listener (`Incus:Endpoint`, default
-/// `https://127.0.0.1:8443`) with a client certificate from the host-managed secrets
+/// restricted TLS client — HTTPS to the daemon's listener (`Incus:Endpoint`, compose
+/// wires the daemon's listener) with a client certificate from the host-managed secrets
 /// mount (`Incus:CertificateFile`, the same pattern as the GitHub PAT files; never baked
 /// into an image, never an environment value). The certificate is trusted by Incus only
-/// for the configured project (`Incus:Project`, default `azh`), so every request is
+/// for the configured project (`Incus:Project`), so every request is
 /// scoped to it — the daemon itself refuses everything else (a restricted certificate
 /// gets 403 outside its project), and this transport carries the project on every URL.
 /// The daemon's self-signed server certificate is accepted as-is (the endpoint is host-

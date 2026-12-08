@@ -44,5 +44,16 @@
     "ProfileResumeSession": {
       "azh-worker": true
     }
+  },
+  "Incus": {
+    "VmCpu": 6,
+    "VmMemory": "6GiB",
+    "MaxActiveVms": 3,
+    "DaemonPortBase": 23000,
+    "DaemonPortRange": 200,
+    "VmStartTimeoutSeconds": 120,
+    "DaemonRestartTimeoutSeconds": 30,
+    "VmAgentBootTimeoutSeconds": 60,
+    "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
   }
 }
