@@ -2,7 +2,8 @@
 
 > Events are delivered through the Postgres Event Log ([../eventlog.md](../eventlog.md),
 > [ADR-0002](../adr/0002-event-log.md)) — this document is their vocabulary, not their
-> transport. The C# records live in `src/Events/Events/` (`IEvent.cs` indexes them).
+> transport. The C# records live in `src/Events/Events/`; `EventRegistry.cs` maps type
+> names to payload types.
 >
 > An **event** is anything the Orchestrator must react to: a user Command, a GitHub
 > state change, or the worker's tool call. Only three things wake the worker
@@ -31,14 +32,15 @@ Raw normalized GitHub state changes — the only GitHub facts any other module c
 ([../github-sync.md](../github-sync.md)); GithubSync derives `user_command` from parsed
 comments. Each carries a content-fingerprinted `eventId`; the EventLog's unique
 `(type, eventId)` index silently drops a re-detected identical change. Stream key: the
-root item, else the repo.
+root item (`item:owner/repo#n`); the Bridge's raw `agent_callback` rows ride the
+`global` stream.
 
 | Event | Carries | Effect on the loop |
 |---|---|---|
 | `item_changed` | issue/PR: title, body, state, labels — the item's whole visible state; the eventId fingerprints all of it | nothing — no wake, no queue |
 | `item_closed` | explicit terminal beat when the root item closes | closes the Workflow; in-flight Runs stop, as on `/stop`; nothing woken |
-| `comment_changed` | added / edited / **deleted** (tombstone flag) | nothing by itself; the source of `user_command` |
-| `review_added` | submitted review on the PR: verdict + body + inline comments | the **Review wake** (GLOSSARY): schedules a resume-like Run only when the Workflow is idle (`delivered` or `waiting_for_human`, no active Run); ignored while a Run is active; dedup is inherent (fingerprint) plus the wake gate |
+| `comment_changed` | added / edited (deletion is not detected — a removed comment simply disappears from the re-detection) | nothing by itself; the source of `user_command` |
+| `review_added` | submitted review on the PR: verdict + body | the **Review wake** (GLOSSARY): schedules a resume-like Run only when the Workflow is idle (`delivered` or `waiting_for_human`, no active Run); ignored while a Run is active; dedup is inherent (fingerprint) plus the wake gate |
 | `pr_updated` | new commits on the PR (head sha) | never wakes the worker — pins the revision (the Workflow's review head) a review-feedback Run reviews |
 
 ## Agent tool events
@@ -106,7 +108,7 @@ another reason (missing image, unavailable environment), the worker refuses and 
 
 - **The agent's content writes** (comments, the PR it creates) are the worker's own
   `gh` acts (ADR-0008) — no event announces them; the Orchestrator consumes only the
-  seven tool events above. See the publication rule in [tools.md](tools.md).
+  six tool events above. See the publication rule in [tools.md](tools.md).
 - **User-facing notifications** (failures, rejections, cancellations) are Orchestrator
   output, never input events.
 - **Issue edits, ordinary comments, label changes** — not in the vocabulary at all;
