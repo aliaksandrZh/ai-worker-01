@@ -127,7 +127,9 @@ export function listChildPids(ppid) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(predicate, budgetMs, label, pollIntervalMs = 250) {
+async function waitFor(predicate, budgetMs, label, pollIntervalMs) {
+  if (!(Number.isFinite(pollIntervalMs) && pollIntervalMs > 0))
+    throw new Error("waitFor: pollIntervalMs is required (the Bridge group's ChildProcessPollIntervalMs)");
   const deadline = Date.now() + budgetMs;
   while (!predicate() && Date.now() < deadline)
     await sleep(pollIntervalMs);

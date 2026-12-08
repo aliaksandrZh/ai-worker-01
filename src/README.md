@@ -44,7 +44,9 @@ Outside `src/` (repo root):
 ```sh
 task run                  # postgres → migrator → app-host + logging stack; --wait gates a green start
                           # after any src/ change: task rebuild first, then task run
-docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
+# compose parses the whole file, so even an exec needs the settings-exported build values
+source deploy/config/settings-env.sh \
+  && docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 task log                  # each service logs JSON lines
 open http://localhost:3000 # the same logs in one place: "Pi Agent Logs" dashboard (admin / GRAFANA_ADMIN_PASSWORD)
 task down

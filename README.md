@@ -97,7 +97,9 @@ printf '<write-pat>' > secrets/github-write-pat.txt
 task run                         # postgres + one-shot migrator + app-host + logging stack (direct)
 task run-incus                   # the same, layered with compose.incus.yaml (the Incus transport)
 task build-agents              # agent-runtime-base + agent-<profile>:latest (idempotent)
-docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
+# compose parses the whole file, so even an exec needs the settings-exported build values
+source deploy/config/settings-env.sh \
+  && docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 ```
 
 CI runs on GitHub Actions for every pull request (`.github/workflows/ci.yml` — two

@@ -35,24 +35,18 @@ cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relat
 
 SETTINGS="deploy/config/settings.json"
 INNER="deploy/incus/images/install-azh-run-base.sh"
-# the settings-file value of one Incus-group key: string keys via setting_str, integer
-# keys via setting_int (the same shape the DaemonDropInName read already used)
-setting_str() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$SETTINGS" | head -n1; }
-setting_int() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" "$SETTINGS" | head -n1; }
-
+# the settings-file readers are shared (deploy/config/settings-read.sh — ticket #132)
+source deploy/config/settings-read.sh
 BUILD_VM="$(setting_str BaseImageBuildVm)"
 ALIAS="$(setting_str BaseImageAlias)"
 BRIDGE_NETWORK="$(setting_str BridgeNetwork)"
 DOCKER_DAEMON_PORT="$(setting_int DockerDaemonPort)"
 DROP_IN_NAME="$(setting_str DaemonDropInName)"
-for key_value in "BaseImageBuildVm:$BUILD_VM" "BaseImageAlias:$ALIAS" "BridgeNetwork:$BRIDGE_NETWORK" \
-                 "DockerDaemonPort:$DOCKER_DAEMON_PORT" "DaemonDropInName:$DROP_IN_NAME"; do
-  key="${key_value%%:*}"; value="${key_value#*:}"
-  [ -n "$value" ] || {
-    echo "Incus:$key is missing or empty in $SETTINGS — refusing to bake an image the worker does not read" >&2
-    exit 1
-  }
-done
+require_setting "Incus:BaseImageBuildVm" "$BUILD_VM"   # refusing to bake an image the worker does not read
+require_setting "Incus:BaseImageAlias" "$ALIAS"
+require_setting "Incus:BridgeNetwork" "$BRIDGE_NETWORK"
+require_setting "Incus:DockerDaemonPort" "$DOCKER_DAEMON_PORT"
+require_setting "Incus:DaemonDropInName" "$DROP_IN_NAME"
 DOCKER_VERSION="${DOCKER_VERSION:-5:29.10.1-1~ubuntu.24.04~noble}"
 LAZYDOCKER_VERSION="${LAZYDOCKER_VERSION:-0.25.2}"
 # The bridge IP comes from Incus itself, on the settings-named network — the source of

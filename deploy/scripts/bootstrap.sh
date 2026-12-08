@@ -47,9 +47,12 @@ ENV_EXAMPLE="deploy/.env.example"
 SETTINGS_CONFIG="deploy/config/settings.json"
 SECRETS_DIR="secrets"
 PROJECT="azh"
-# the base image identity is the settings file's Incus group (ticket #132)
-ALIAS="$(sed -n 's/^[[:space:]]*"BaseImageAlias"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
-[ -n "$ALIAS" ] || { echo "Incus:BaseImageAlias is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
+# the base image identity is the settings file's Incus group (ticket #132; the shared
+# readers live in deploy/config/settings-read.sh)
+source deploy/config/settings-read.sh
+SETTINGS_FILE="$SETTINGS_CONFIG"
+ALIAS="$(setting_str BaseImageAlias)"
+require_setting "Incus:BaseImageAlias" "$ALIAS"
 COMPOSE="docker compose --env-file deploy/.env -f deploy/compose.yaml"
 COMPOSE_INCUS="$COMPOSE -f deploy/compose.incus.yaml"
 COMPOSE_PROJECT="pi-agent-control-plane"
@@ -457,8 +460,8 @@ fi
 
 base_fp="$(incus image list --format json "$ALIAS" | jq -r '.[0].fingerprint')"
 # the managed bridge's name is the settings file's Incus:BridgeNetwork (ticket #132)
-BRIDGE_NETWORK="$(sed -n 's/^[[:space:]]*"BridgeNetwork"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
-[ -n "$BRIDGE_NETWORK" ] || { echo "Incus:BridgeNetwork is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
+BRIDGE_NETWORK="$(setting_str BridgeNetwork)"
+require_setting "Incus:BridgeNetwork" "$BRIDGE_NETWORK"
 bridge_ip="$(incus network get "$BRIDGE_NETWORK" ipv4.address | cut -d/ -f1)"
 
 if [ "$(env_value Incus__BaseImageFingerprint)" != "$base_fp" ]; then
@@ -491,8 +494,8 @@ echo "── 5/5 end-state ─────────────────�
 FAILURES=0
 
 # the agent image tag is the settings file's RunWorker:ImageTag (ticket #132)
-AGENT_IMAGE_TAG="$(sed -n 's/^[[:space:]]*"ImageTag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS_CONFIG" | head -n1)"
-[ -n "$AGENT_IMAGE_TAG" ] || { echo "RunWorker:ImageTag is missing or empty in $SETTINGS_CONFIG" >&2; exit 1; }
+AGENT_IMAGE_TAG="$(setting_str ImageTag)"
+require_setting "RunWorker:ImageTag" "$AGENT_IMAGE_TAG"
 
 # every agent profile image (agents/<profile>/ → agent-<profile>:<ImageTag>)
 for dir in agents/*/; do

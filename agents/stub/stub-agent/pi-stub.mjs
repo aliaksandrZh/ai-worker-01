@@ -33,7 +33,10 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, arg, i, all) 
 }, []));
 const sessionDir = args["session-dir"] ?? "/session";
 const sessionId = args["session-id"] ?? "stub";
-const workspace = args["workspace"] ?? process.env.PI_WORKSPACE ?? "/workspace";
+// the workspace arrives through env from the Run Worker (the central settings' Bridge
+// group, ticket #132) — no inline default hides a missing injection
+const workspace = args["workspace"] ?? process.env.PI_WORKSPACE
+  ?? (() => { process.stderr.write("pi-stub: PI_WORKSPACE is required (the Run Worker injects the Bridge group)\n"); process.exit(4); })();
 const behavior = process.env.STUB_BEHAVIOR || argvBehavior() || "succeed";
 // the worker_loop's spec-approval gate: the stub's simulation of the azh-worker profile
 // setting `require_spec_approval` (agent.json) — the real profile's instructions read the

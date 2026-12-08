@@ -1044,7 +1044,9 @@ test("bridge end-to-end completion mandate: a settle without report_completion i
     runId, dirs, port, behavior: "no_completion",
     forwardEvents: ["agent_settled"], // the nudge-loop assertion observes the settles on route `events`
     extraEnv: {
-      STUB_STAY_ALIVE: "1", // answer the Bridge's follow-up prompt deterministically
+      // Bridge:StubStayAlive's injected spelling ("true") — the stub stays alive to answer
+      // the Bridge's follow-up prompt deterministically instead of racing its 200 ms exit
+      STUB_STAY_ALIVE: "true",
       PI_COMPLETION_NUDGES: "1",
     },
   }));

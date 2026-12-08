@@ -182,18 +182,18 @@ public sealed class RunWorkerConsumer(
             // azh-worker profile setting `require_spec_approval`
             $"STUB_SPEC_APPROVAL={(machinePlane.StubSpecApproval ? "true" : "false")}",
         };
+        // the Bridge settings read once per Run (point of use: an edited settings file
+        // applies to the next event) — one snapshot drives BOTH the injected env and the
+        // container binds, so a mid-Run file edit can never split them
+        var bridge = bridgeSettings.CurrentValue;
         // the Runtime Bridge's operational settings (Bridge group, ticket #132): injected
         // here so the image carries no second copy — the bridge, entry, MCP server and
         // stub read env and fail loudly when a value is missing.
-        env.AddRange(BridgeEnv(bridgeSettings.CurrentValue));
+        env.AddRange(BridgeEnv(bridge));
         if (scheduled.Input.ReviewHeadSha is { } headSha)
             env.Add($"REVIEW_HEAD_SHA={headSha}");
         if (scheduled.Input.PrNumber is { } prNumber)
             env.Add($"REVIEW_PR_NUMBER={prNumber}");
-
-        // the Bridge settings read once per Run (point of use: an edited settings file
-        // applies to the next event)
-        var bridge = bridgeSettings.CurrentValue;
         // session-continuation (profile's resume_session: continue): the run input names the
         // session-home run — its tree's session directory is mounted so pi reopens the
         // inherited session by id. The home tree's provisioning name travels in the input
