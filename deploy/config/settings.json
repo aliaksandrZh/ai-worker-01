@@ -54,7 +54,13 @@
     "VmStartTimeoutSeconds": 120,
     "DaemonRestartTimeoutSeconds": 30,
     "VmAgentBootTimeoutSeconds": 60,
-    "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
+    "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
+    // the docker systemd drop-in's FILE NAME (under /etc/systemd/system/docker.service.d) —
+    // the path half of the drift-repair baseline; the base image bakes the same name: the
+    // build script (deploy/incus/images/build-azh-run-base.sh) reads this key, so image and
+    // worker can never disagree on the path (content stays byte-identical to
+    // WorkflowVmManager.DaemonDropIn)
+    "DaemonDropInName": "40-tcp-listener.conf"
   },
   // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the agent
   // network, the direct-mode callback base and the agent image tag. The provisioning

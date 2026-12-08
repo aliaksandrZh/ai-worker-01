@@ -29,6 +29,7 @@ public static class TestIncus
         DaemonRestartTimeoutSeconds = 30,
         VmAgentBootTimeoutSeconds = 60,
         WorkspaceRoot = "/var/lib/pi-agent/workspaces",
+        DaemonDropInName = "40-tcp-listener.conf",
     };
 }
 

@@ -49,6 +49,7 @@ Removed from `.env`: `RunWorker__IdleSweepSeconds`,
 | `Incus:DaemonPortBase` (23000), `DaemonPortRange` (200) | hardcoded | |
 | `Incus:VmStartTimeoutSeconds` (120), `DaemonRestartTimeoutSeconds` (30), `VmAgentBootTimeoutSeconds` (60) | hardcoded | |
 | `Incus:WorkspaceRoot` (`/var/lib/pi-agent/workspaces`) | hardcoded | VM-internal path (no compose pairing) |
+| `Incus:DaemonDropInName` (`40-tcp-listener.conf`) | hardcoded | the base image bakes the same name — the build script reads the same key |
 | `Orchestrator:MinCommandPermission` (`write`) | hardcoded | |
 | `Orchestrator:WorkerProfile` (`azh-worker`) | hardcoded | profile *name*, not agent settings |
 | `Orchestrator:MaxRunRetries` (2) | hardcoded | |

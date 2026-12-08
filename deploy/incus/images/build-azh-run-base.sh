@@ -18,6 +18,11 @@
 #                       from Incus itself (no stale-default footgun); override only
 #                       if deploy/.env's INCUS_BRIDGE_IP disagrees with the bridge
 #
+# The docker drop-in's FILE NAME is read from deploy/config/settings.json
+# (Incus:DaemonDropInName) — the same key the worker reads, so the baked image and
+# the drift-repair baseline can never disagree on the path. Fail-closed: a missing
+# key aborts the build instead of baking a mismatched name.
+#
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."   # repo root: relative paths below are repo-relative
@@ -31,6 +36,12 @@ LAZYDOCKER_VERSION="${LAZYDOCKER_VERSION:-0.25.2}"
 # daemon.json mirror and deploy/.env must agree with.
 INCUS_BRIDGE_IP="${INCUS_BRIDGE_IP:-$(incus network get incusbr0 ipv4.address | cut -d/ -f1)}"
 echo "» bridge IP: $INCUS_BRIDGE_IP"
+DROP_IN_NAME="$(sed -n 's/^[[:space:]]*"DaemonDropInName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' deploy/config/settings.json | head -n1)"
+[ -n "$DROP_IN_NAME" ] || {
+  echo "Incus:DaemonDropInName is missing or empty in deploy/config/settings.json — refusing to bake a drop-in name the worker does not read" >&2
+  exit 1
+}
+echo "» drop-in name: $DROP_IN_NAME (Incus:DaemonDropInName)"
 
 incus info >/dev/null 2>&1 || {
   echo "the incus daemon is unreachable (group membership? initialized?)" >&2
@@ -44,6 +55,7 @@ trap 'rm -rf "$TMP"' EXIT
 sed -e "s/__DOCKER_VERSION__/$DOCKER_VERSION/g" \
     -e "s/__BRIDGE_IP__/$INCUS_BRIDGE_IP/g" \
     -e "s/__LAZYDOCKER_VERSION__/$LAZYDOCKER_VERSION/g" \
+    -e "s/__DROP_IN_NAME__/$DROP_IN_NAME/g" \
     "$INNER" > "$TMP/install.sh"
 
 # Clean slate for the build VM (a previous failed run's leftover is disposed).

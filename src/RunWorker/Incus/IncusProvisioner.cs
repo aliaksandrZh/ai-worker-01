@@ -111,6 +111,15 @@ public sealed class IncusOptions
     /// key; the initializer only satisfies nullability.</summary>
     public int RegistryPort { get; set; }
 
+    /// <summary>The docker systemd drop-in's FILE NAME the VM's TCP-listener configuration
+    /// lives in, under `/etc/systemd/system/docker.service.d` — the path half of the
+    /// drift-repair baseline (the content half is `DaemonDropIn`). The base image bakes the
+    /// same name: the build script reads this settings-file key, so image and worker can
+    /// never disagree on the path (the mismatch would fire the drift repair on every fresh
+    /// VM). A single path segment ending in `.conf` — systemd ignores non-`.conf` drop-ins.
+    /// Required key; the initializer only satisfies nullability.</summary>
+    public string DaemonDropInName { get; set; } = "";
+
     /// <summary>The VM-internal root of the per-Run workspace directories (incus mode): the
     /// agent's workspace clone lives on the VM's own ext4, NOT on the host run-tree share —
     /// that share is virtiofs, whose transport does not support mmap (`MAP_SHARED` →
@@ -146,6 +155,12 @@ public sealed class IncusOptions
             throw new ConfigException("configuration error: Incus:VmAgentBootTimeoutSeconds must be a positive integer");
         if (string.IsNullOrWhiteSpace(options.WorkspaceRoot))
             throw new ConfigException("configuration error: Incus:WorkspaceRoot must be a non-empty VM-internal path");
+        if (string.IsNullOrWhiteSpace(options.DaemonDropInName)
+            || options.DaemonDropInName.Contains('/')
+            || !options.DaemonDropInName.EndsWith(".conf", StringComparison.Ordinal))
+            throw new ConfigException(
+                "configuration error: Incus:DaemonDropInName must be a single path segment ending in .conf "
+                + "(the systemd drop-in the VM's TCP-listener config lives in — systemd ignores non-.conf drop-ins)");
     }
 }
 

@@ -256,7 +256,11 @@ public sealed class WorkflowVmManager(
 
     internal const string DaemonJsonPath = "/etc/docker/daemon.json";
     internal const string DaemonDropInDir = "/etc/systemd/system/docker.service.d";
-    internal const string DaemonDropInPath = DaemonDropInDir + "/40-tcp-listener.conf";
+
+    /// <summary>The drop-in's full path — the settings-file name (Incus:DaemonDropInName)
+    /// under the fixed directory. The base image bakes the same name (the build script
+    /// reads the same key), so the ensure's read-back compare sees the baked file.</summary>
+    internal string DaemonDropInPath => DaemonDropInDir + "/" + _incus.DaemonDropInName;
 
     /// <summary>The daemon.json mirror block: the host's local registry as the pull-through
     /// mirror (HTTP — marked insecure), so `agent-<profile>:latest` (a Docker Hub-shaped

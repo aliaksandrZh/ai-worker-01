@@ -67,7 +67,8 @@ public sealed class IncusSettingsTests
               "VmStartTimeoutSeconds": 11,
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
-              "WorkspaceRoot": "/vm/workspaces"
+              "WorkspaceRoot": "/vm/workspaces",
+              "DaemonDropInName": "40-tcp-listener.conf"
             }
             """);
 
@@ -80,6 +81,7 @@ public sealed class IncusSettingsTests
         Assert.Equal(12, options.DaemonRestartTimeoutSeconds);
         Assert.Equal(13, options.VmAgentBootTimeoutSeconds);
         Assert.Equal("/vm/workspaces", options.WorkspaceRoot);
+        Assert.Equal("40-tcp-listener.conf", options.DaemonDropInName);
         // the machine plane rides in through env, not the file
         Assert.Equal("https://127.0.0.1:8443", options.Endpoint);
         Assert.Equal("10.154.34.1", options.BridgeIp);
@@ -99,7 +101,8 @@ public sealed class IncusSettingsTests
               "VmStartTimeoutSeconds": 11,
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
-              "WorkspaceRoot": "/vm/workspaces"
+              "WorkspaceRoot": "/vm/workspaces",
+              "DaemonDropInName": "40-tcp-listener.conf"
             }
             """));
 
@@ -119,10 +122,39 @@ public sealed class IncusSettingsTests
               "VmStartTimeoutSeconds": 11,
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
-              "WorkspaceRoot": "/vm/workspaces"
+              "WorkspaceRoot": "/vm/workspaces",
+              "DaemonDropInName": "40-tcp-listener.conf"
             }
             """));
 
         Assert.Contains("Incus:VmCpu", exception.Message);
     }
+    [Fact]
+    public void A_drop_in_name_systemd_would_ignore_fails()
+    {
+        // systemd only reads .conf drop-ins, and the name must stay one path segment:
+        // the worker compares the VM's file byte-for-byte at Incus:DaemonDropInName under
+        // the fixed directory — a segment-bearing name would point the read-back at a
+        // path the base image never baked
+        foreach (var bad in new[] { "", "listener", "sub/dir.conf", "40-tcp.conf.bak" })
+        {
+            var exception = Assert.Throws<ConfigException>(() => Resolve($$"""
+                {
+                  "VmCpu": 2,
+                  "VmMemory": "3GiB",
+                  "MaxActiveVms": 1,
+                  "DaemonPortBase": 23001,
+                  "DaemonPortRange": 7,
+                  "VmStartTimeoutSeconds": 11,
+                  "DaemonRestartTimeoutSeconds": 12,
+                  "VmAgentBootTimeoutSeconds": 13,
+                  "WorkspaceRoot": "/vm/workspaces",
+                  "DaemonDropInName": "{{bad}}"
+                }
+                """));
+
+            Assert.Contains("Incus:DaemonDropInName", exception.Message);
+        }
+    }
 }
+
