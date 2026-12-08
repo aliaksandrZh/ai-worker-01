@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,7 +10,6 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -103,16 +103,19 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     ["AwaitingUserLabel"] = "awaiting-user",
                     ["ProfileResumeSession"] = new Dictionary<string, bool> { ["azh-worker"] = true },
                 },
+                ["EventLog"] = new Dictionary<string, object>
+                {
+                    ["PollIntervalSeconds"] = 1,
+                    ["VisibilityTimeoutSeconds"] = 30,
+                    ["MaxAttempts"] = 3,
+                    ["Batch"] = 10,
+                },
             }));
 
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["RunWorker:ProvisionMode"] = "direct",
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",

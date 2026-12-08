@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
@@ -24,9 +23,9 @@ public sealed class RunRegistryStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly NpgsqlDataSource _dataSource;
-    public RunRegistryStore(IOptions<EventLogOptions> options)
+    public RunRegistryStore(string connectionString)
     {
-        _dataSource = NpgsqlDataSource.Create(options.Value.ConnectionString);
+        _dataSource = NpgsqlDataSource.Create(connectionString);
     }
 
     /// <summary>The provisioning fact: the run's container exists and carries the token.

@@ -2,6 +2,12 @@
 // repo, every value explicit, reloaded on change (no restart needed). A missing or invalid key
 // fails host startup naming the key; there are no defaults in code.
 {
+  "EventLog": {
+    "PollIntervalSeconds": 2,
+    "VisibilityTimeoutSeconds": 300,
+    "MaxAttempts": 5,
+    "Batch": 10
+  },
   "GithubSync": {
     "PollIntervalSeconds": 60,
     "BotLogin": "jsxhuz"
@@ -38,6 +44,17 @@
     "ProfileResumeSession": {
       "azh-worker": true
     }
+  },
+  "Incus": {
+    "VmCpu": 6,
+    "VmMemory": "6GiB",
+    "MaxActiveVms": 3,
+    "DaemonPortBase": 23000,
+    "DaemonPortRange": 200,
+    "VmStartTimeoutSeconds": 120,
+    "DaemonRestartTimeoutSeconds": 30,
+    "VmAgentBootTimeoutSeconds": 60,
+    "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
   },
   // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the agent
   // network, the direct-mode callback base and the agent image tag. The provisioning

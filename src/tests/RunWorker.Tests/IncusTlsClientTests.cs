@@ -20,6 +20,7 @@ public sealed class IncusTlsClientTests
 {
     private static IncusOptions Options(string? project = "azh") => new()
     {
+        Endpoint = "https://127.0.0.1:8443",
         CertificateFile = "unused-for-transport-shape.pem", // the fake inner handler needs no real cert
         Project = project ?? "",
     };
@@ -81,7 +82,7 @@ public sealed class IncusTlsClientTests
         // the production path (no inner handler): the certificate is required before any
         // request can be made
         Assert.Throws<IncusConfigurationException>(() =>
-            IncusTlsClient.Create(new IncusOptions { CertificateFile = "" }));
+            IncusTlsClient.Create(new IncusOptions { Endpoint = "https://127.0.0.1:8443", Project = "azh", CertificateFile = "" }));
     }
 
     // ---- the client certificate loader (the secret file's contract) ----

@@ -4,6 +4,34 @@ using PiAgent.RunWorker.Incus;
 
 namespace PiAgent.RunWorker.Tests;
 
+/// <summary>
+/// A complete Incus options DTO for the fake-provisioner tests: the values the committed
+/// settings file carries (ticket #120 — the DTO has no code defaults, so tests state what
+/// the fixture file would). Machine-plane values mirror compose.incus.yaml's wiring.
+/// </summary>
+public static class TestIncus
+{
+    public static IncusOptions Options() => new()
+    {
+        Endpoint = "https://127.0.0.1:8443",
+        CertificateFile = "/etc/pi-agent/secrets/incus-client.pem",
+        Project = "azh",
+        BridgeIp = "10.154.34.1",
+        ServerFingerprint = "",
+        BaseImageFingerprint = "base-fingerprint",
+        RegistryPort = 5000,
+        VmCpu = 6,
+        VmMemory = "6GiB",
+        MaxActiveVms = 3,
+        DaemonPortBase = 23000,
+        DaemonPortRange = 200,
+        VmStartTimeoutSeconds = 120,
+        DaemonRestartTimeoutSeconds = 30,
+        VmAgentBootTimeoutSeconds = 60,
+        WorkspaceRoot = "/var/lib/pi-agent/workspaces",
+    };
+}
+
 /// <summary>Records the provisioning calls the consumer makes; never talks to Docker.</summary>
 public sealed class RecordingProvisioner : IContainerProvisioner
 {

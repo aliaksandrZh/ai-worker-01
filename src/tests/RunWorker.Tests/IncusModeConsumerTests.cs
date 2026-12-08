@@ -47,7 +47,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
     public Task InitializeAsync() => _fx.ResetAsync();
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private RunWorkerConsumer IncusConsumer(int maxActiveVms = 3) =>
+    private RunWorkerConsumer IncusConsumer(IncusOptions? incus = null, int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o =>
@@ -55,7 +55,7 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
                 o.WorkspaceRoot = _workspace;
                 o.ProvisionMode = ProvisionMode.Incus;
             })),
-            Options.Create(new IncusOptions { MaxActiveVms = maxActiveVms }),
+            Options.Create(incus ?? new IncusOptions { MaxActiveVms = maxActiveVms }),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private RunWorkerConsumer DirectConsumer() =>
@@ -106,6 +106,32 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         Assert.Empty(_vm.StartCalls);
         Assert.Empty(_docker.NetworkEnsures);
         Assert.Null(_docker.LastPlan);
+        Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is RunProcessing or RunFailed);
+    }
+
+    [Fact]
+    public async Task The_capacity_limit_comes_from_the_settings_file()
+    {
+        // ticket #120: the ceiling is a settings-file value (ADR-0011) — a claim beyond the
+        // file's MaxActiveVms defers exactly as the explicit-knob shape does, no code default
+        PlantActiveVms(2);
+        var incus = IncusSettingsTests.Resolve("""
+            {
+              "VmCpu": 6,
+              "VmMemory": "6GiB",
+              "MaxActiveVms": 2,
+              "DaemonPortBase": 23000,
+              "DaemonPortRange": 200,
+              "VmStartTimeoutSeconds": 120,
+              "DaemonRestartTimeoutSeconds": 30,
+              "VmAgentBootTimeoutSeconds": 60,
+              "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
+            }
+            """);
+
+        await Assert.ThrowsAsync<DeferredDeliveryException>(() => StartRunAsync(IncusConsumer(incus)));
+
+        Assert.Empty(_vm.CreatedPlans);
         Assert.DoesNotContain(await _fx.AppendedAsync(), e => e is RunProcessing or RunFailed);
     }
 

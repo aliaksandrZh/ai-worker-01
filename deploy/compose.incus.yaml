@@ -37,16 +37,16 @@ services:
       # the bridge IP is configuration, not a daemon lookup: a restricted certificate sees a
       # redacted network config (the IPv4 address is not in it — observed on Incus 6.0.7)
       Incus__BridgeIp: ${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}
-      # the provisioned VM's resource limits (ticket #100): an unbounded VM froze under a
-      # heavy build inside it — size per dev machine via deploy/.env (one variable per
-      # knob, ticket #108).
-      Incus__VmCpu: ${Incus__VmCpu:-6}
-      Incus__VmMemory: ${Incus__VmMemory:-6GiB}
-      # the VM capacity limit (ticket #106): how many Active VMs (Running or still
-      # starting) may exist at once — a scheduled Run beyond the ceiling is deferred until
-      # a slot frees. 0 = unlimited; direct mode is never limited. One variable for both
-      # paths: the .NET config key, interpolated verbatim (single-variable convention).
-      Incus__MaxActiveVms: ${Incus__MaxActiveVms:-3}
+      # the VM provisioning knobs — VM sizing, the capacity limit, the daemon port base
+      # and range, the timeouts, the VM-internal workspace path — live in the settings
+      # file (deploy/config/settings.json, ADR-0011), not in env. The rest of the Incus
+      # group's machine plane rides in through env here: the project the trust-store
+      # certificate is restricted to, the optional server-fingerprint pin, and the
+      # registry port (REGISTRY_HOST_PORT's .NET mirror — publish value and mirror stay
+      # paired).
+      Incus__Project: ${Incus__Project:-azh}
+      Incus__ServerFingerprint: ${Incus__ServerFingerprint:-}
+      Incus__RegistryPort: ${REGISTRY_HOST_PORT:-5000}
       # the callbacks' port (RunWorker:IncusCallbackPort): one variable for the per-VM
       # callback base the consumer derives and the bridge publish below (ticket #108)
       RunWorker__IncusCallbackPort: ${RunWorker__IncusCallbackPort:-8080}

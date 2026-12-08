@@ -107,7 +107,13 @@ public sealed class DeliverySemanticsTests : IAsyncLifetime
         var id = await _store.AppendAsync(
             new CommentChanged { Owner = "o", Repo = "r", ItemNumber = 1, CommentId = 10, Author = "a", Body = "b", Deleted = false }, CancellationToken.None);
         var consumer = new DeferringConsumer();
-        var options = Options.Create(new EventLogOptions { PollIntervalSeconds = 1 });
+        var options = new FixedOptionsMonitor(new EventLogOptions
+        {
+            PollIntervalSeconds = 1,
+            VisibilityTimeoutSeconds = 300,
+            MaxAttempts = 5,
+            Batch = 10,
+        });
         var runner = new EventConsumerRunner<DeferringConsumer>(
             consumer, _store, options, NullLogger<EventConsumerRunner<DeferringConsumer>>.Instance);
         using var cts = new CancellationTokenSource();
@@ -144,6 +150,13 @@ public sealed class DeliverySemanticsTests : IAsyncLifetime
             "SELECT attempts FROM events WHERE id = @id");
         cmd.Parameters.AddWithValue("id", id);
         return (int)(await cmd.ExecuteScalarAsync(CancellationToken.None))!;
+    }
+
+    private sealed class FixedOptionsMonitor(EventLogOptions options) : IOptionsMonitor<EventLogOptions>
+    {
+        public EventLogOptions CurrentValue => options;
+        public EventLogOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<EventLogOptions, string?> listener) => null;
     }
 
     private sealed class DeferringConsumer : EventConsumer<CommentChanged>

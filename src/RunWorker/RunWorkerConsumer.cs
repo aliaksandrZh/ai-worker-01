@@ -59,19 +59,24 @@ public sealed class RunWorkerConsumer(
         // re-claims every poll until a slot frees. Never a run_failed: a queued Run is a
         // queue, not a failure, and the retry budget and session must stay untouched.
         // Counted live from the daemon (including orphans), never from the registry.
-        // Direct mode provisions no VMs and is never limited; 0 = unlimited.
-        var incus = incusOptions.Value;
+        // Direct mode provisions no VMs and is never limited; 0 = unlimited. Direct mode
+        // also never reads the Incus group: it validates on first read (ADR-0011) and a
+        // direct-mode host carries no Incus env — the mode gate comes first.
         var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
         var machinePlane = envOptions.Value;
-        if (machinePlane.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
+        if (machinePlane.ProvisionMode == ProvisionMode.Incus)
         {
-            var active = await vmManager.ActiveVmsAsync(ct);
-            if (active >= incus.MaxActiveVms)
+            var incus = incusOptions.Value;
+            if (incus.MaxActiveVms > 0)
             {
-                logger.LogInformation(
-                    "run {run} deferred: {active}/{max} Active VMs (Incus:MaxActiveVms)",
-                    runId, active, incus.MaxActiveVms);
-                throw new DeferredDeliveryException();
+                var active = await vmManager.ActiveVmsAsync(ct);
+                if (active >= incus.MaxActiveVms)
+                {
+                    logger.LogInformation(
+                        "run {run} deferred: {active}/{max} Active VMs (Incus:MaxActiveVms)",
+                        runId, active, incus.MaxActiveVms);
+                    throw new DeferredDeliveryException();
+                }
             }
         }
         // the Workflow id is guarded here, before any failure path can use it: a failure

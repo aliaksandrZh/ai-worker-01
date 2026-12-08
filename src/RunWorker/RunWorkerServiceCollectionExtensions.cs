@@ -30,7 +30,12 @@ public static class RunWorkerServiceCollectionExtensions
         services.AddSettingsGroup<RunWorkerOptions>(
             configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
         services.AddDockerSocket(configuration);
-        services.AddOptions<IncusOptions>().Bind(configuration.GetSection(IncusOptions.SectionName));
+        // the Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from
+        // the settings file, the machine-plane values from env — no defaults, validated on
+        // first read. Incus-mode consumers read the group at startup (the readiness gate,
+        // the VM manager), so a missing or invalid key fails host startup naming the key;
+        // direct mode never reads the group.
+        services.AddSettingsGroup<IncusOptions>(configuration, IncusOptions.SectionName, IncusOptions.Validate);
         // ADR-0010: incus mode is opt-in; direct (the default) keeps today's readiness set
         // unchanged. In incus mode the app host's readiness set gains the Incus gate — daemon
         // reachable, base VM image present — so misconfiguration fails fast, not mid-Run.
@@ -74,7 +79,9 @@ public static class RunWorkerServiceCollectionExtensions
                 new DirectContainerProvisionerSource(sp.GetRequiredService<IContainerProvisioner>()));
         }
         // the durable run registry; requires AddEventLog on the host (shares its connection)
-        services.AddSingleton<RunRegistryStore>();
+        services.AddSingleton(sp => new RunRegistryStore(
+            configuration.GetConnectionString("DefaultDb")
+            ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")));
 
         if (configuration.GetValue<bool?>($"Workers:RunWorker:Enabled") is not true)
             return services;
