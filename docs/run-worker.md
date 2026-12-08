@@ -208,6 +208,13 @@ NAT proxy device:
 - Provisioning is idempotent-guarded like container provisioning: a crashed attempt
   converges on retry (create 409 = the existing VM is reused; a registry-less VM is
   device-repaired and re-recorded), and the worker's startup reaps registry-unknown VMs.
+- The settle-stops are event-driven; the leak paths they cannot cover — a stale worker
+  binary that never learned them, a parked workflow with a dead worker, a settle that
+  never landed — are covered by the **idle VM sweep** (ticket #111): a periodic safety
+  net that stops a RUNNING registry-known VM with no in-flight run. Stop-only (the
+  registry row survives, `/resume` starts the same VM back), anchored at the workflow's
+  last settle; the RunWatchdog.SweepAsync per-entry failure isolation keeps one VM's
+  Incus outage from blinding the sweep.
 - The provisioned VM carries its **resource limits from birth** (ticket #100): the create
   payload pins `limits.cpu` / `limits.memory` from `Incus:VmCpu` / `Incus:VmMemory` (an
   unbounded default-profile VM froze under a full `dotnet test` build inside it). The
@@ -316,4 +323,6 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
 | `Incus:WorkspaceRoot` | the VM-internal root of the per-Run workspace directories (incus mode; default `/var/lib/pi-agent/workspaces`): the agent's workspace lives on the VM's own ext4 — the host run-tree share is virtiofs and breaks MSBuild's mmap (ticket #86, OBS-11) |
+| `RunWorker:IdleSweepSeconds` | the idle VM sweep's period (ticket #111, incus mode): how often the sweeper looks for RUNNING registry-known VMs with no in-flight run. The sweep is a safety net behind the settle-stops (ticket #98), never replacing them. Default `60` (`RunWorker__IdleSweepSeconds` in `deploy/.env`) |
+| `RunWorker:IdleVmStopMinutes` | how long a RUNNING VM may sit with no in-flight run before the idle sweep stops it (ticket #111; minutes anchored at the workflow's last settle, or its `orch_vm` creation). The minutes scale is the fresh-claim guard (a Run's registry row lands seconds after its VM starts). A deferred `run_scheduled` is intentionally stoppable — its claim starts the VM back. Default `10` (`RunWorker__IdleVmStopMinutes` in `deploy/.env`) |
 | `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) — one variable for the publish and the per-VM callback base (`RunWorker__IncusCallbackPort` in `deploy/.env`; the .NET listener stays `:8080`) |

@@ -106,6 +106,9 @@ public sealed class FakeVmProvisioner : IVmProvisioner
     /// <summary>Whether a start reaches Running (false simulates a boot failure).</summary>
     public bool StartSucceeds { get; set; } = true;
 
+    /// <summary>VMs whose state read throws (the idle sweep's per-VM failure isolation test).</summary>
+    public readonly HashSet<string> StateReadThrows = [];
+
     private readonly Dictionary<string, FakeVm> _vms = new();
 
     /// <summary>Sets a VM's state directly (the Active-VM count tests need transitional
@@ -170,8 +173,12 @@ public sealed class FakeVmProvisioner : IVmProvisioner
         return Task.CompletedTask;
     }
 
-    public Task<VmSnapshot> GetVmStateAsync(string vmName, CancellationToken cancellationToken) =>
-        Task.FromResult(_vms.TryGetValue(vmName, out var vm) ? new VmSnapshot(vm.State) : new VmSnapshot("gone"));
+    public Task<VmSnapshot> GetVmStateAsync(string vmName, CancellationToken cancellationToken)
+    {
+        if (StateReadThrows.Contains(vmName))
+            throw new IncusProvisioningException($"incus state '{vmName}': boom");
+        return Task.FromResult(_vms.TryGetValue(vmName, out var vm) ? new VmSnapshot(vm.State) : new VmSnapshot("gone"));
+    }
 
     public Task PushFileAsync(string vmName, string path, string content, CancellationToken cancellationToken)
     {
@@ -234,6 +241,7 @@ public sealed class RecordingVmManager : IWorkflowVmManager
     public readonly List<Guid> StopCalls = [];
     public readonly List<Guid> DestroyCalls = [];
     public int ReapCalls;
+    public int IdleSweepCalls;
 
     /// <summary>The Active-VM count ActiveVmsAsync answers — the capacity limit's count
     /// source, scripted per test.</summary>
@@ -268,6 +276,12 @@ public sealed class RecordingVmManager : IWorkflowVmManager
     public Task DestroyAsync(Guid workflowId, CancellationToken ct)
     {
         DestroyCalls.Add(workflowId);
+        return Task.CompletedTask;
+    }
+
+    public Task SweepIdleVmsAsync(TimeSpan minIdle, CancellationToken ct)
+    {
+        IdleSweepCalls++;
         return Task.CompletedTask;
     }
 

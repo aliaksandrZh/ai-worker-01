@@ -83,6 +83,19 @@ public sealed class RunWorkerOptions
     /// <summary>`direct` (default) or `incus` — Incus mode is opt-in per dev machine and adds
     /// the Incus readiness gate to the app host's readiness set.</summary>
     public ProvisionMode ProvisionMode { get; set; } = ProvisionMode.Direct;
+
+    /// <summary>The idle VM sweep's period (seconds, ticket #111): how often the incus-mode
+    /// sweeper looks for RUNNING registry-known VMs with no in-flight run. The sweep is a
+    /// safety net — the settle-stops (ticket #98) remain the primary, instantaneous stop.</summary>
+    public int IdleSweepSeconds { get; set; } = 60;
+
+    /// <summary>How long a RUNNING VM may sit with no in-flight run before the idle sweep
+    /// stops it (minutes, ticket #111), anchored at the workflow's last settle. The minutes
+    /// scale is the fresh-claim guard: a Run's registry row appears seconds after its VM
+    /// starts, so a sweep threshold this large cannot race a provisioning flow. A deferred
+    /// run_scheduled (behind the capacity limit, ticket #106) is intentionally stoppable —
+    /// its claim's EnsureRunningAsync starts the VM back and frees the capacity slot.</summary>
+    public int IdleVmStopMinutes { get; set; } = 10;
 }
 
 /// <summary>In-flight Run state for the worker (recovered lazily by container labels).</summary>

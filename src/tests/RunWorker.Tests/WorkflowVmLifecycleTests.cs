@@ -333,6 +333,147 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         Assert.DoesNotContain(foreign, _vm.DeleteCalls);             // foreign instances untouched
     }
 
+    // ---- the idle VM sweep (ticket #111): the periodic safety net behind the settle-stops
+
+    /// <summary>Registers the workflow's VM in the fake daemon and the registry, RUNNING.
+    /// This is the sweep's canonical candidate.</summary>
+    private async Task RegisterRunningVmAsync(Guid workflowId, int port = 23005)
+    {
+        await _store.UpsertVmAsync(new VmEntry(workflowId, VmNameFor(workflowId), port));
+        await _vm.CreateAsync(new VmPlan(VmNameFor(workflowId), "fpr", []), CancellationToken.None);
+        await _vm.StartAndWaitRunningAsync(VmNameFor(workflowId), TimeSpan.FromSeconds(5), CancellationToken.None);
+    }
+
+    /// <summary>Back-dates the workflow's last settle (the sweep's idle anchor) so the VM
+    /// looks well idle past the default 10-minute threshold.</summary>
+    private Task AgeLastSettleAsync(Guid workflowId) =>
+        BackdateAsync($"UPDATE run_container SET finished_at = finished_at - interval '30 minutes' WHERE workflow_id = '{workflowId}'");
+
+    /// <summary>Back-dates the VM row's creation — the no-runs-yet fallback anchor.</summary>
+    private Task AgeVmRowAsync(Guid workflowId) =>
+        BackdateAsync($"UPDATE orch_vm SET created_at = created_at - interval '30 minutes' WHERE workflow_id = '{workflowId}'");
+
+    private async Task BackdateAsync(string sql)
+    {
+        await using var cmd = _fx.DataSource.CreateCommand(sql);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>A settled run for the workflow (the anchor a sweep reads from the registry).</summary>
+    private async Task SeedSettledRunAsync(long runId, Guid workflowId)
+    {
+        await RunContainerSchema.SeedRunAsync(_fx, runId,
+            input: System.Text.Json.JsonSerializer.Serialize(StubInput(), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        await _store.InsertAsync(new RunEntry(runId, workflowId, StubInput(), "container-" + runId, "token", DateTime.UtcNow), "cid", CancellationToken.None);
+        await _store.MarkFinishedAsync(runId, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task The_idle_sweep_stops_a_running_registry_known_vm_past_the_threshold()
+    {
+        // the leak the sweep exists for (ticket #111): a settle that never reached the VM
+        // (deploy drift, a lost settle) — RUNNING, registry-known, minutes idle
+        var workflow = TestWorkflowIds.Two;
+        await SeedSettledRunAsync(runId: 7, workflow);
+        await RegisterRunningVmAsync(workflow);
+        await AgeLastSettleAsync(workflow);
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Equal([VmNameFor(workflow)], _vm.StopCalls); // stopped, the #98 idle posture
+        Assert.Empty(_vm.DeleteCalls);                      // never destroyed, the row survives
+        Assert.NotNull(await _store.GetVmAsync(workflow));
+    }
+
+    [Fact]
+    public async Task The_idle_sweep_anchors_on_the_vm_row_for_a_workflow_with_no_runs()
+    {
+        // provisioning crashed before the first Run claimed: no run rows at all — the
+        // registry row's creation anchors the idle window instead
+        var workflow = TestWorkflowIds.Two;
+        await _fx.SeedCorrelationAsync(2, 107); // orch_vm is FK-restricted to orch_workflow
+        await RegisterRunningVmAsync(workflow);
+        await AgeVmRowAsync(workflow);
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Equal([VmNameFor(workflow)], _vm.StopCalls);
+    }
+
+    [Fact]
+    public async Task The_idle_sweep_spares_a_vm_with_an_in_flight_run()
+    {
+        var workflow = TestWorkflowIds.Two;
+        await SeedSettledRunAsync(runId: 7, workflow);
+        await RegisterRunningVmAsync(workflow);
+        await AgeLastSettleAsync(workflow);
+        // a fresh claim: the run row exists, finished_at is null — the VM is owned
+        await RunContainerSchema.SeedRunAsync(_fx, runId: 8);
+        await _store.InsertAsync(new RunEntry(8, workflow, StubInput(), "container-8", "token", DateTime.UtcNow), "cid8", CancellationToken.None);
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Empty(_vm.StopCalls);
+    }
+
+    [Fact]
+    public async Task The_idle_sweep_spares_a_freshly_settled_workflow()
+    {
+        // the settle-stop (ticket #98) just ran: the anchor is seconds old — the sweep's
+        // minutes-scale threshold must never double-stop (or race a fresh claim)
+        var workflow = TestWorkflowIds.Two;
+        await SeedSettledRunAsync(runId: 7, workflow);
+        await RegisterRunningVmAsync(workflow);
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Empty(_vm.StopCalls);
+    }
+
+    [Fact]
+    public async Task The_idle_sweep_spares_stopped_transitional_and_gone_vms()
+    {
+        // orch_vm is FK-restricted to orch_workflow: the extra workflows' rows must exist
+        await _fx.SeedCorrelationAsync(2, 106);
+        await _fx.SeedCorrelationAsync(3, 103);
+        await _fx.SeedCorrelationAsync(4, 104);
+        await _fx.SeedCorrelationAsync(5, 105);
+        var workflow = TestWorkflowIds.Two;
+        await _store.UpsertVmAsync(new VmEntry(workflow, VmNameFor(workflow), 23005));
+        await _vm.CreateAsync(new VmPlan(VmNameFor(workflow), "fpr", []), CancellationToken.None); // Stopped — the normal posture
+        _vm.PlantVm("pi-vm-starting", "Starting");         // transitional (#106's ActiveVmStates)
+        _vm.PlantVm("pi-vm-restoring", "Restoring");
+        await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.For(3), "pi-vm-starting", 23006));
+        await _store.UpsertVmAsync(new VmEntry(TestWorkflowIds.For(4), "pi-vm-restoring", 23007));
+        var goneWorkflow = TestWorkflowIds.For(5);
+        await _store.UpsertVmAsync(new VmEntry(goneWorkflow, "pi-vm-gone", 23008)); // registry row, daemon knows nothing
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Empty(_vm.StopCalls);
+    }
+
+    [Fact]
+    public async Task One_failing_vm_does_not_blind_the_idle_sweep()
+    {
+        // the RunWatchdog.SweepAsync pattern: one workflow's Incus outage must not stop the
+        // sweep from handling the other workflows' VMs on the same tick
+        var broken = TestWorkflowIds.Two;
+        var healthy = TestWorkflowIds.For(3);
+        await _fx.SeedCorrelationAsync(3, 8); // orch_vm is FK-restricted to orch_workflow
+        await SeedSettledRunAsync(runId: 7, broken);
+        await RegisterRunningVmAsync(broken);
+        await AgeLastSettleAsync(broken);
+        await SeedSettledRunAsync(runId: 8, healthy);
+        await RegisterRunningVmAsync(healthy);
+        await AgeLastSettleAsync(healthy);
+        _vm.StateReadThrows.Add(VmNameFor(broken));
+
+        await _manager.SweepIdleVmsAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        Assert.Equal([VmNameFor(healthy)], _vm.StopCalls); // the healthy one was still handled
+    }
+
     [Fact]
     public async Task Direct_mode_touches_no_vm()
     {

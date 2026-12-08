@@ -10,7 +10,7 @@ namespace PiAgent.RunWorker;
 /// <summary>The workflow's Incus VM as the run registry records it (ADR-0010): the VM
 /// name (keyed by the Workflow GUID) and the host daemon port the proxy device publishes.
 /// Surviving worker restarts is the whole point — stop, inspect and reconnection read here.</summary>
-public sealed record VmEntry(Guid WorkflowId, string Name, int Port);
+public sealed record VmEntry(Guid WorkflowId, string Name, int Port, DateTime? CreatedAt = null);
 
 /// <summary>
 /// The run registry (docs/run-worker.md invariant 3), persisted in `run_container` (one
@@ -116,7 +116,7 @@ public sealed class RunRegistryStore
     public async Task<VmEntry?> GetVmAsync(Guid workflowId, CancellationToken ct = default)
     {
         const string sql = """
-            SELECT workflow_id, vm_name, daemon_port FROM orch_vm WHERE workflow_id = @workflow
+            SELECT workflow_id, vm_name, daemon_port, created_at FROM orch_vm WHERE workflow_id = @workflow
             """;
         await using var cmd = _dataSource.CreateCommand(sql);
         cmd.Parameters.AddWithValue("workflow", workflowId);
@@ -154,7 +154,7 @@ public sealed class RunRegistryStore
     /// <summary>Every registered VM — the registry side of the startup orphan reap.</summary>
     public async Task<IReadOnlyList<VmEntry>> ListVmsAsync(CancellationToken ct = default)
     {
-        const string sql = "SELECT workflow_id, vm_name, daemon_port FROM orch_vm ORDER BY created_at";
+        const string sql = "SELECT workflow_id, vm_name, daemon_port, created_at FROM orch_vm ORDER BY created_at";
         var entries = new List<VmEntry>();
         await using var cmd = _dataSource.CreateCommand(sql);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -178,7 +178,23 @@ public sealed class RunRegistryStore
     }
 
     private static VmEntry MapVmEntry(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetInt32(2));
+        new(r.GetGuid(0), r.GetString(1), r.GetInt32(2), r.GetFieldValue<DateTime>(3));
+
+    /// <summary>The idle sweep's anchor (ticket #111): the last settle time of the workflow's
+    /// runs — the VM was needed until then. Null when the workflow has no settled runs yet
+    /// (the sweep falls back to the VM row's created_at). A still-unfinished run is not
+    /// consulted here — the sweep checks the unfinished set before reading this.</summary>
+    public async Task<DateTime?> LastSettledAtAsync(Guid workflowId, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT max(finished_at) FROM run_container WHERE workflow_id = @workflow
+            """;
+        await using var cmd = _dataSource.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("workflow", workflowId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return reader.IsDBNull(0) ? null : reader.GetFieldValue<DateTime>(0);
+    }
 
     private static RunEntry MapEntry(NpgsqlDataReader r)
     {
