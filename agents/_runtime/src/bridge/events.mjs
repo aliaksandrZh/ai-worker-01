@@ -11,7 +11,7 @@
  * answered to the agent by the permission layer (never a parked dialog); the Bridge only records
  * and verifies.
  *
- * One canonical record shape (pi docs `json.md`; the stub speaks it since ticket 05): stream
+ * One canonical record shape (pi docs `json.md`; the stub speaks it): stream
  * fields live at the record top level, `message_update` carries the typed `assistantMessageEvent`,
  * and `tool_execution_end` carries `isError`. No nested-`data` / `status` legacy shapes exist.
  */

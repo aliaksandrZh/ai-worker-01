@@ -78,8 +78,8 @@ function respond(id, command, data) {
   process.stdout.write(JSON.stringify(record) + "\n");
 }
 
-/** One observed tool call: the start/end pair the Bridge maps (and, from ticket 06, routes
- * to the `tool` callback when the name is in the vocabulary and the end is error-free). */
+/** One observed tool call: the start/end pair the Bridge maps (and routes to the `tool`
+ * callback when the name is in the vocabulary and the end is error-free). */
 function toolCall(toolName, args, { isError = false, progress = false } = {}) {
   const callId = `call-${++callSeq}`;
   emit({ id: nextId(), type: "tool_execution_start", toolCallId: callId, toolName,

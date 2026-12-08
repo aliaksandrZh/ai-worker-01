@@ -6,7 +6,7 @@
  * Payload validation is zod, built from the field spec of the catalog so the zod schema and the
  * JSON Schema advertised in tools/list can never drift. Only schema (types/required) is
  * validated here — business rules live on the Orchestrator side. Signatures are hand-synced
- * with the payload records of the .NET adapter (ticket 03); the contract tests catch drift.
+ * with the payload records of the .NET adapter; the contract tests catch drift.
  */
 import { z } from "zod";
 import catalogJson from "../../tools.json" with { type: "json" };

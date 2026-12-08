@@ -1,4 +1,4 @@
-# Stub agent image (ticket 08): the shared runtime base + the stub RPC CLI. The stub pins NO
+# Stub agent image: the shared runtime base + the stub RPC CLI. The stub pins NO
 # Pi deliberately — it speaks its own pi-RPC-shaped protocol — so it overrides the base's
 # PI_AGENT_BIN/PI_AGENT_ARGS (real pi + `--mode rpc`) with the stub module (ABSOLUTE path: the
 # agent process runs with cwd = the workspace, a relative arg would miss from there).

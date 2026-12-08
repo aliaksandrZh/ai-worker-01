@@ -486,7 +486,7 @@ test("stub bad_payload behavior: the isError end is observed but never a complet
     "report_completion",
     "report_progress", // the retry with the valid payload
   ]);
-  assert.equal(isSuccessfulToolEnd(badEnd.payload), false); // no `tool` route event from it (ticket 06)
+  assert.equal(isSuccessfulToolEnd(badEnd.payload), false); // no `tool` route event from it
 });
 
 test("stub handshake: get_state echoes the discovered session file, then the prompt resolves", () => {
@@ -605,7 +605,7 @@ function fakeRuntimeApi() {
   const cancelledBodies = [];
   const completedBodies = [];
   const failedBodies = [];
-  const toolBodies = []; // route `tool` — the communication-tool callbacks (ticket 06)
+  const toolBodies = []; // route `tool` — the communication-tool callbacks
   const eventBodies = []; // route `events` — the opaque progress stream
   const otherRoutes = [];
   const server = createServer((request, response) => {
@@ -705,7 +705,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   rmSync(dirname(tokenFile), { recursive: true, force: true });
 });
 
-// ---- the communication-tool wire (ticket 06): route `tool` callbacks ----
+// ---- the communication-tool wire: route `tool` callbacks ----
 
 /** Spawns the real bridge against the real stub with the standard e2e env. The profile manifest
  * baked into dirs.profileDir carries the route-`events` forward allow-list (empty by default —
@@ -972,7 +972,7 @@ test("bridge restart mid-run: the spool redelivers `tool` callbacks verbatim and
   assert.deepEqual(fake.toolBodies[0], heldBody);
   // the deterministic eventId: across the redelivered backlog AND the re-run's re-observation,
   // each manifest-tool call's eventId exists exactly twice — delivered or still spool-pending;
-  // dedup at ingestion (ticket 03) collapses them to one, never the Bridge
+  // dedup at ingestion collapses them to one, never the Bridge
   const pendingToolBodies = readdirSync(dirs.spoolDir)
     .filter((name) => /^\d+-.*\.json$/.test(name))
     .map((name) => JSON.parse(readFileSync(join(dirs.spoolDir, name), "utf8")))

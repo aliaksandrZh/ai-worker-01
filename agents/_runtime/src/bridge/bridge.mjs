@@ -12,7 +12,7 @@
  * must have an OBSERVED error-free completed execution; a settle without it is nudged back into the
  * same RPC session at most PI_COMPLETION_NUDGES times — a denied call fails immediately, exhausted
  * nudges or an agent exit fail the run with `outcome_missing`) and delivers the terminal `completed`
- * (or `failed`) callback — the delivery cycle ends only on the Runtime API's persistence
+ * (or `failed`) callback — the delivery cycle ends only on the worker's `/events` endpoint's persistence
  * acknowledgement. On route `events` it forwards ONLY the RunEvent types listed in the profile
  * manifest's `forward_progress_events` (agents/<profile>/agent.json): an empty or missing/invalid list
  * forwards nothing — the mapper and the in-bridge derived state keep running unfiltered, and the
@@ -75,7 +75,7 @@ const spoolDir = env.PI_SPOOL_DIR || "/spool";
 const terminalMarker = join(spoolDir, ".terminal-delivered");
 
 /** One readable console line per mapped RunEvent (the mapper's stream — only the allow-listed
- * route-`events` types actually reach the durable spool and the Runtime API). */
+ * route-`events` types actually reach the durable spool and the worker's `/events` endpoint). */
 function echoRunEvent(body) {
   const payload = body.payload ?? {};
   let detail = "";
@@ -112,7 +112,7 @@ process.stdout.write(bootLine);                        // and the container stdo
 // - `forward_progress_events` — the route-`events` forward allow-list (the built-in lifecycle/
 //   progress RunEvents only). An empty list — or a missing field, a non-array, or an unreadable
 //   manifest — forwards NOTHING on route `events`; only listed types reach the durable spool and
-//   the Runtime API. A consumer-facing knob only: the EventMapper and the in-bridge derived state
+//   the worker's `/events` endpoint. A consumer-facing knob only: the EventMapper and the in-bridge derived state
 //   run unfiltered regardless. Routes `tool`/`completed`/`failed`/`cancelled` are separate paths
 //   and are always delivered.
 // - `tools` — the agent's tool availability (agent.json). The route-`tool` wire is its
@@ -204,7 +204,7 @@ const spool = openSpool(spoolDir, {
 });
 
 /** Non-retryable statuses back off too, then park — but a parked entry is never dropped: a bridge
- * or container restart redelivers it (the runtime-api restart cases), which is exactly the spool
+ * or container restart redelivers it (the endpoint restart cases), which is exactly the spool
  * redelivery contract. */
 const backoffs = [1, 2, 4, 8, 16, 30];
 
@@ -226,7 +226,7 @@ async function deliverNext() {
       spool.remove(entry);
       return true;
     }
-    // `cancelled` delivered into an already-terminal run (e.g. the Runtime API's stop-confirm sweeper
+    // `cancelled` delivered into an already-terminal run (e.g. the worker's stop-confirm sweeper
     // reconciled the cancellation first): the terminal state exists — treat 409 (already terminal) and
     // 403 token_revoked (post-terminal callback refusal) as "done" and move on
     if (entry.route === "cancelled" && (result.status === 409 || result.status === 403)) {
@@ -663,13 +663,13 @@ async function main() {
   await finishWait();
 }
 
-/** The delivery cycle ends only on the Runtime API's persistence acknowledgement of the terminal. */
+/** The delivery cycle ends only on the worker's `/events` endpoint's persistence acknowledgement of the terminal. */
 async function finishWait() {
   for (let waited = 0; !existsSync(terminalMarker); waited += 1000) {
     if (waited % 60_000 === 0 && waited > 0) log(`still waiting for terminal acknowledgement (${waited / 1000}s)\n`);
     await sleep(1000);
   }
-  log(`terminal persisted by the Runtime API — bridge done\n`);
+  log(`terminal persisted by the run worker — bridge done\n`);
   process.exit(0);
 }
 
