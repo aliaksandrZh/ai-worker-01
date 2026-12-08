@@ -39,8 +39,8 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1", RegistryPort = 5000 }),
-            Options.Create(new RunWorkerEnvOptions { SecretsHostDir = "/host/secrets" }),
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(TestRunWorkerSettings.Env(o => { o.SecretsHostDir = "/host/secrets"; o.WorkspaceRoot = _workspace; })),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
@@ -49,19 +49,19 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
 
     private RunWorkerConsumer IncusConsumer(int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o =>
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o =>
             {
                 o.WorkspaceRoot = _workspace;
                 o.ProvisionMode = ProvisionMode.Incus;
             })),
-            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions { MaxActiveVms = maxActiveVms }),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private RunWorkerConsumer DirectConsumer() =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
-            Options.Create(new RunWorkerEnvOptions()),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 

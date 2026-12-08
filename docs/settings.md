@@ -38,8 +38,6 @@ Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
 | `RunWorker:RunTimeoutSeconds` (4·3600) | hardcoded | |
 | `RunWorker:StopGraceSeconds` (60) | hardcoded | |
 | `RunWorker:ContainerUserId` (1000) | hardcoded | |
-| `RunWorker:WorkspaceRoot` (`/var/lib/pi-agent/runs`) | hardcoded | container-internal path |
-| `RunWorker:SecretsDir` (`/etc/pi-agent/secrets`) | hardcoded | container-internal path |
 | `RunWorker:AgentNetwork` (`pi-agent-net`) | hardcoded | compose side is a constant |
 | `RunWorker:CallbackBaseUrl` (`http://app-host:8080`) | hardcoded | direct mode only |
 | `RunWorker:ImageTag` (`latest`) | hardcoded | build artifact tag |

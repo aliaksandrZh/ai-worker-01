@@ -33,8 +33,8 @@ public sealed class ToolEventAdapterTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = Path.GetTempPath())),
-            Options.Create(new RunWorkerEnvOptions()),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = Path.GetTempPath())),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
     }

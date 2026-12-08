@@ -28,9 +28,6 @@ public sealed class RunWorkerRegistrationTests
     private const string FixtureJson = """
         {
           "RunWorker": {
-            "ProvisionMode": "direct",
-            "WorkspaceRoot": "/var/lib/pi-agent/runs",
-            "SecretsDir": "/etc/pi-agent/secrets",
             "AgentNetwork": "pi-agent-net",
             "CallbackBaseUrl": "http://app-host:8080",
             "ImageTag": "latest",
@@ -43,15 +40,20 @@ public sealed class RunWorkerRegistrationTests
         }
         """;
 
-    private static ServiceProvider Host(string? settingsJson = null, params (string Key, string Value)[] settings)
+    private static ServiceProvider Host(string? settingsJson = null, params (string Key, string? Value)[] settings)
     {
         var configRoot = Path.Combine(Path.GetTempPath(), "pi-runworker-registration", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(configRoot);
         File.WriteAllText(Path.Combine(configRoot, "settings.json"), settingsJson ?? FixtureJson);
 
+        // the posture is machine-plane env (ADR-0011): direct unless a test overrides it
+        var allSettings = settings.Any(s => s.Key == "RunWorker:ProvisionMode")
+            ? []
+            : new List<KeyValuePair<string, string?>> { new("RunWorker:ProvisionMode", "direct") };
+        allSettings.AddRange(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)));
         var configuration = new ConfigurationBuilder()
             .AddSettingsFile(configRoot)
-            .AddInMemoryCollection(settings.Select(s => KeyValuePair.Create<string, string?>(s.Key, s.Value)))
+            .AddInMemoryCollection(allSettings)
             .Build();
         var services = new ServiceCollection()
             .AddLogging(); // the provisioning clients log; the app host adds logging itself
@@ -64,7 +66,7 @@ public sealed class RunWorkerRegistrationTests
     {
         using var host = Host();
 
-        var options = host.GetRequiredService<IOptionsMonitor<RunWorkerOptions>>().CurrentValue;
+        var options = host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value;
         Assert.Equal(ProvisionMode.Direct, options.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.DoesNotContain("incus", checks);
@@ -77,7 +79,7 @@ public sealed class RunWorkerRegistrationTests
         using var host = Host(null, ("RunWorker:ProvisionMode", "incus"));
 
         Assert.Equal(ProvisionMode.Incus,
-            host.GetRequiredService<IOptionsMonitor<RunWorkerOptions>>().CurrentValue.ProvisionMode);
+            host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.Contains("incus", checks);
         Assert.Contains("docker", checks);
@@ -95,24 +97,8 @@ public sealed class RunWorkerRegistrationTests
     [Fact]
     public void A_missing_provision_mode_key_fails_registration_naming_the_key()
     {
-        var withoutMode = """
-            {
-              "RunWorker": {
-                "WorkspaceRoot": "/var/lib/pi-agent/runs",
-                "SecretsDir": "/etc/pi-agent/secrets",
-                "AgentNetwork": "pi-agent-net",
-                "CallbackBaseUrl": "http://app-host:8080",
-                "ImageTag": "latest",
-                "RunTimeoutSeconds": 14400,
-                "StopGraceSeconds": 60,
-                "ContainerUserId": 1000,
-                "IdleSweepSeconds": 60,
-                "IdleVmStopMinutes": 10
-              }
-            }
-            """;
-
-        var failure = Assert.Throws<ConfigException>(() => Host(withoutMode));
+        // the posture is env: the settings file carries no mode key, the env drops the var
+        var failure = Assert.Throws<ConfigException>(() => Host(null, ("RunWorker:ProvisionMode", null)));
         Assert.Contains("RunWorker:ProvisionMode", failure.Message);
     }
 
@@ -122,16 +108,13 @@ public sealed class RunWorkerRegistrationTests
         var withoutTimeout = """
             {
               "RunWorker": {
-                "ProvisionMode": "direct",
-                "SecretsDir": "/etc/pi-agent/secrets",
                 "AgentNetwork": "pi-agent-net",
                 "CallbackBaseUrl": "http://app-host:8080",
                 "ImageTag": "latest",
                 "StopGraceSeconds": 60,
                 "ContainerUserId": 1000,
                 "IdleSweepSeconds": 60,
-                "IdleVmStopMinutes": 10,
-                "WorkspaceRoot": "/var/lib/pi-agent/runs"
+                "IdleVmStopMinutes": 10
               }
             }
             """;
@@ -199,9 +182,11 @@ public sealed class RunWorkerRegistrationTests
         var section = JsonDocument.Parse(System.Text.RegularExpressions.Regex
             .Replace(json, @"^\s*//.*$", "", System.Text.RegularExpressions.RegexOptions.Multiline))
             .RootElement.GetProperty("RunWorker");
-        foreach (var key in new[] { "ProvisionMode", "WorkspaceRoot", "SecretsDir", "AgentNetwork",
-                     "CallbackBaseUrl", "ImageTag", "RunTimeoutSeconds", "StopGraceSeconds",
-                     "ContainerUserId", "IdleSweepSeconds", "IdleVmStopMinutes" })
+        // ProvisionMode and the container-internal paths are machine-plane env (ADR-0011) —
+        // not Settings file keys
+        foreach (var key in new[] { "AgentNetwork", "CallbackBaseUrl", "ImageTag",
+                     "RunTimeoutSeconds", "StopGraceSeconds", "ContainerUserId",
+                     "IdleSweepSeconds", "IdleVmStopMinutes" })
             Assert.True(section.TryGetProperty(key, out _), $"the committed RunWorker group is missing '{key}'");
 
         // and the group binds cleanly through the registration seam (validation included)
@@ -213,7 +198,6 @@ public sealed class RunWorkerRegistrationTests
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<RunWorkerOptions>>().Value;
         Assert.NotEqual(default, options);
-        Assert.Equal(ProvisionMode.Direct, options.ProvisionMode);
     }
 
     private static string FindCommittedSettingsFile()

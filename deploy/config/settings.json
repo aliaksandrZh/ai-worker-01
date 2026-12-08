@@ -8,19 +8,17 @@
   },
   // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the run tree's
   // container-internal paths, the agent network, the direct-mode callback base, the agent
-  // image tag and the provisioning posture (ADR-0010). ProvisionMode is read once at startup
-  // and pinned — a mid-run flip must not move provisioning between the host daemon and the
-  // VM; flipping the posture takes a restart. The machine-plane knobs (host bind sources, the
-  // CI stub levers, the Incus callback port) stay in deploy/.env.
+  // image tag. The provisioning posture (ADR-0010) is machine-plane env — it depends on
+  // what the machine has (CI has no Incus) — and is read once at startup and pinned; a
+  // mid-run flip must not move provisioning between the host daemon and the VM. The other
+  // machine-plane knobs (host bind sources, the CI stub levers, the Incus callback port)
+  // stay in deploy/.env too.
   "RunWorker": {
-    "ProvisionMode": "direct",
     "RunTimeoutSeconds": 14400,
     "StopGraceSeconds": 60,
     "ContainerUserId": 1000,
     "IdleSweepSeconds": 60,
     "IdleVmStopMinutes": 10,
-    "WorkspaceRoot": "/var/lib/pi-agent/runs",
-    "SecretsDir": "/etc/pi-agent/secrets",
     "AgentNetwork": "pi-agent-net",
     "CallbackBaseUrl": "http://app-host:8080",
     "ImageTag": "latest"

@@ -38,15 +38,16 @@ public static class RunWorkerServiceCollectionExtensions
         // same Docker API in both postures — only the daemon endpoint differs (ticket #85:
         // incus mode provisions the agent container on the workflow VM's daemon, and direct
         // mode still needs the host daemon for the agent containers' substrate).
-        // One parse of the mode key is the authority — the bound options are pinned to it so
-        // the registration gate and every later ProvisionMode reader can never disagree.
-        // The key is read from the settings file (ADR-0011): a missing key is an explicit
-        // registration error (this is a startup read), an unknown value fails the parse.
+        // One parse of the mode key is the authority — the machine-plane options are pinned to
+        // it so the registration gate and every later ProvisionMode reader can never disagree.
+        // The key is machine-plane env (ADR-0011): the posture depends on what the machine
+        // has (CI has no Incus); a missing value is an explicit registration error, an
+        // unknown value fails the parse.
         var provisionMode = configuration.GetValue<ProvisionMode?>(
-            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}")
+            $"{RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)}")
             ?? throw new ConfigException(
-                $"configuration error: {RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)} is missing from the settings file");
-        services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
+                $"configuration error: {RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)} is missing from the environment");
+        services.PostConfigure<RunWorkerEnvOptions>(options => options.ProvisionMode = provisionMode);
         services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         if (provisionMode == ProvisionMode.Incus)
         {

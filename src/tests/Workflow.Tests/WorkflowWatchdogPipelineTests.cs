@@ -85,8 +85,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     ["ContainerUserId"] = "1000",
                     ["IdleSweepSeconds"] = "60",
                     ["IdleVmStopMinutes"] = "10",
-                    ["WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
-                    ["SecretsDir"] = "",
                     ["AgentNetwork"] = "pi-agent-net",
                     ["CallbackBaseUrl"] = "http://app-host:8080",
                     ["ImageTag"] = "latest",
@@ -102,6 +100,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Orchestrator:MaxRunRetries"] = "0",
+            ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
+            ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
@@ -116,8 +116,10 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 WorkflowTestServices.UseSharedEventLog(services, _fx);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
-                services.AddOptions<RunWorkerOptions>()
-                    .Bind(context.Configuration.GetSection(RunWorkerOptions.SectionName));
+                services.AddOptions<RunWorkerEnvOptions>()
+                    .Bind(context.Configuration.GetSection(RunWorkerEnvOptions.SectionName));
+                services.AddSettingsGroup<RunWorkerOptions>(
+                    context.Configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
                 WorkflowTestServices.UseSharedRunRegistry(services, _fx);
                 services.AddSingleton<IContainerProvisioner>(_provisioner);
                 // the consumer runs in the direct posture here: the VM manager seam no-ops, and the

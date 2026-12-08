@@ -23,21 +23,6 @@ public sealed class RunWorkerOptions
 {
     public const string SectionName = "RunWorker";
 
-    /// <summary>`direct` or `incus` — read once at registration (the posture pin, ADR-0010:
-    /// a mid-run file flip must not move provisioning between the host daemon and the VM) and
-    /// pinned onto every later read; incus mode adds the Incus readiness gate to the
-    /// readiness set.</summary>
-    public ProvisionMode ProvisionMode { get; set; }
-
-    /// <summary>Container-internal root for per-Run trees (workspace + session + input).</summary>
-    public string WorkspaceRoot { get; set; } = "";   // required key; the initializer only satisfies nullability
-
-    /// <summary>
-    /// The worker's own view of the host-managed secret files (fail-closed existence check
-    /// at provisioning). Empty (explicit) = secret mounts are not configured.
-    /// </summary>
-    public string SecretsDir { get; set; } = "";      // required key; empty disables the secret checks
-
     /// <summary>Compose network agent containers join.</summary>
     public string AgentNetwork { get; set; } = "";    // required key; the initializer only satisfies nullability
 
@@ -83,8 +68,6 @@ public sealed class RunWorkerOptions
             throw new ConfigException("configuration error: RunWorker:IdleSweepSeconds must be a positive integer");
         if (options.IdleVmStopMinutes <= 0)
             throw new ConfigException("configuration error: RunWorker:IdleVmStopMinutes must be a positive integer");
-        if (string.IsNullOrWhiteSpace(options.WorkspaceRoot))
-            throw new ConfigException("configuration error: RunWorker:WorkspaceRoot must be a non-empty path");
         if (string.IsNullOrWhiteSpace(options.AgentNetwork))
             throw new ConfigException("configuration error: RunWorker:AgentNetwork must be a non-empty network name");
         if (string.IsNullOrWhiteSpace(options.CallbackBaseUrl))
@@ -103,6 +86,8 @@ public sealed class RunWorkerOptions
 /// </summary>
 public sealed class RunWorkerEnvOptions
 {
+    public const string SectionName = "RunWorker";
+
     /// <summary>
     /// ABSOLUTE HOST path of the workspace root — the bind SOURCE the host docker daemon
     /// resolves when the per-Run tree is mounted into the agent container. The worker writes
@@ -118,6 +103,28 @@ public sealed class RunWorkerEnvOptions
     /// fails closed at provisioning (secret_missing) instead of starting without them.
     /// </summary>
     public string SecretsHostDir { get; set; } = "";
+    /// <summary>
+    /// The worker's own view of the per-Run tree root — the compose bind TARGET
+    /// (`/var/lib/pi-agent/runs`): a machine-plane value paired with the mount target, never
+    /// a Settings file key (ADR-0011: compose resolves it before .NET exists).
+    /// </summary>
+    public string WorkspaceRoot { get; set; } = "/var/lib/pi-agent/runs";
+
+    /// <summary>
+    /// The worker's own view of the host-managed secret files — the compose bind TARGET
+    /// (`/etc/pi-agent/secrets`), paired like the workspace root. Empty = secret mounts are
+    /// not configured; a Run carrying secret names then fails closed at provisioning
+    /// (secret_missing) instead of starting without them.
+    /// </summary>
+    public string SecretsDir { get; set; } = "/etc/pi-agent/secrets";
+    /// <summary>`direct` or `incus` (ADR-0010) — a machine-plane posture: it depends on what
+    /// the machine has (CI has no Incus; a dev machine does). Compose wires it from .env and
+    /// it is read once at registration and pinned — a mid-run flip must not move provisioning
+    /// between the host daemon and the VM. It is an agent-level knob in the larger picture
+    /// (a repository/agent-scoped value later, not a system setting).</summary>
+    public ProvisionMode ProvisionMode { get; set; } = ProvisionMode.Direct;
+
+
 
     /// <summary>
     /// The stub's scenario lever (succeed | no_completion | escalate | ...), exported as

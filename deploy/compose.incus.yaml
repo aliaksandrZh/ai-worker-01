@@ -50,12 +50,6 @@ services:
       # the callbacks' port (RunWorker:IncusCallbackPort): one variable for the per-VM
       # callback base the consumer derives and the bridge publish below (ticket #108)
       RunWorker__IncusCallbackPort: ${RunWorker__IncusCallbackPort:-8080}
-      # the idle VM sweep (ticket #111): the periodic safety net that stops a RUNNING
-      # registry-known VM whose workflow has no in-flight run — the leak paths the
-      # settle-stops (ticket #98) cannot cover. Period in seconds; threshold in minutes
-      # anchored at the workflow's last settle. One variable per knob, ticket #108.
-      RunWorker__IdleSweepSeconds: ${RunWorker__IdleSweepSeconds:-60}
-      RunWorker__IdleVmStopMinutes: ${RunWorker__IdleVmStopMinutes:-10}
     ports:
       # the callbacks' path: agent container (inside the VM) → bridge gateway → this publish;
       # the publish and the per-VM callback base derive from one variable — the .NET config

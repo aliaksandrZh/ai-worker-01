@@ -434,10 +434,10 @@ public sealed class WorkflowVmManager(
     /// the explicit host path is unset (same directory when the worker runs on the host).</summary>
     private string WorkspaceHostRoot =>
         System.IO.Path.GetFullPath(
-            _env.WorkspaceHostRoot.Length > 0 ? _env.WorkspaceHostRoot : runOptions.CurrentValue.WorkspaceRoot);
+            _env.WorkspaceHostRoot.Length > 0 ? _env.WorkspaceHostRoot : _env.WorkspaceRoot);
 
     private string SecretsHostDir =>
-        _env.SecretsHostDir.Length > 0 ? _env.SecretsHostDir : runOptions.CurrentValue.SecretsDir;
+        _env.SecretsHostDir.Length > 0 ? _env.SecretsHostDir : _env.SecretsDir;
 
     /// <summary>A free host port for the daemon proxy: ports already claimed — by the
     /// registry's rows and by existing VMs outside the registry (a crashed provisioning left

@@ -38,8 +38,8 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         });
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions,
-            Options.Create(new RunWorkerEnvOptions { SecretsHostDir = "/host/secrets" }),
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(TestRunWorkerSettings.Env(o => { o.SecretsHostDir = "/host/secrets"; o.WorkspaceRoot = _workspace; })),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
@@ -143,8 +143,8 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         });
         var manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions,
-            Options.Create(new RunWorkerEnvOptions()),
-            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
         await _fx.SeedCorrelationAsync(2, 7);
 

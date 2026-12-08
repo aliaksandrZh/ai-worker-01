@@ -63,7 +63,7 @@ public sealed class RunWorkerConsumer(
         var incus = incusOptions.Value;
         var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
         var machinePlane = envOptions.Value;
-        if (runOptions.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
+        if (machinePlane.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
         {
             var active = await vmManager.ActiveVmsAsync(ct);
             if (active >= incus.MaxActiveVms)
@@ -83,7 +83,7 @@ public sealed class RunWorkerConsumer(
         // the container name, the label and PI_RUN_ID all derive from this one value.
         var runKey = RunTree.ProvisioningKey(runId, scheduled.Input);
         var runDirName = RunTree.DirName(runId, scheduled.Input);
-        RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
+        RunTree.Ensure(machinePlane.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
 
         // profile secrets (docs/run-worker.md invariant 5 — provisioning is internal):
         // the host-managed files bind read-only at /run/secrets/<name>; a name that does not
@@ -98,14 +98,14 @@ public sealed class RunWorkerConsumer(
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId, $"invalid secret reference: {invalid}", ct);
                 return;
             }
-            var managed = Path.Combine(runOptions.SecretsDir, name);
-            if (runOptions.SecretsDir.Length > 0 && !File.Exists(managed))
+            var managed = Path.Combine(machinePlane.SecretsDir, name);
+            if (machinePlane.SecretsDir.Length > 0 && !File.Exists(managed))
             {
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
-                    $"secret_missing: profile secret '{name}' has no host-managed file under {runOptions.SecretsDir}", ct);
+                    $"secret_missing: profile secret '{name}' has no host-managed file under {machinePlane.SecretsDir}", ct);
                 return;
             }
-            if (runOptions.SecretsDir.Length > 0 && new FileInfo(managed).Length == 0)
+            if (machinePlane.SecretsDir.Length > 0 && new FileInfo(managed).Length == 0)
             {
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
                     $"secret_missing: profile secret '{name}' exists but is empty; supply the host-managed secret value", ct);
@@ -161,7 +161,7 @@ public sealed class RunWorkerConsumer(
         // (incus — the disk devices mount the same absolute paths, ADR-0010)
         var bindsHostRoot = machinePlane.WorkspaceHostRoot.Length > 0
             ? machinePlane.WorkspaceHostRoot
-            : runOptions.WorkspaceRoot;
+            : machinePlane.WorkspaceRoot;
 
         try
         {
@@ -181,7 +181,7 @@ public sealed class RunWorkerConsumer(
             // (one RunTree shape) is worth a harmless empty directory.
             var workspaceSource = $"{bindsHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}";
 
-            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            if (machinePlane.ProvisionMode == ProvisionMode.Incus)
             {
                 // the agent talks to ITS OWN daemon (inside the VM — unsecured TCP is
                 // acceptable there, the VM's single tenant is that agent itself, ADR-0010)
@@ -216,7 +216,7 @@ public sealed class RunWorkerConsumer(
                 MemoryBytes: null,
                 Network: runOptions.AgentNetwork);
 
-            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            if (machinePlane.ProvisionMode == ProvisionMode.Incus)
             {
                 // the VM daemon starts with no networks (compose only shapes the host daemon)
                 await docker.EnsureNetworkAsync(plan.Network, ct);

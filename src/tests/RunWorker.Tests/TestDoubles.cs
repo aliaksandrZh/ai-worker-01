@@ -310,9 +310,6 @@ public static class TestRunWorkerSettings
 {
     public static RunWorkerOptions CommittedGroup() => new()
     {
-        ProvisionMode = ProvisionMode.Direct,
-        WorkspaceRoot = "/var/lib/pi-agent/runs",
-        SecretsDir = "/etc/pi-agent/secrets",
         AgentNetwork = "pi-agent-net",
         CallbackBaseUrl = "http://app-host:8080",
         ImageTag = "latest",
@@ -327,6 +324,16 @@ public static class TestRunWorkerSettings
     public static RunWorkerOptions Group(params Action<RunWorkerOptions>[] overrides)
     {
         var options = CommittedGroup();
+        foreach (var apply in overrides)
+            apply(options);
+        return options;
+    }
+
+    /// <summary>The committed machine-plane record: the compose bind targets as defaults,
+    /// with the test's overrides applied (WorkspaceRoot/SecretsDir are env, not file).</summary>
+    public static RunWorkerEnvOptions Env(params Action<RunWorkerEnvOptions>[] overrides)
+    {
+        var options = new RunWorkerEnvOptions();
         foreach (var apply in overrides)
             apply(options);
         return options;
