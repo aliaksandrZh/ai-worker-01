@@ -10,7 +10,6 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;

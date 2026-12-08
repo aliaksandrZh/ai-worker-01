@@ -11,7 +11,6 @@ using PiAgent.Orchestration;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -96,13 +95,6 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             _host = null;
         }
 
-<<<<<<< HEAD
-=======
-        await _host.StopAsync();
-        _host.Dispose();
-        _host = null;
-
->>>>>>> origin/main
         if (Directory.Exists(_configRoot))
             Directory.Delete(_configRoot, recursive: true);
     }
