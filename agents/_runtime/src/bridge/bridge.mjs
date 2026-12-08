@@ -34,12 +34,6 @@ import { renderPrompt, completionNudgePrompt } from "./prompt.mjs";
 import { completedTerminal, gitFacts } from "./terminal.mjs";
 
 const env = process.env;
-// Every required read goes through the requiredEnv/requiredInt/requiredIntList helpers —
-// ONE fail-loud idiom for the whole contract. The values arrive as env from the Run
-// Worker: the per-Run credentials (PI_RUN_ID / PI_SESSION_ID / PI_RUN_TOKEN minted at
-// run_scheduled — ADR-0001) and the Bridge group of the central settings file
-// (deploy/config/settings.json, ADR-0011 — ticket #132): the container's paths, timings
-// and budgets. The image carries no second copy, so nothing here is ever defaulted.
 const runId = requiredEnv("PI_RUN_ID");
 // the Orchestrator's globally unique pi session id: opens pi with
 // `--session-id` and scopes the terminal eventIds — a reused run tree can never reopen another
@@ -104,12 +98,10 @@ function fail(message) {
   process.stderr.write(`bridge: ${message}\n`);
   process.exit(4);
 }
-// every Bridge-group value arrives through env from the Run Worker (the settings file's
-// Bridge group, ticket #132) — a missing value is a wiring bug, never a default to hide
 function requiredEnv(name) {
   const value = env[name];
   if (typeof value !== "string" || value.length === 0)
-    fail(`${name} is required (the Run Worker injects the central settings' Bridge group)`);
+    fail(`${name} is required`);
   return value;
 }
 function requiredInt(name) {

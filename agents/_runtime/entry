@@ -132,10 +132,9 @@ else
 
     if [ "${clone_mode}" = "branch-continue" ]; then
       # Commit identity for the agent's commits (not a secret; GitHub attributes pushes via the
-      # token account, the commit author string is cosmetic). The identity arrives through env
-      # from the Run Worker (the central settings' Bridge group, ticket #132) — no inline default.
-      : "${GIT_AUTHOR_NAME:?GIT_AUTHOR_NAME is required (the Run Worker injects the Bridge group)}"
-      : "${GIT_AUTHOR_EMAIL:?GIT_AUTHOR_EMAIL is required (the Run Worker injects the Bridge group)}"
+      # token account, the commit author string is cosmetic) — required env, no inline default.
+      : "${GIT_AUTHOR_NAME:?GIT_AUTHOR_NAME is required}"
+      : "${GIT_AUTHOR_EMAIL:?GIT_AUTHOR_EMAIL is required}"
       git -C /workspace config user.name  "${GIT_AUTHOR_NAME}"
       git -C /workspace config user.email "${GIT_AUTHOR_EMAIL}"
 

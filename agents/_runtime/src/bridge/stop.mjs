@@ -12,8 +12,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// The stop-sequence budgets arrive through env from the Run Worker (the central settings'
-// Bridge group, ticket #132): the caller states them explicitly — there are no code defaults.
+// The stop-sequence budgets are the caller's (the Bridge injects them from the central
+// settings) — no code defaults here either.
 
 /**
  * Builds the terminal `cancelled` spool entry (step 7). Deterministic id, scoped by the pi session
@@ -58,7 +58,7 @@ export async function gracefulStopSequence({
 }) {
   if (![settleWaitMs, stdinGraceMs, sigtermGraceMs, childProcessPollIntervalMs, childProcessWaitIntervalMs]
       .every((value) => Number.isFinite(value) && value > 0))
-    throw new Error("gracefulStopSequence: the Bridge-group stop budgets (settleWaitMs, stdinGraceMs, " +
+    throw new Error("gracefulStopSequence: the stop budgets (settleWaitMs, stdinGraceMs, " +
       "sigtermGraceMs, childProcessPollIntervalMs, childProcessWaitIntervalMs) are required positive numbers");
   log("stop sequence: clear_queue, abort/abort_bash, then settle wait\n");
 
@@ -129,7 +129,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(predicate, budgetMs, label, pollIntervalMs) {
   if (!(Number.isFinite(pollIntervalMs) && pollIntervalMs > 0))
-    throw new Error("waitFor: pollIntervalMs is required (the Bridge group's ChildProcessPollIntervalMs)");
+    throw new Error("waitFor: pollIntervalMs is required");
   const deadline = Date.now() + budgetMs;
   while (!predicate() && Date.now() < deadline)
     await sleep(pollIntervalMs);
