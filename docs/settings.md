@@ -24,6 +24,8 @@ moves into the repository registry in Postgres, **—** is dead or not a Setting
 | `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | compose publish | env | |
 | `GRAFANA_ADMIN_USER/PASSWORD` | grafana | env | |
 | `PI_AGENT_GITHUB_PAT_FILE`, `PI_AGENT_GITHUB_WRITE_PAT_FILE` | sync read PAT, Publisher PAT | env | secret file *paths* only |
+| `RunWorker__ProvisionMode` | `RunWorkerEnvOptions.ProvisionMode` | env | machine posture (CI has no Incus); pinned at registration; agent-scoped later |
+| `RunWorker__WorkspaceRoot`, `RunWorker__SecretsDir` | `RunWorkerEnvOptions` | env | compose bind targets — paired with the mounts |
 
 Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
 `RunWorker__IdleVmStopMinutes` (→ file).
@@ -38,8 +40,6 @@ Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
 | `RunWorker:RunTimeoutSeconds` (4·3600) | hardcoded | |
 | `RunWorker:StopGraceSeconds` (60) | hardcoded | |
 | `RunWorker:ContainerUserId` (1000) | hardcoded | |
-| `RunWorker:WorkspaceRoot` (`/var/lib/pi-agent/runs`) | hardcoded | container-internal path |
-| `RunWorker:SecretsDir` (`/etc/pi-agent/secrets`) | hardcoded | container-internal path |
 | `RunWorker:AgentNetwork` (`pi-agent-net`) | hardcoded | compose side is a constant |
 | `RunWorker:CallbackBaseUrl` (`http://app-host:8080`) | hardcoded | direct mode only |
 | `RunWorker:ImageTag` (`latest`) | hardcoded | build artifact tag |
@@ -47,7 +47,7 @@ Removed from `.env`: `RunWorker__ProvisionMode`, `RunWorker__IdleSweepSeconds`,
 | `Incus:MaxActiveVms` (3) | hardcoded | the VM capacity limit |
 | `Incus:DaemonPortBase` (23000), `DaemonPortRange` (200) | hardcoded | |
 | `Incus:VmStartTimeoutSeconds` (120), `DaemonRestartTimeoutSeconds` (30), `VmAgentBootTimeoutSeconds` (60) | hardcoded | |
-| `Incus:WorkspaceRoot` (`/var/lib/pi-agent/workspaces`) | hardcoded | VM-internal path |
+| `Incus:WorkspaceRoot` (`/var/lib/pi-agent/workspaces`) | hardcoded | VM-internal path (no compose pairing) |
 | `Orchestrator:MinCommandPermission` (`write`) | hardcoded | |
 | `Orchestrator:WorkerProfile` (`azh-worker`) | hardcoded | profile *name*, not agent settings |
 | `Orchestrator:MaxRunRetries` (2) | hardcoded | |

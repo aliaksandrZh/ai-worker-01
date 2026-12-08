@@ -45,15 +45,14 @@ public sealed class RunWatchdogTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions
-            {
-                WorkspaceRoot = Path.Combine(Path.GetTempPath(), "pi-watchdog-tests", Guid.NewGuid().ToString("N")),
-            }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o =>
+                o.WorkspaceRoot = Path.Combine(Path.GetTempPath(), "pi-watchdog-tests", Guid.NewGuid().ToString("N")))),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
         _watchdog = new RunWatchdog(
             _store, new StaticProvisionerSource(_docker), _consumer,
-            Options.Create(new RunWorkerOptions()),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.CommittedGroup()),
             NullLogger<RunWatchdog>.Instance);
     }
 

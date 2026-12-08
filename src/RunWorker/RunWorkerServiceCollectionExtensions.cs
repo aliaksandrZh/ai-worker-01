@@ -21,7 +21,14 @@ public static class RunWorkerServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddRunWorker(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<RunWorkerOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
+        // the machine-plane knobs stay on the plain configuration bind (ADR-0011: the host
+        // bind sources, the CI stub levers and the callback port mirror live in env)
+        services.AddOptions<RunWorkerEnvOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
+        // the Settings group (ADR-0011): reload-aware, no defaults — a missing or invalid key
+        // errors naming RunWorker:<Key> when the group is first read (startup for the
+        // startup-read consumers)
+        services.AddSettingsGroup<RunWorkerOptions>(
+            configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
         services.AddDockerSocket(configuration);
         // the Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from
         // the settings file, the machine-plane values from env — no defaults, validated on
@@ -36,11 +43,16 @@ public static class RunWorkerServiceCollectionExtensions
         // same Docker API in both postures — only the daemon endpoint differs (ticket #85:
         // incus mode provisions the agent container on the workflow VM's daemon, and direct
         // mode still needs the host daemon for the agent containers' substrate).
-        // One parse of the mode key is the authority — the bound options are pinned to it so
-        // the registration gate and every later ProvisionMode reader can never disagree.
-        var provisionMode = configuration.GetValue(
-            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}", ProvisionMode.Direct);
-        services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
+        // One parse of the mode key is the authority — the machine-plane options are pinned to
+        // it so the registration gate and every later ProvisionMode reader can never disagree.
+        // The key is machine-plane env (ADR-0011): the posture depends on what the machine
+        // has (CI has no Incus); a missing value is an explicit registration error, an
+        // unknown value fails the parse.
+        var provisionMode = configuration.GetValue<ProvisionMode?>(
+            $"{RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)}")
+            ?? throw new ConfigException(
+                $"configuration error: {RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)} is missing from the environment");
+        services.PostConfigure<RunWorkerEnvOptions>(options => options.ProvisionMode = provisionMode);
         services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         if (provisionMode == ProvisionMode.Incus)
         {

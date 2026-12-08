@@ -59,8 +59,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             await command.ExecuteNonQueryAsync();
         }
 
-        // the EventLog delivery tuning and the Orchestrator group come from the settings
-        // file (ADR-0011) — the production shape; the run's profile secrets freeze from it
+        // the Run Worker's group (the posture ProvisionMode is machine-plane env — not a
+        // file key), the EventLog tuning and the Orchestrator group come from the fixture
+        // settings file (ADR-0011); the run's profile secrets freeze from it
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
@@ -80,6 +81,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
                 "AwaitingUserLabel": "awaiting-user",
                 "ProfileResumeSession": { "azh-worker": true }
+              },
+              "RunWorker": {
+                "RunTimeoutSeconds": 14400,
+                "StopGraceSeconds": 60,
+                "ContainerUserId": 1000,
+                "IdleSweepSeconds": 60,
+                "IdleVmStopMinutes": 10,
+                "AgentNetwork": "pi-agent-net",
+                "CallbackBaseUrl": "http://app-host:8080",
+                "ImageTag": "latest"
               }
             }
             """);
@@ -87,6 +98,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["RunWorker:ProvisionMode"] = "direct",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",

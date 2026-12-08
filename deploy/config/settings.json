@@ -55,5 +55,22 @@
     "DaemonRestartTimeoutSeconds": 30,
     "VmAgentBootTimeoutSeconds": 60,
     "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
+  },
+  // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the agent
+  // network, the direct-mode callback base and the agent image tag. The provisioning
+  // posture (ADR-0010) is machine-plane env — it depends on what the machine has (CI has
+  // no Incus) — and is read once at startup and pinned; a mid-run flip must not move
+  // provisioning between the host daemon and the VM. The machine-plane knobs (the bind
+  // targets, the host bind sources, the CI stub levers, the Incus callback port) stay in
+  // deploy/.env.
+  "RunWorker": {
+    "RunTimeoutSeconds": 14400,
+    "StopGraceSeconds": 60,
+    "ContainerUserId": 1000,
+    "IdleSweepSeconds": 60,
+    "IdleVmStopMinutes": 10,
+    "AgentNetwork": "pi-agent-net",
+    "CallbackBaseUrl": "http://app-host:8080",
+    "ImageTag": "latest"
   }
 }

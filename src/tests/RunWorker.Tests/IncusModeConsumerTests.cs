@@ -39,11 +39,8 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
             Options.Create(TestIncus.Options()),
-            Options.Create(new RunWorkerOptions
-            {
-                WorkspaceRoot = _workspace,
-                SecretsHostDir = "/host/secrets",
-            }),
+            Options.Create(TestRunWorkerSettings.Env(o => { o.SecretsHostDir = "/host/secrets"; o.WorkspaceRoot = _workspace; })),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
@@ -52,17 +49,19 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
 
     private RunWorkerConsumer IncusConsumer(IncusOptions? incus = null, int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
-            Options.Create(new RunWorkerOptions
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o =>
             {
-                WorkspaceRoot = _workspace,
-                ProvisionMode = ProvisionMode.Incus,
-            }),
+                o.WorkspaceRoot = _workspace;
+                o.ProvisionMode = ProvisionMode.Incus;
+            })),
             Options.Create(incus ?? new IncusOptions { MaxActiveVms = maxActiveVms }),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private RunWorkerConsumer DirectConsumer() =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 

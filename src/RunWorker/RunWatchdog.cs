@@ -15,7 +15,7 @@ public sealed class RunWatchdog(
     RunRegistryStore registryStore,
     IContainerProvisionerSource provisioners,
     RunWorkerConsumer consumer,
-    IOptions<RunWorkerOptions> options,
+    IOptionsMonitor<RunWorkerOptions> options,
     ILogger<RunWatchdog> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -69,8 +69,10 @@ public sealed class RunWatchdog(
     /// an in-flight run's VM is always running here, it only stops at settle.</summary>
     internal async Task SweepRunAsync(RunEntry entry, CancellationToken ct)
     {
-        var timeout = TimeSpan.FromSeconds(options.Value.RunTimeoutSeconds);
-        var grace = TimeSpan.FromSeconds(options.Value.StopGraceSeconds);
+        // read at the point of use: an edited settings file applies from the next sweep on —
+        // the operator can unstick a hung Run by raising the ceiling mid-run (ADR-0011)
+        var timeout = TimeSpan.FromSeconds(options.CurrentValue.RunTimeoutSeconds);
+        var grace = TimeSpan.FromSeconds(options.CurrentValue.StopGraceSeconds);
         var docker = await provisioners.ForWorkflowAsync(entry.WorkflowId, ct);
         var snapshot = await docker.GetContainerStateAsync(entry.ContainerName, ct);
 

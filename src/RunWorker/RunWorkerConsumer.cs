@@ -19,7 +19,8 @@ public sealed class RunWorkerConsumer(
     IEventReader reader,
     RunRegistryStore registryStore,
     IWorkflowVmManager vmManager,
-    IOptions<RunWorkerOptions> options,
+    IOptionsMonitor<RunWorkerOptions> settings,
+    IOptions<RunWorkerEnvOptions> envOptions,
     IOptions<IncusOptions> incusOptions,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
@@ -61,7 +62,9 @@ public sealed class RunWorkerConsumer(
         // Direct mode provisions no VMs and is never limited; 0 = unlimited. Direct mode
         // also never reads the Incus group: it validates on first read (ADR-0011) and a
         // direct-mode host carries no Incus env — the mode gate comes first.
-        if (options.Value.ProvisionMode == ProvisionMode.Incus)
+        var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
+        var machinePlane = envOptions.Value;
+        if (machinePlane.ProvisionMode == ProvisionMode.Incus)
         {
             var incus = incusOptions.Value;
             if (incus.MaxActiveVms > 0)
@@ -80,13 +83,12 @@ public sealed class RunWorkerConsumer(
         // (fail-closed validation, provisioning) appends RunFailed and stops the workflow's
         // VM — a redelivery must not turn the same malformed event into duplicate RunFaileds
         var workflowId = scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId");
-        var runOptions = options.Value;
         // the provisioning key (ADR-0009): one derivation in RunTree — the Run GUID when the
         // input carries one, the numeric run id for legacy rows. The tree dir, the binds,
         // the container name, the label and PI_RUN_ID all derive from this one value.
         var runKey = RunTree.ProvisioningKey(runId, scheduled.Input);
         var runDirName = RunTree.DirName(runId, scheduled.Input);
-        RunTree.Ensure(runOptions.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
+        RunTree.Ensure(machinePlane.WorkspaceRoot, runId, runOptions.ContainerUserId, scheduled.Input);
 
         // profile secrets (docs/run-worker.md invariant 5 — provisioning is internal):
         // the host-managed files bind read-only at /run/secrets/<name>; a name that does not
@@ -101,20 +103,20 @@ public sealed class RunWorkerConsumer(
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId, $"invalid secret reference: {invalid}", ct);
                 return;
             }
-            var managed = Path.Combine(runOptions.SecretsDir, name);
-            if (runOptions.SecretsDir.Length > 0 && !File.Exists(managed))
+            var managed = Path.Combine(machinePlane.SecretsDir, name);
+            if (machinePlane.SecretsDir.Length > 0 && !File.Exists(managed))
             {
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
-                    $"secret_missing: profile secret '{name}' has no host-managed file under {runOptions.SecretsDir}", ct);
+                    $"secret_missing: profile secret '{name}' has no host-managed file under {machinePlane.SecretsDir}", ct);
                 return;
             }
-            if (runOptions.SecretsDir.Length > 0 && new FileInfo(managed).Length == 0)
+            if (machinePlane.SecretsDir.Length > 0 && new FileInfo(managed).Length == 0)
             {
                 await FailProvisioningAsync(scheduled, workflowId, runId, causationId,
                     $"secret_missing: profile secret '{name}' exists but is empty; supply the host-managed secret value", ct);
                 return;
             }
-            secretBinds.Add($"{runOptions.SecretsHostDir}/{name}:/run/secrets/{name}:ro");
+            secretBinds.Add($"{machinePlane.SecretsHostDir}/{name}:/run/secrets/{name}:ro");
         }
 
         var token = Guid.NewGuid().ToString("N");
@@ -141,10 +143,10 @@ public sealed class RunWorkerConsumer(
             // base itself (merge-base origin/<default>, pinned head) — the run input has no base SHA
             $"GIT_DEFAULT_BRANCH={scheduled.Input.DefaultBranch}",
             // the stub's scenario levers (only the stub reads them; real profiles ignore them)
-            $"STUB_BEHAVIOR={runOptions.StubBehavior}",
+            $"STUB_BEHAVIOR={machinePlane.StubBehavior}",
             // the worker_loop lever's spec-approval gate: the stub's simulation of the
             // azh-worker profile setting `require_spec_approval`
-            $"STUB_SPEC_APPROVAL={(runOptions.StubSpecApproval ? "true" : "false")}",
+            $"STUB_SPEC_APPROVAL={(machinePlane.StubSpecApproval ? "true" : "false")}",
         };
         if (scheduled.Input.ReviewHeadSha is { } headSha)
             env.Add($"REVIEW_HEAD_SHA={headSha}");
@@ -162,9 +164,9 @@ public sealed class RunWorkerConsumer(
 
         // bind sources resolve on the HOST daemon (direct) or identically inside the VM
         // (incus — the disk devices mount the same absolute paths, ADR-0010)
-        var bindsHostRoot = runOptions.WorkspaceHostRoot.Length > 0
-            ? runOptions.WorkspaceHostRoot
-            : runOptions.WorkspaceRoot;
+        var bindsHostRoot = machinePlane.WorkspaceHostRoot.Length > 0
+            ? machinePlane.WorkspaceHostRoot
+            : machinePlane.WorkspaceRoot;
 
         try
         {
@@ -184,7 +186,7 @@ public sealed class RunWorkerConsumer(
             // (one RunTree shape) is worth a harmless empty directory.
             var workspaceSource = $"{bindsHostRoot}/{runDirName}/{RunTree.WorkspaceDirName}";
 
-            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            if (machinePlane.ProvisionMode == ProvisionMode.Incus)
             {
                 // the agent talks to ITS OWN daemon (inside the VM — unsecured TCP is
                 // acceptable there, the VM's single tenant is that agent itself, ADR-0010)
@@ -194,7 +196,7 @@ public sealed class RunWorkerConsumer(
                 // host's HTTP surface is published on the bridge interface only, and the
                 // bridge gateway is the VM's view of the host
                 env.RemoveAll(e => e.StartsWith("PI_CALLBACK_BASE_URL="));
-                env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{runOptions.IncusCallbackPort}");
+                env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{machinePlane.IncusCallbackPort}");
                 // the workspace lives on the VM's own ext4 (ticket #86): created owned by
                 // the container user, keyed by the Run's provisioning name
                 workspaceSource = await vmManager.EnsureWorkspaceAsync(entry.WorkflowId, runDirName, ct);
@@ -219,7 +221,7 @@ public sealed class RunWorkerConsumer(
                 MemoryBytes: null,
                 Network: runOptions.AgentNetwork);
 
-            if (runOptions.ProvisionMode == ProvisionMode.Incus)
+            if (machinePlane.ProvisionMode == ProvisionMode.Incus)
             {
                 // the VM daemon starts with no networks (compose only shapes the host daemon)
                 await docker.EnsureNetworkAsync(plan.Network, ct);

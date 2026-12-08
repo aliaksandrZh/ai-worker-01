@@ -71,39 +71,55 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        // the EventLog delivery tuning and the Orchestrator group come from the settings
-        // file (ADR-0011); the watchdog cases run with a zero retry budget — a failed Run
-        // parks immediately
-        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+        // the fixture settings file (ADR-0011): the Run Worker's group with the grace at
+        // zero — the exited container below is failed on the first sweep — and the
+        // Orchestrator group with a zero retry budget — a failed Run parks immediately
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"),
+            JsonSerializer.Serialize(new Dictionary<string, object>
             {
-              "EventLog": {
-                "PollIntervalSeconds": 1,
-                "VisibilityTimeoutSeconds": 30,
-                "MaxAttempts": 3,
-                "Batch": 10
-              },
-              "Orchestrator": {
-                "MinCommandPermission": "write",
-                "WorkerProfile": "azh-worker",
-                "MaxRunRetries": 0,
-                "DefaultBranchFallback": "main",
-                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
-                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
-                "AwaitingUserLabel": "awaiting-user",
-                "ProfileResumeSession": { "azh-worker": true }
-              }
-            }
-            """);
+                ["RunWorker"] = new Dictionary<string, string>
+                {
+                    ["RunTimeoutSeconds"] = "1",   // the running container below is failed on the first sweep
+                    ["StopGraceSeconds"] = "0",   // the exited container below is failed on the first sweep
+                    ["ContainerUserId"] = "1000",
+                    ["IdleSweepSeconds"] = "60",
+                    ["IdleVmStopMinutes"] = "10",
+                    ["AgentNetwork"] = "pi-agent-net",
+                    ["CallbackBaseUrl"] = "http://app-host:8080",
+                    ["ImageTag"] = "latest",
+                },
+                ["Orchestrator"] = new Dictionary<string, object>
+                {
+                    ["MinCommandPermission"] = "write",
+                    ["WorkerProfile"] = "azh-worker",
+                    ["MaxRunRetries"] = 0,
+                    ["DefaultBranchFallback"] = "main",
+                    ["ProfileSecrets"] = new Dictionary<string, string[]>
+                    {
+                        ["azh-worker"] = ["github-write-pat.txt", "auth.json"],
+                        ["stub"] = [],
+                    },
+                    ["StatusLabels"] = new[] { "grilling", "writing-spec", "implementing", "verifying", "delivered" },
+                    ["AwaitingUserLabel"] = "awaiting-user",
+                    ["ProfileResumeSession"] = new Dictionary<string, bool> { ["azh-worker"] = true },
+                },
+                ["EventLog"] = new Dictionary<string, object>
+                {
+                    ["PollIntervalSeconds"] = 1,
+                    ["VisibilityTimeoutSeconds"] = 30,
+                    ["MaxAttempts"] = 3,
+                    ["Batch"] = 10,
+                },
+            }));
 
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["RunWorker:ProvisionMode"] = "direct",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
-            ["RunWorker:RunTimeoutSeconds"] = "0",
-            ["RunWorker:StopGraceSeconds"] = "0",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
 
@@ -117,8 +133,10 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 WorkflowTestServices.UseSharedEventLog(services, _fx);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
-                services.AddOptions<RunWorkerOptions>()
-                    .Bind(context.Configuration.GetSection(RunWorkerOptions.SectionName));
+                services.AddOptions<RunWorkerEnvOptions>()
+                    .Bind(context.Configuration.GetSection(RunWorkerEnvOptions.SectionName));
+                services.AddSettingsGroup<RunWorkerOptions>(
+                    context.Configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
                 WorkflowTestServices.UseSharedRunRegistry(services, _fx);
                 services.AddSingleton<IContainerProvisioner>(_provisioner);
                 // the consumer runs in the direct posture here: the VM manager seam no-ops, and the
@@ -292,6 +310,9 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             scheduled, attempt: 1, causationId: 2, CancellationToken.None);
 
         Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        // the run's elapsed time must exceed RunTimeoutSeconds (a positive setting, ADR-0011)
+        // before the first sweep — age the run past the 1s fixture ceiling
+        await Task.Delay(1200);
         await _host.StartAsync();
 
         var failed = await EventuallyAsync(

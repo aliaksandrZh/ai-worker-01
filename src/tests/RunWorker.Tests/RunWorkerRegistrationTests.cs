@@ -41,10 +41,16 @@ public sealed class RunWorkerRegistrationTests
         ("Incus:WorkspaceRoot", "/var/lib/pi-agent/workspaces"),
     ];
 
-    private static ServiceProvider Host(params (string Key, string Value)[] settings)
+    private static ServiceProvider Host(params (string Key, string? Value)[] settings)
     {
+        // the posture is machine-plane env (ADR-0011): direct unless a test overrides it —
+        // the same default the app host's compose wiring carries
+        var allSettings = settings.Any(s => s.Key == "RunWorker:ProvisionMode")
+            ? []
+            : new List<KeyValuePair<string, string?>> { new("RunWorker:ProvisionMode", "direct") };
+        allSettings.AddRange(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)));
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(settings.Select(s => KeyValuePair.Create<string, string?>(s.Key, s.Value)))
+            .AddInMemoryCollection(allSettings)
             .Build();
         var services = new ServiceCollection()
             .AddLogging(); // the provisioning clients log; the app host adds logging itself
@@ -56,7 +62,7 @@ public sealed class RunWorkerRegistrationTests
     {
         using var host = Host();
 
-        var options = host.GetRequiredService<IOptions<RunWorkerOptions>>().Value;
+        var options = host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value;
         Assert.Equal(ProvisionMode.Direct, options.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.DoesNotContain("incus", checks);
@@ -68,7 +74,7 @@ public sealed class RunWorkerRegistrationTests
     {
         using var host = Host(("RunWorker:ProvisionMode", "incus"));
 
-        Assert.Equal(ProvisionMode.Incus, host.GetRequiredService<IOptions<RunWorkerOptions>>().Value.ProvisionMode);
+        Assert.Equal(ProvisionMode.Incus, host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.Contains("incus", checks);
         Assert.Contains("docker", checks);
