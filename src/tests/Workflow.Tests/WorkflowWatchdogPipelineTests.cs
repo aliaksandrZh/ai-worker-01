@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,7 +10,6 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -71,10 +71,17 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        // the Orchestrator group lives in the fixture settings file (ADR-0011); the watchdog
-        // cases run with a zero retry budget — a failed Run parks immediately
+        // the EventLog delivery tuning and the Orchestrator group come from the settings
+        // file (ADR-0011); the watchdog cases run with a zero retry budget — a failed Run
+        // parks immediately
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "Orchestrator": {
                 "MinCommandPermission": "write",
                 "WorkerProfile": "azh-worker",
@@ -91,10 +98,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",

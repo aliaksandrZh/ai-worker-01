@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events.Delivery;
 
@@ -15,10 +14,10 @@ public sealed class EventQueueStore : IEventLog, IEventQueue, IEventReader
     private readonly NpgsqlDataSource _dataSource;
     private readonly ILogger<EventQueueStore> _logger;
 
-    public EventQueueStore(IOptions<EventLogOptions> options, ILogger<EventQueueStore> logger)
+    public EventQueueStore(string connectionString, ILogger<EventQueueStore> logger)
     {
         Console.Error.Flush();
-        _dataSource = NpgsqlDataSource.Create(options.Value.ConnectionString);
+        _dataSource = NpgsqlDataSource.Create(connectionString);
         _logger = logger;
     }
 

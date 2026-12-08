@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events;
@@ -9,7 +11,6 @@ using PiAgent.Orchestration;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -38,11 +39,17 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
 
-        // the Orchestrator group lives in the fixture settings file (ADR-0011) — the
-        // production shape the pipeline asserts (azh-worker, the five-label vocabulary)
+        // the EventLog delivery tuning and the Orchestrator group come from the fixture
+        // settings file (ADR-0011) — the production shape the pipeline asserts
         Directory.CreateDirectory(_configRoot);
         await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "Orchestrator": {
                 "MinCommandPermission": "write",
                 "WorkerProfile": "azh-worker",
@@ -59,11 +66,8 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
+            ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
         _host = Host.CreateDefaultBuilder()
@@ -84,12 +88,12 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_host is null)
-            return;
-
-        await _host.StopAsync();
-        _host.Dispose();
-        _host = null;
+        if (_host is not null)
+        {
+            await _host.StopAsync();
+            _host.Dispose();
+            _host = null;
+        }
 
         if (Directory.Exists(_configRoot))
             Directory.Delete(_configRoot, recursive: true);
@@ -169,7 +173,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IEventQueue>(_fx.Log);
-                services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new EventLogOptions
+                services.AddSingleton<IOptionsMonitor<EventLogOptions>>(new FixedOptionsMonitor(new EventLogOptions
                 {
                     PollIntervalSeconds = 1,
                     VisibilityTimeoutSeconds = 30,
@@ -471,6 +475,13 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         AuthorPermission = "write",
         Text = "/start",
     };
+
+    private sealed class FixedOptionsMonitor(EventLogOptions options) : IOptionsMonitor<EventLogOptions>
+    {
+        public EventLogOptions CurrentValue => options;
+        public EventLogOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<EventLogOptions, string?> listener) => null;
+    }
 
     private static async Task<T> EventuallyAsync<T>(
         Func<Task<T>> read,

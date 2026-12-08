@@ -12,26 +12,34 @@ namespace PiAgent.Events.Delivery;
 public sealed class EventConsumerRunner<TConsumer>(
     TConsumer consumer,
     IEventQueue queue,
-    IOptions<EventLogOptions> options,
+    IOptionsMonitor<EventLogOptions> settings,
     ILogger<EventConsumerRunner<TConsumer>> logger) : BackgroundService
     where TConsumer : IEventConsumer
 {
+    // read once at construction: a missing or invalid key aborts host startup naming the
+    // key (ADR-0011) — the per-cycle reads below keep reload-on-change
+    private readonly EventLogOptions _startupSettings = settings.CurrentValue;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("event consumer {consumer} started for [{types}]",
-            consumer.Name, string.Join(", ", consumer.Consumes.Select(EventRegistry.TypeName)));
+        logger.LogInformation("event consumer {consumer} started for [{types}] (poll {poll}s, batch {batch}, visibility {visibility}s, max attempts {attempts})",
+            consumer.Name, string.Join(", ", consumer.Consumes.Select(EventRegistry.TypeName)),
+            _startupSettings.PollIntervalSeconds, _startupSettings.Batch,
+            _startupSettings.VisibilityTimeoutSeconds, _startupSettings.MaxAttempts);
 
         var types = consumer.Consumes.Select(EventRegistry.TypeName).ToArray();
-        var interval = TimeSpan.FromSeconds(Math.Max(options.Value.PollIntervalSeconds, 1));
 
         while (!stoppingToken.IsCancellationRequested)
         {
             var processed = false;
+            // read at the point of use: an edited settings file applies from the next cycle on
+            var tuning = settings.CurrentValue;
+            var interval = TimeSpan.FromSeconds(Math.Max(tuning.PollIntervalSeconds, 1));
             try
             {
                 var batch = await queue.ClaimAsync(
-                    types, options.Value.Batch,
-                    TimeSpan.FromSeconds(options.Value.VisibilityTimeoutSeconds), stoppingToken);
+                    types, tuning.Batch,
+                    TimeSpan.FromSeconds(tuning.VisibilityTimeoutSeconds), stoppingToken);
 
                 foreach (var claimed in batch)
                 {
@@ -50,8 +58,7 @@ public sealed class EventConsumerRunner<TConsumer>(
                         // "not yet": the handler made no side effects — release the event
                         // for redelivery after the poll interval, attempts intact, never
                         // dead-lettered (the queueing primitive, ADR-0010 amendment #106)
-                        await queue.DeferAsync(claimed.Id,
-                            TimeSpan.FromSeconds(options.Value.PollIntervalSeconds), stoppingToken);
+                        await queue.DeferAsync(claimed.Id, interval, stoppingToken);
                         logger.LogInformation("consumer {consumer} deferred {event}: {message}",
                             consumer.Name, claimed.Event.GetType().Name, ex.Message);
                         deferred = true;
@@ -74,7 +81,7 @@ public sealed class EventConsumerRunner<TConsumer>(
                     {
                         logger.LogWarning(ex, "consumer {consumer} failed {event} (attempt {attempt})",
                             consumer.Name, claimed.Event.GetType().Name, claimed.Attempt);
-                        await queue.FailAsync(claimed.Id, ex.ToString(), options.Value.MaxAttempts, stoppingToken);
+                        await queue.FailAsync(claimed.Id, ex.ToString(), tuning.MaxAttempts, stoppingToken);
                     }
 
                     if (!deferred)

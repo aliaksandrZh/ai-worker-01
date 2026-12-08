@@ -188,7 +188,7 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IEventQueue>(_fx.Log);
-                services.AddSingleton(Options.Create(new EventLogOptions
+                services.AddSingleton<IOptionsMonitor<EventLogOptions>>(new FixedOptionsMonitor(new EventLogOptions
                 {
                     PollIntervalSeconds = 1,
                     VisibilityTimeoutSeconds = visibilityTimeoutSeconds,
@@ -224,6 +224,13 @@ public sealed class WorkflowEventDeliveryPipelineTests : IAsyncLifetime
 
     private static Task<int[]> ReadAttemptsAsync(ProbeConsumer consumer) =>
         Task.FromResult(consumer.Attempts.ToArray());
+
+    private sealed class FixedOptionsMonitor(EventLogOptions options) : IOptionsMonitor<EventLogOptions>
+    {
+        public EventLogOptions CurrentValue => options;
+        public EventLogOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<EventLogOptions, string?> listener) => null;
+    }
 
     private static async Task<T> EventuallyAsync<T>(
         Func<Task<T>> read,

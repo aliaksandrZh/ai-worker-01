@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -11,7 +12,6 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Platform.Config;
 using PiAgent.Publisher;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -59,27 +59,18 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             await command.ExecuteNonQueryAsync();
         }
 
-        var settings = new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
-            ["Workers:Orchestrator:Enabled"] = "true",
-            ["Workers:RunWorker:Enabled"] = "true",
-            ["Workers:Publisher:Enabled"] = "true",
-            ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
-            ["RunWorker:SecretsDir"] = "",
-            ["RunWorker:SecretsHostDir"] = "",
-        };
-
-        // the Orchestrator group lives in the fixture settings file (ADR-0011) — the
-        // production shape (azh-worker); the run's profile secrets freeze from it
+        // the EventLog delivery tuning and the Orchestrator group come from the settings
+        // file (ADR-0011) — the production shape; the run's profile secrets freeze from it
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "Orchestrator": {
                 "MinCommandPermission": "write",
                 "WorkerProfile": "azh-worker",
@@ -92,6 +83,18 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
               }
             }
             """);
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["Workers:Orchestrator:Enabled"] = "true",
+            ["Workers:RunWorker:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "true",
+            ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
+            ["RunWorker:SecretsDir"] = "",
+            ["RunWorker:SecretsHostDir"] = "",
+            ["PI_AGENT_CONFIG_DIR"] = configRoot,
+        };
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
