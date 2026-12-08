@@ -29,9 +29,8 @@ public static class RunWorkerServiceCollectionExtensions
         // startup-read consumers)
         services.AddSettingsGroup<RunWorkerOptions>(
             configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
-        // the Runtime Bridge's Settings group (ticket #132): the container's operational
-        // settings, injected into agent containers as env — no defaults, validated on first
-        // read (the consumer reads it when the first Run is provisioned)
+        // the container's operational settings, injected into agent containers as env —
+        // no defaults; the consumer reads it when the first Run is provisioned
         services.AddSettingsGroup<BridgeOptions>(configuration, BridgeOptions.SectionName, BridgeOptions.Validate);
         services.AddDockerSocket(configuration);
         // the Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from

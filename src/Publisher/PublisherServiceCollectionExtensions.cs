@@ -23,7 +23,6 @@ public static class PublisherServiceCollectionExtensions
     public static IServiceCollection AddPublisher(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<PublisherOptions>().Bind(configuration.GetSection(PublisherOptions.SectionName));
-        // the shared GitHub HTTP client settings (ADR-0011, ticket #132)
         services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
         services.AddSingleton(sp => new PostgresPublishMarkerStore(
             new Npgsql.NpgsqlDataSourceBuilder(configuration.GetConnectionString("DefaultDb")

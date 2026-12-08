@@ -39,7 +39,6 @@ public static class GithubSyncServiceCollectionExtensions
             };
         });
 
-        // the shared GitHub HTTP client settings (ADR-0011, ticket #132)
         services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
 
         if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
