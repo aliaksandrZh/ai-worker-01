@@ -3,95 +3,113 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.Http;
 
 namespace PiAgent.RunWorker.Incus;
 
-/// <summary>Incus configuration (ADR-0010: the daemon is a dev-machine dependency;
-/// ticket #92: the transport is a restricted TLS client, project-scoped).</summary>
+/// <summary>
+/// The Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from the
+/// settings file, the machine-plane values (endpoint, certificate, fingerprints, project,
+/// bridge IP, registry port) from env via compose — no defaults: a missing or invalid key
+/// is an explicit error naming the key. Incus-mode consumers read the group at startup
+/// (the readiness gate, the VM manager), so validation fails host startup; direct mode
+/// never reads the group. (ADR-0010: the daemon is a dev-machine dependency; ticket #92:
+/// the transport is a restricted TLS client, project-scoped.)
+/// </summary>
 public sealed class IncusOptions
 {
     public const string SectionName = "Incus";
 
+    /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
+    /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses. A
+    /// machine constant, not a Setting: deploy/incus's scripts and the setup tooling
+    /// hardcode the same name.</summary>
+    public const string BridgeNetwork = "incusbr0";
+
+    // --- machine plane (env via compose, ADR-0011) ---
+
     /// <summary>The daemon's HTTPS listener (its `core.https_address`): the unix socket is
     /// retired from the incus mode's contract (ticket #92) — the restricted TLS client
-    /// speaks HTTPS only.</summary>
-    public string Endpoint { get; set; } = "https://127.0.0.1:8443";
+    /// speaks HTTPS only. Required key; the initializer only satisfies nullability.</summary>
+    public string Endpoint { get; set; } = "";
 
     /// <summary>The client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY blocks), a
     /// host-managed secret file like the GitHub PAT files — delivered through the secrets
     /// mount, never baked, never an environment value. Trusted by Incus restricted to
-    /// <see cref="Project"/>. Empty → incus mode is not usable (readiness fails closed).</summary>
+    /// <see cref="Project"/>. Empty → incus mode is not usable (readiness fails closed).
+    /// Required key; the initializer only satisfies nullability.</summary>
     public string CertificateFile { get; set; } = "";
 
     /// <summary>The Incus project every Run Worker provisioned VM lives in (the trust-store
-    /// certificate is restricted to it; the transport scopes every request to it).</summary>
-    public string Project { get; set; } = "azh";
+    /// certificate is restricted to it; the transport scopes every request to it).
+    /// Required key; the initializer only satisfies nullability.</summary>
+    public string Project { get; set; } = "";
 
     /// <summary>The host-side IPv4 of <see cref="BridgeNetwork"/> (compose's INCUS_BRIDGE_IP):
     /// the NAT-proxy listen address, the daemon endpoint's host and the callback base's host.
     /// Read from configuration, not from the daemon — a restricted certificate sees a
     /// redacted network config (empty config map, observed on Incus 6.0.7). Empty → incus
-    /// mode fails closed at provisioning.</summary>
+    /// mode fails closed at provisioning. Required key; the initializer only satisfies
+    /// nullability.</summary>
     public string BridgeIp { get; set; } = "";
 
     /// <summary>Optional SHA-256 pin of the daemon's (self-signed) server certificate, hex,
     /// either case. Empty = accept it as-is: the endpoint is host-loopback and the trust
-    /// anchor is the client certificate itself.</summary>
+    /// anchor is the client certificate itself. Required key (compose wires the empty
+    /// default); the initializer only satisfies nullability.</summary>
     public string ServerFingerprint { get; set; } = "";
 
     /// <summary>The base VM image (Ubuntu with Docker preinstalled), version-pinned — built
-    /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).</summary>
+    /// manually for now. Empty = incus mode is not usable (the readiness check fails closed).
+    /// Required key; the initializer only satisfies nullability.</summary>
     public string BaseImageFingerprint { get; set; } = "";
+
+    // --- settings file (ADR-0011) ---
 
     /// <summary>The provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM
     /// (the default profile carries no `limits.*`) froze under a heavy build inside it —
-    /// twice, reproducibly. Default 6; every dev machine reconfigures it
-    /// (`Incus__VmCpu` in deploy/.env — one variable per knob, ticket #108).</summary>
-    public int VmCpu { get; set; } = 6;
+    /// twice, reproducibly. The committed file carries the baseline value; every dev
+    /// machine edits it there.</summary>
+    public int VmCpu { get; set; }
 
     /// <summary>The VM capacity limit (ticket #106, ADR-0010 amendment): how many Active VMs
     /// (Running or still starting) may exist at once. A `run_scheduled` claimed beyond the
     /// ceiling is deferred — re-claimed every poll until a slot frees — never failed.
-    /// Default 3; `0` = unlimited (`Incus__MaxActiveVms` in deploy/.env — the .NET config
-    /// key, interpolated verbatim by compose; ticket #108). Direct mode has no VMs and is
-    /// never limited.</summary>
-    public int MaxActiveVms { get; set; } = 3;
+    /// `0` = unlimited. Direct mode has no VMs and is never limited.</summary>
+    public int MaxActiveVms { get; set; }
 
-    /// <summary>The provisioned VM's memory limit (`limits.memory`, ticket #100). Default
-    /// 6GiB; every dev machine reconfigures it (`Incus__VmMemory` in deploy/.env —
-    /// one variable per knob, ticket #108).</summary>
-    public string VmMemory { get; set; } = "6GiB";
+    /// <summary>The provisioned VM's memory limit (`limits.memory`, ticket #100). The
+    /// committed file carries the baseline value; every dev machine edits it there.
+    /// Required key; the initializer only satisfies nullability.</summary>
+    public string VmMemory { get; set; } = "";
 
     /// <summary>First candidate host port for a VM's Docker-daemon proxy device; allocation
     /// scans upward until it finds one no registered VM claims and no host listener holds.</summary>
-    public int DaemonPortBase { get; set; } = 23000;
+    public int DaemonPortBase { get; set; }
 
     /// <summary>How many ports the allocation scans from DaemonPortBase.</summary>
-    public int DaemonPortRange { get; set; } = 200;
+    public int DaemonPortRange { get; set; }
 
     /// <summary>How long one VM's start may take (booting Ubuntu + Docker is the slow part).</summary>
-    public int VmStartTimeoutSeconds { get; set; } = 120;
+    public int VmStartTimeoutSeconds { get; set; }
 
     /// <summary>How long the VM's Docker daemon may take to come back after the config restart's
     /// /_ping verification (the poll goes through the VM's NAT proxy — real liveness, not hope).</summary>
-    public int DaemonRestartTimeoutSeconds { get; set; } = 30;
+    public int DaemonRestartTimeoutSeconds { get; set; }
 
     /// <summary>How long the VM's Incus agent may take to boot after the start beat reports
     /// Running — the files/exec plane polls the same call until it answers (the agent boot
     /// is part of "started", observed on Incus 6.0.7).</summary>
-    public int VmAgentBootTimeoutSeconds { get; set; } = 60;
-
-    /// <summary>The managed bridge network the VMs attach to — its host-side IPv4 is the
-    /// NAT proxy's listen address, its subnet hosts the VMs' pinned static addresses.</summary>
-    public string BridgeNetwork { get; set; } = "incusbr0";
+    public int VmAgentBootTimeoutSeconds { get; set; }
 
     /// <summary>The host's local Docker registry port (ticket #85's image-delivery decision):
     /// `build-agents` pushes the profile images to `127.0.0.1:<port>` (path `library/<image>`,
     /// the shape a mirror pull of a Docker Hub image requests), and every VM's daemon.json
     /// mirror points at `http://<bridge-gateway>:<port>` — an insecure HTTP registry on the
-    /// host side of the bridge, reachable from the VMs and their agent containers.</summary>
-    public int RegistryPort { get; set; } = 5000;
+    /// host side of the bridge, reachable from the VMs and their agent containers. Required
+    /// key; the initializer only satisfies nullability.</summary>
+    public int RegistryPort { get; set; }
 
     /// <summary>The VM-internal root of the per-Run workspace directories (incus mode): the
     /// agent's workspace clone lives on the VM's own ext4, NOT on the host run-tree share —
@@ -99,8 +117,36 @@ public sealed class IncusOptions
     /// `ENODEV`), and MSBuild's assembly resolution memory-maps DLLs, so `dotnet
     /// build/test` on a bind sourced from the share fails (ticket #86, OBS-11). The
     /// container's /workspace binds from here; only the VM's daemon resolves it, so the
-    /// path never needs to exist on the host.</summary>
-    public string WorkspaceRoot { get; set; } = "/var/lib/pi-agent/workspaces";
+    /// path never needs to exist on the host. Required key; the initializer only satisfies
+    /// nullability.</summary>
+    public string WorkspaceRoot { get; set; } = "";
+
+    /// <summary>The group's startup validation: every provisioning knob must carry a usable
+    /// value — a missing key is already rejected by the binding (ADR-0011); an explicit but
+    /// unusable one fails here, naming the key. The machine-plane values are not validated
+    /// here: their empties are the designed fail-closed postures (the readiness gate and
+    /// the transport refuse to start naming the key).</summary>
+    public static void Validate(IncusOptions options)
+    {
+        if (options.VmCpu <= 0)
+            throw new ConfigException("configuration error: Incus:VmCpu must be a positive integer");
+        if (string.IsNullOrWhiteSpace(options.VmMemory))
+            throw new ConfigException("configuration error: Incus:VmMemory must be a non-empty memory limit");
+        if (options.MaxActiveVms < 0)
+            throw new ConfigException("configuration error: Incus:MaxActiveVms must be zero or a positive integer");
+        if (options.DaemonPortBase <= 0)
+            throw new ConfigException("configuration error: Incus:DaemonPortBase must be a positive integer");
+        if (options.DaemonPortRange <= 0)
+            throw new ConfigException("configuration error: Incus:DaemonPortRange must be a positive integer");
+        if (options.VmStartTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:VmStartTimeoutSeconds must be a positive integer");
+        if (options.DaemonRestartTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:DaemonRestartTimeoutSeconds must be a positive integer");
+        if (options.VmAgentBootTimeoutSeconds <= 0)
+            throw new ConfigException("configuration error: Incus:VmAgentBootTimeoutSeconds must be a positive integer");
+        if (string.IsNullOrWhiteSpace(options.WorkspaceRoot))
+            throw new ConfigException("configuration error: Incus:WorkspaceRoot must be a non-empty VM-internal path");
+    }
 }
 
 /// <summary>Incus failure — transient: the caller retries. Failure semantics mirror the Docker
