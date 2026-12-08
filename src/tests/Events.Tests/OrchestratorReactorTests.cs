@@ -31,11 +31,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         _state = new PostgresOrchestrationState(
             fx.DataSource, fx.Log);
         _orchestrator = new Orchestrator(
-            _state, _log, _log, _log, Options.Create(new OrchestrationOptions
-            {
-                MaxRunRetries = 2,
-                ProfileResumeSession = new Dictionary<string, bool> { ["azh-worker"] = true },
-            }),
+            _state, _log, _log, _log, Options.Create(TestOptions()),
             NullLogger<Orchestrator>.Instance);
     }
 
@@ -48,6 +44,28 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
 
     // reads go through a real unit of work; the handlers have already committed,
     // so an uncommitted (rolled-back) read transaction sees everything
+
+    // the Orchestrator Settings group's DTO carries no defaults (ADR-0011): the reactor
+    // tests pin the fixture settings.json's values here and override per test
+    private static OrchestrationOptions TestOptions(Action<OrchestrationOptions>? configure = null)
+    {
+        // the fixture settings.json's values, pinned here (the DTO carries no defaults)
+        var options = new OrchestrationOptions
+        {
+            MinCommandPermission = "write",
+            WorkerProfile = "azh-worker",
+            MaxRunRetries = 2,
+            DefaultBranches = new Dictionary<string, string>(),
+            DefaultBranchFallback = "main",
+            ProfileSecrets = new Dictionary<string, IReadOnlyList<string>>(),
+            StatusLabels = ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+            AwaitingUserLabel = "awaiting-user",
+            ProfileResumeSession = new Dictionary<string, bool> { ["azh-worker"] = true },
+        };
+        configure?.Invoke(options);
+        return options;
+    }
+
     private async Task<WorkflowRow> WorkflowAsync(Guid workflowId)
     {
         await using var uow = await _state.Factory.BeginAsync(null, CancellationToken.None);
@@ -123,10 +141,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     public async Task Default_branch_comes_from_the_repository_registry()
     {
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
-            Options.Create(new OrchestrationOptions
-            {
-                DefaultBranches = new Dictionary<string, string> { ["o/r"] = "develop" },
-            }),
+            Options.Create(TestOptions(o => o.DefaultBranches = new Dictionary<string, string> { ["o/r"] = "develop" })),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
 
@@ -680,7 +695,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // profile_resume_session: the azh-worker default → the resumed Run inherits the
         // previous SessionId
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
-            Options.Create(new OrchestrationOptions()),
+            Options.Create(TestOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
@@ -703,7 +718,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // the session file lives in the FIRST run's tree: every hop must keep pointing at it,
         // not at the immediately previous run (whose tree never held the file)
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
-            Options.Create(new OrchestrationOptions()),
+            Options.Create(TestOptions()),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
@@ -737,7 +752,7 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
     {
         // the stub is not in profile_resume_session (its one-shot runs never resume)
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
-            Options.Create(new OrchestrationOptions { WorkerProfile = "stub" }),
+            Options.Create(TestOptions(o => o.WorkerProfile = "stub")),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();
@@ -760,11 +775,11 @@ public sealed class OrchestratorReactorTests : IAsyncLifetime
         // the acceptance path: /resume starts a new Run that restores the same persisted
         // session (deploy config: profile_resume_session.<profile> = true)
         var orchestrator = new Orchestrator(_state, _log, _log, _log,
-            Options.Create(new OrchestrationOptions
+            Options.Create(TestOptions(o =>
             {
-                WorkerProfile = "custom",
-                ProfileResumeSession = new Dictionary<string, bool> { ["custom"] = true },
-            }),
+                o.WorkerProfile = "custom";
+                o.ProfileResumeSession = new Dictionary<string, bool> { ["custom"] = true };
+            })),
             NullLogger<Orchestrator>.Instance);
         await orchestrator.HandleUserCommandAsync(Command(), 0, CancellationToken.None);
         var first = (await AppendedAsync()).OfType<RunScheduled>().Single();

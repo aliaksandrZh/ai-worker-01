@@ -11,6 +11,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Publisher;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -71,14 +72,31 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
-            ["PI_AGENT_CONFIG_DIR"] = Path.Combine(
-                Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N")),
         };
+
+        // the Orchestrator group lives in the fixture settings file (ADR-0011) — the
+        // production shape (azh-worker); the run's profile secrets freeze from it
+        var configRoot = Path.Combine(_workspaceRoot, "config");
+        Directory.CreateDirectory(configRoot);
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+            {
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              }
+            }
+            """);
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
