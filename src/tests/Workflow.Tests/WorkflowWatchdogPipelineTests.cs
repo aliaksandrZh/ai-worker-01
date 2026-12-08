@@ -9,6 +9,7 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
@@ -70,7 +71,22 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        await File.WriteAllTextAsync(Path.Combine(configRoot, "system.json"), "{}");
+        // the Orchestrator group lives in the fixture settings file (ADR-0011); the watchdog
+        // cases run with a zero retry budget — a failed Run parks immediately
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+            {
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 0,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              }
+            }
+            """);
 
         var settings = new Dictionary<string, string?>
         {
@@ -80,7 +96,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["EventLog:MaxAttempts"] = "3",
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
-            ["Orchestrator:MaxRunRetries"] = "0",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
@@ -92,7 +107,7 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
