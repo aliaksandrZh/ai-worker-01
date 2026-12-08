@@ -34,19 +34,22 @@ import { renderPrompt, completionNudgePrompt } from "./prompt.mjs";
 import { completedTerminal, gitFacts } from "./terminal.mjs";
 
 const env = process.env;
-const runId = env.PI_RUN_ID || fail("PI_RUN_ID is required");
+// Every required read goes through the requiredEnv/requiredInt/requiredIntList helpers —
+// ONE fail-loud idiom for the whole contract. The values arrive as env from the Run
+// Worker: the per-Run credentials (PI_RUN_ID / PI_SESSION_ID / PI_RUN_TOKEN minted at
+// run_scheduled — ADR-0001) and the Bridge group of the central settings file
+// (deploy/config/settings.json, ADR-0011 — ticket #132): the container's paths, timings
+// and budgets. The image carries no second copy, so nothing here is ever defaulted.
+const runId = requiredEnv("PI_RUN_ID");
 // the Orchestrator's globally unique pi session id: opens pi with
 // `--session-id` and scopes the terminal eventIds — a reused run tree can never reopen another
 // run's session, and the worker's callback guard keys on this id.
-const sessionId = env.PI_SESSION_ID || fail("PI_SESSION_ID is required");
-const baseUrl = (env.PI_CALLBACK_BASE_URL || fail("PI_CALLBACK_BASE_URL is required")).replace(/\/$/, "");
-// the per-run token minted by the Run Worker at run_scheduled: the only credential the
-// container holds — it authorizes appending events for this run and nothing else (ADR-0001)
-const runToken = env.PI_RUN_TOKEN || fail("PI_RUN_TOKEN is required");
-// the run input (docs/run-worker.md): pointers written by the worker into the run tree.
-// The container's paths and timings are the Bridge group of the central settings file
-// (deploy/config/settings.json, ADR-0011): the Run Worker injects them as env — the image
-// carries no second copy, so every value below is required, never defaulted.
+const sessionId = requiredEnv("PI_SESSION_ID");
+const baseUrl = requiredEnv("PI_CALLBACK_BASE_URL").replace(/\/$/, "");
+// the per-run token: the only credential the container holds — it authorizes appending
+// events for this run and nothing else (ADR-0001)
+const runToken = requiredEnv("PI_RUN_TOKEN");
+// the run input (docs/run-worker.md): pointers written by the worker into the run tree
 const inputFile = requiredEnv("PI_INPUT_FILE");
 const workspace = requiredEnv("PI_WORKSPACE");
 const sessionDir = requiredEnv("PI_SESSION_DIR");
