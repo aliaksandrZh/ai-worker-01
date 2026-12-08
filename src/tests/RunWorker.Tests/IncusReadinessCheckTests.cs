@@ -23,7 +23,9 @@ public sealed class IncusReadinessCheckTests
     {
         var options = new IncusOptions
         {
+            Endpoint = "https://127.0.0.1:8443",
             CertificateFile = "/etc/pi-agent/secrets/incus-client.pem",
+            Project = "azh",
             BridgeIp = "10.154.34.1",
             BaseImageFingerprint = fingerprint ?? "",
         };
@@ -159,6 +161,8 @@ public sealed class IncusReadinessCheckTests
             }),
             () => IncusTlsClient.Create(new IncusOptions
             {
+                Endpoint = "https://127.0.0.1:8443",
+                Project = "azh",
                 CertificateFile = "/etc/pi-agent/secrets/absent-client.pem",
             }));
 
