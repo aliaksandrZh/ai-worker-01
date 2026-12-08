@@ -6,9 +6,11 @@
 # What it does, in order:
 #   1. Preflight — ONE pass, ONE report: tool availability, deploy/.env (created from
 #      deploy/.env.example when missing; placeholder `<…>`/empty values count as missing),
-#      the required secret files, and that the sync PAT's GitHub login equals
-#      `GithubSync:BotLogin` from deploy/config/settings.json. Never interactive: anything
-#      missing is reported with a remedy and the run aborts (exit 1).
+#      the required secret files, the settings file's presence and every group's keys
+#      against the landed schema (missing or invalid values are reported by name; nothing
+#      is generated or repaired — ADR-0011, ticket #122), and that the sync PAT's GitHub
+#      login equals `GithubSync:BotLogin` from deploy/config/settings.json. Never
+#      interactive: anything missing is reported with a remedy and the run aborts (exit 1).
 #   2. Transport repair — when the `azh` project or the client certificate is missing,
 #      the idempotent deploy/incus/projects/setup-azh-project.sh is invoked (it fails
 #      closed on trust drift and names both remedies).
@@ -103,6 +105,170 @@ upsert_env() {   # upsert_env <KEY> <VALUE> — rewrite KEY in place, append whe
   fi
 }
 
+strip_json_comments() {   # strip_json_comments <file> — `//` line comments out, string-aware
+                          # (a value's `http://…` and a comment's quotes both survive); the
+                          # settings grammar's comment handling (ConfigJson: `//` only)
+  awk '
+    {
+      line = $0; out = ""; in_str = 0; i = 1
+      while (i <= length(line)) {
+        c = substr(line, i, 1)
+        if (in_str) {
+          out = out c
+          if (c == "\\" && i < length(line)) { out = out substr(line, i + 1, 1); i += 2; continue }
+          if (c == "\"") in_str = 0
+          i++
+        } else {
+          if (c == "/" && substr(line, i + 1, 1) == "/") break
+          out = out c
+          if (c == "\"") in_str = 1
+          i++
+        }
+      }
+      print out
+    }' "$1"
+}
+
+# The settings-file schema (ADR-0011, ticket #122): every Settings group landed so far —
+# section → key → check. Mirrors the settings-file DTOs (Platform/Config machinery plus
+# each module's Options class); when a group gains a key there, extend this map too. The
+# Bootstrap reports missing or invalid values by name like it reports missing env values —
+# everything reported, nothing changed, never interactive; the values stay the settings
+# file's own concern (the committed file is the audit trail). Machine-plane Incus keys are
+# env (checked in the .env loop above); the settings-file Incus keys are checked here.
+SETTINGS_SCHEMA_FILTER='
+def e($p; $m): ["\u0027" + $p + "\u0027 " + $m];
+
+def posint($p):
+  if (type == "number") and (. > 0) and (. == floor) then [] else e($p; "must be a positive integer") end;
+
+def nonnegint($p):
+  if (type == "number") and (. >= 0) and (. == floor) then [] else e($p; "must not be negative") end;
+
+def nonempty($noun; $p):
+  if (type == "string") and ((gsub("^\\s+|\\s+$"; "") | length) > 0)
+  then [] else e($p; "must be a non-empty " + $noun) end;
+
+def perm($p):   # the host lowercases first (Permissions.IsValid) — case-insensitive match
+  . as $v |
+  if (type == "string") and ((["read", "triage", "write", "maintain", "admin"] | index($v | ascii_downcase)) != null)
+  then [] else e($p; "must be a GitHub permission tier (read, triage, write, maintain, admin)") end;
+
+def names($p):   # Orchestrator:ProfileSecrets — names only, the ProfileSecretName grammar
+  if type != "object" then e($p; "must be an object of profile → secret names")
+  else
+    [ to_entries[] as $entry |
+      (if ($entry.value | type) != "array" then
+         e($p + "[" + $entry.key + "]"; "must be a list of secret names")
+       else
+         [ $entry.value[] as $name |
+           (if (($name | type) != "string") or (($name | length) == 0) then
+              e($p + "[" + $entry.key + "]"; "secret reference must be a non-empty name")
+            elif ($name | test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) then
+              e($p + "[" + $entry.key + "]";
+                "secret reference \u0027" + $name + "\u0027 must match [A-Za-z0-9][A-Za-z0-9._-]* (a single file name)")
+            elif $name == "callback-token" then
+              e($p + "[" + $entry.key + "]";
+                "secret reference \u0027" + $name + "\u0027 is reserved for the per-Run callback credential")
+            else [] end) ]
+       end) ]
+    | flatten
+  end;
+
+def labels($p):   # Orchestrator:StatusLabels — the non-empty Status label vocabulary
+  if (type != "array") or (length == 0) then e($p; "must be a non-empty Status label vocabulary")
+  else
+    [ .[] as $label |
+      (if (($label | type) != "string") or (($label | gsub("^\\s+|\\s+$"; "") | length) == 0) then
+         e($p; "must not contain a blank label")
+       else [] end) ]
+    | flatten
+  end;
+
+def resumemap($p):   # Orchestrator:ProfileResumeSession — profile → boolean
+  if type != "object" then e($p; "must be an object of profile → boolean")
+  else
+    [ to_entries[] as $entry |
+      (if ($entry.value | type) != "boolean" then
+         e($p + "[" + $entry.key + "]"; "must be a boolean")
+       else [] end) ]
+    | flatten
+  end;
+
+def valid($spec; $p):
+  if $spec[0] == "posint" then posint($p)
+  elif $spec[0] == "nonnegint" then nonnegint($p)
+  elif $spec[0] == "nonempty" then nonempty($spec[1]; $p)
+  elif $spec[0] == "perm" then perm($p)
+  elif $spec[0] == "names" then names($p)
+  elif $spec[0] == "labels" then labels($p)
+  elif $spec[0] == "resumemap" then resumemap($p)
+  else [] end;
+
+def group($name; $spec):
+  if has($name) | not then e($name; "is missing from the settings file")
+  elif (.[$name] | type) != "object" then e($name; "must be a settings group (an object)")
+  else
+    .[$name] as $g |
+    [ $spec | to_entries[] as $kv |
+      (if $g | has($kv.key) | not then
+         e($name + ":" + $kv.key; "is missing from the settings file")
+       else
+         $g[$kv.key] | valid($kv.value; $name + ":" + $kv.key)
+       end) ]
+    | flatten
+  end;
+
+[ group("EventLog"; {
+    PollIntervalSeconds: ["posint"],
+    VisibilityTimeoutSeconds: ["posint"],
+    MaxAttempts: ["posint"],
+    Batch: ["posint"] }),
+  group("GithubSync"; {
+    PollIntervalSeconds: ["posint"],
+    BotLogin: ["nonempty", "login"] }),
+  group("Orchestrator"; {
+    MinCommandPermission: ["perm"],
+    WorkerProfile: ["nonempty", "profile name"],
+    MaxRunRetries: ["nonnegint"],
+    DefaultBranchFallback: ["nonempty", "branch name"],
+    ProfileSecrets: ["names"],
+    StatusLabels: ["labels"],
+    AwaitingUserLabel: ["nonempty", "label"],
+    ProfileResumeSession: ["resumemap"] }),
+  group("Incus"; {
+    VmCpu: ["posint"],
+    VmMemory: ["nonempty", "memory limit"],
+    MaxActiveVms: ["nonnegint"],
+    DaemonPortBase: ["posint"],
+    DaemonPortRange: ["posint"],
+    VmStartTimeoutSeconds: ["posint"],
+    DaemonRestartTimeoutSeconds: ["posint"],
+    VmAgentBootTimeoutSeconds: ["posint"],
+    WorkspaceRoot: ["nonempty", "VM-internal path"] }),
+  group("RunWorker"; {
+    RunTimeoutSeconds: ["posint"],
+    StopGraceSeconds: ["nonnegint"],
+    ContainerUserId: ["nonnegint"],
+    IdleSweepSeconds: ["posint"],
+    IdleVmStopMinutes: ["posint"],
+    AgentNetwork: ["nonempty", "network name"],
+    CallbackBaseUrl: ["nonempty", "base URL"],
+    ImageTag: ["nonempty", "tag"] }) ]
+| flatten | .[]
+';
+
+settings_check() {   # settings_check <file> — one problem per line ('Section:Key' message),
+                     # nothing when clean; a broken file is a report, never a repair
+  local stripped
+  stripped="$(strip_json_comments "$1")" || return 0
+  if ! printf '%s\n' "$stripped" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    echo "the file is not valid JSON (or its top level is not an object)"
+    return 0
+  fi
+  printf '%s\n' "$stripped" | jq -r "$SETTINGS_SCHEMA_FILTER"
+}
+
 # ── 1. preflight ────────────────────────────────────────────────────────────────────
 echo "── 1/5 preflight ────────────────────────────────────────────────"
 
@@ -164,9 +330,20 @@ done
 # the settings file (ADR-0011) is committed — nothing generates it; the host fails without it
 [ -f "$SETTINGS_CONFIG" ] || problem "missing $SETTINGS_CONFIG" "it is committed to the repo — restore it (git checkout -- $SETTINGS_CONFIG)"
 
+# every Settings group's keys against the landed schema (ADR-0011, ticket #122): missing
+# and invalid values are reported by name, nothing is generated or repaired, never
+# interactive — a broken settings file fails bring-up here, before the stack starts
+if [ -f "$SETTINGS_CONFIG" ] && have jq; then
+  while IFS= read -r finding; do
+    [ -n "$finding" ] || continue
+    problem "$SETTINGS_CONFIG: $finding" \
+      "fix the value in $SETTINGS_CONFIG — every key is explicit, nothing generates or repairs it (the host reports the same key at startup)"
+  done < <(settings_check "$SETTINGS_CONFIG")
+fi
+
 # the sync PAT's login must equal GithubSync:BotLogin in settings.json (README quick start)
 if [ -s "$SECRETS_DIR/github-sync-pat.txt" ] && have curl && have jq && [ -f "$SETTINGS_CONFIG" ]; then
-  bot_login="$(sed 's://.*$::' "$SETTINGS_CONFIG" | jq -r '."GithubSync".BotLogin' 2>/dev/null || true)"
+  bot_login="$(strip_json_comments "$SETTINGS_CONFIG" | jq -r '."GithubSync".BotLogin' 2>/dev/null || true)"
   pat_login="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(cat "$SECRETS_DIR/github-sync-pat.txt")" https://api.github.com/user 2>/dev/null | jq -r '.login' 2>/dev/null || true)"
   if [ -n "$bot_login" ] && [ "$pat_login" != "$bot_login" ]; then
     problem "the sync PAT's login is '$pat_login', but GithubSync:BotLogin is '$bot_login'" "create a PAT whose user is $bot_login and put it in $SECRETS_DIR/github-sync-pat.txt (GithubSync commands only that user)"
