@@ -98,6 +98,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["RunWorker:ProvisionMode"] = "direct",
             ["EventLog:PollIntervalSeconds"] = "1",
             ["EventLog:VisibilityTimeoutSeconds"] = "30",
             ["EventLog:MaxAttempts"] = "3",
