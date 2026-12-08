@@ -24,7 +24,7 @@ public abstract record RootEvent : IEvent
     /// <summary>Deterministic dedup key for the event log's unique (type, eventId) index.</summary>
     public string? EventId { get; init; }
 
-    // Correlation columns of the log row (docs/event-correlation.md) — the event carries
+    // Correlation columns of the log row (docs/persistence.md) — the event carries
     // what it knows at creation, the way StreamKey carries the stream. Delivery supplies
     // causation through the unit of work when the event itself cannot know it.
     /// <summary>The Workflow this event belongs to — the Workflow GUID (ADR-0010); stored

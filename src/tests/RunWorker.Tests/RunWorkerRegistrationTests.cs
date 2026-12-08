@@ -39,6 +39,7 @@ public sealed class RunWorkerRegistrationTests
         ("Incus:DaemonRestartTimeoutSeconds", "30"),
         ("Incus:VmAgentBootTimeoutSeconds", "60"),
         ("Incus:WorkspaceRoot", "/var/lib/pi-agent/workspaces"),
+        ("Incus:DaemonDropInName", "40-tcp-listener.conf"),
     ];
 
     private static ServiceProvider Host(params (string Key, string? Value)[] settings)

@@ -28,8 +28,8 @@ is a human act. There is no review submission and no board write.
 
 Every `publish_*` event carries a deterministic key; the Publisher never performs the
 same publication twice, whatever the redelivery count. The key is checked against the
-marker table before the call; the marker is written in the same transaction as the
-successful call.
+marker table before the call; the marker is written immediately after the call succeeds —
+the pre-call check plus the marker make a redelivery a no-op.
 
 | Publication | Key |
 |---|---|
@@ -55,8 +55,8 @@ partial publications; safe to re-run from scratch on retry.
 | Gone | 404 (issue deleted), 422 (invalid payload) | dead-letter immediately — retrying cannot succeed; the event stays for inspection and replay |
 | Permission | 401 (bad token), 403 (not rate-limit) | dead-letter immediately — a configuration incident, not a transient failure |
 
-Dead-lettered publication is visible in the DB and replayable; the notification about
-it is best-effort (a dead-lettered notification is recorded, not re-notified).
+Dead-lettered publication is visible in the DB and replayable; nothing notifies about
+it.
 
 ## Invariants
 

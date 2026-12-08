@@ -5,7 +5,7 @@
  *    deterministic so a redelivered terminal can never duplicate);
  *  - heartbeats coalesced to the latest value in a single slot (`heartbeat.json` — an un-delivered
  *    older beat is replaced on the sender side);
- *  - delivery completing only when the Runtime API answers 2xx — then the entry is removed; a
+ *  - delivery completing only when the worker's `/events` endpoint answers 2xx — then the entry is removed; a
  *    delivered terminal writes the `.terminal-delivered` marker;
  *  - restart redelivery: `next()` re-serves pending entries in order, same eventIds.
  */

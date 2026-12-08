@@ -32,7 +32,7 @@ public static class PublisherServiceCollectionExtensions
 
         services.AddSingleton<IGithubWriteApi>(sp =>
         {
-            var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_PAT_FILE"], "PI_AGENT_GITHUB_WRITE_PAT_FILE",
+            var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_WRITE_PAT_FILE"], "PI_AGENT_GITHUB_WRITE_PAT_FILE",
                 "the Publisher publishes with a repo-scoped contents+write PAT");
             return new RestGithubWriteApi(GitHubHttp.Initialize(new HttpClient
             {

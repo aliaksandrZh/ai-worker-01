@@ -125,7 +125,8 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
               "VmStartTimeoutSeconds": 120,
               "DaemonRestartTimeoutSeconds": 30,
               "VmAgentBootTimeoutSeconds": 60,
-              "WorkspaceRoot": "/var/lib/pi-agent/workspaces"
+              "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
+              "DaemonDropInName": "40-tcp-listener.conf"
             }
             """);
 

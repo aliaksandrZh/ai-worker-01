@@ -1,5 +1,5 @@
 // Grafana Alloy — ships every container's stdout/stderr to Loki (deploy/compose.yaml `alloy`).
-// Uses the Docker API through the read-only socket mount (same pattern as host-monitor),
+// Uses the Docker API through the read-only socket mount,
 // not the logging driver, so `docker compose logs` / `task log` keep working.
 //
 // Labels per stream: `service` = compose service name (non-compose containers, e.g. the

@@ -230,7 +230,7 @@ test("completedTerminal carries summary, git facts and session path — never ar
   // swallow the later run's terminal as the earlier run's redelivery (the run-12 incident)
   const laterRun = completedTerminal("sess-run-1", 2, "/session/run-1.jsonl", "s", gitFacts(workspace));
   assert.notEqual(laterRun.body.eventId, terminal.body.eventId);
-  assert.equal(terminal.body.sessionId, "sess-run-1"); // the guard key (docs/run-session-id.md)
+  assert.equal(terminal.body.sessionId, "sess-run-1"); // the guard key
   assert.equal(terminal.body.sessionFilePath, "/session/run-1.jsonl");
   assert.equal(terminal.body.result.summary, "s");
   assert.equal(terminal.body.result.branch, "agent/pipe-stub");
@@ -486,7 +486,7 @@ test("stub bad_payload behavior: the isError end is observed but never a complet
     "report_completion",
     "report_progress", // the retry with the valid payload
   ]);
-  assert.equal(isSuccessfulToolEnd(badEnd.payload), false); // no `tool` route event from it (ticket 06)
+  assert.equal(isSuccessfulToolEnd(badEnd.payload), false); // no `tool` route event from it
 });
 
 test("stub handshake: get_state echoes the discovered session file, then the prompt resolves", () => {
@@ -537,7 +537,7 @@ test("cancelledTerminal: deterministic id, reason and session path carried", () 
   assert.equal(entry.id, "evt-sess-run-7-7-cancelled");
   assert.equal(entry.route, "cancelled");
   assert.equal(entry.body.eventId, "evt-sess-run-7-7-cancelled");
-  assert.equal(entry.body.sessionId, "sess-run-7"); // the guard key (docs/run-session-id.md)
+  assert.equal(entry.body.sessionId, "sess-run-7"); // the guard key
   assert.equal(entry.body.reason, "stop_requested");
   assert.equal(entry.body.sessionFilePath, "/session/2026-11-21T15-31-18-187Z_run-7.jsonl");
   // the session path is absent when the handshake never discovered one
@@ -605,7 +605,7 @@ function fakeRuntimeApi() {
   const cancelledBodies = [];
   const completedBodies = [];
   const failedBodies = [];
-  const toolBodies = []; // route `tool` — the communication-tool callbacks (ticket 06)
+  const toolBodies = []; // route `tool` — the communication-tool callbacks
   const eventBodies = []; // route `events` — the opaque progress stream
   const otherRoutes = [];
   const server = createServer((request, response) => {
@@ -692,8 +692,8 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   assert.equal(cancelled.sessionId, `sess-${runId}`); // the terminal is instance-scoped
   assert.equal(cancelled.reason, "container stopped");
   assert.match(cancelled.sessionFilePath ?? "", /\.jsonl$/); // the discovered session path rides along
-  // the abort settled the agent: the session history carries it — under the session id
-  // (docs/run-session-id.md): the pi session file is named by `--session-id`
+  // the abort settled the agent: the session history carries it under the session id
+  // — the pi session file is named by `--session-id`
   const session = readFileSync(join(sessionDir, `sess-${runId}.jsonl`), "utf8");
   assert.match(session, /"aborted":true/);
   // the bridge recorded its terminal marker
@@ -705,7 +705,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
   rmSync(dirname(tokenFile), { recursive: true, force: true });
 });
 
-// ---- the communication-tool wire (ticket 06): route `tool` callbacks ----
+// ---- the communication-tool wire: route `tool` callbacks ----
 
 /** Spawns the real bridge against the real stub with the standard e2e env. The profile manifest
  * baked into dirs.profileDir carries the route-`events` forward allow-list (empty by default —
@@ -817,7 +817,7 @@ test("bridge end-to-end tool route: a GUID-shaped PI_RUN_ID scopes every eventId
     `${runId}-tool-call-4`,
   ]);
   const terminal = fake.completedBodies[0];
-  // the double scope (docs/run-session-id.md): evt-<sessionId>-<runId>-terminal — both
+  // the double scope: evt-<sessionId>-<runId>-terminal — both
   // identifiers are the GUID here (the e2e derives the session id from PI_RUN_ID)
   assert.equal(terminal.eventId, `evt-sess-${runId}-${runId}-terminal`);
   assert.equal(terminal.sessionId, `sess-${runId}`);
@@ -972,7 +972,7 @@ test("bridge restart mid-run: the spool redelivers `tool` callbacks verbatim and
   assert.deepEqual(fake.toolBodies[0], heldBody);
   // the deterministic eventId: across the redelivered backlog AND the re-run's re-observation,
   // each manifest-tool call's eventId exists exactly twice — delivered or still spool-pending;
-  // dedup at ingestion (ticket 03) collapses them to one, never the Bridge
+  // dedup at ingestion collapses them to one, never the Bridge
   const pendingToolBodies = readdirSync(dirs.spoolDir)
     .filter((name) => /^\d+-.*\.json$/.test(name))
     .map((name) => JSON.parse(readFileSync(join(dirs.spoolDir, name), "utf8")))

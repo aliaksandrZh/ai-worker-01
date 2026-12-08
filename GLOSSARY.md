@@ -44,14 +44,14 @@ The Issue-level lifecycle state: `working` (a Run is active), `waiting_for_human
 _Avoid_: task state, stage
 
 **Waiting for Human**:
-A Workflow status: work is paused until exactly one user reply arrives; released by
-`/resume`.
+A Workflow status: work is paused for exactly one user reply; released by `/resume` —
+or by a review wake on the linked PR.
 _Avoid_: blocked, on hold
 
 **Handoff**:
 A worker's act of transferring control to the User (clarification, decision, blocker):
-the Run settles, the Workflow enters `waiting_for_human`, the reply starts a new Run
-with the same persisted session.
+the Run settles, the Workflow enters `waiting_for_human`, the reply (or a review wake)
+starts a new Run with the same persisted session.
 _Avoid_: pause, parking
 
 ### Provisioning
@@ -193,7 +193,7 @@ _Avoid_: triage labels, board column
 **Grilled label**:
 A User-applied marker label (`grilled`) stating the Issue's requirements are already
 settled (typically after a local grilling session); its presence lets the worker skip
-the grilling stage. It is not a Status label; the control plane does not read it.
+the grilling interview. It is not a Status label; the control plane does not read it.
 _Avoid_: ready-for-agent (a triage label)
 
 **Spec-approval flag**:
@@ -214,13 +214,15 @@ between modules and the single source of truth for what happened.
 _Avoid_: bus, queue, outbox
 
 **Stream**:
-The ordering unit of the event log: all events of one Issue. Strict order inside,
+The ordering unit of the event log: all events of one root item (`item:owner/repo#n`).
+Events that cannot be tied to one item ride the `global` stream. Strict order inside,
 parallel across.
 _Avoid_: partition, topic
 
 **Consumer**:
 A config-gated worker loop that processes its event types from the log; several
-instances may run the same consumer.
+instances may run the same consumer where the design allows (the sync runs one instance
+only).
 _Avoid_: worker (run worker is a specific consumer), handler
 
 **Dead-letter**:
@@ -258,8 +260,8 @@ signal, the label is the whole visible contract. Called before state transitions
 _Avoid_: status update, heartbeat
 
 **Tool manifest**:
-The full catalog of tools the worker may use — communication and context — baked into
-its image.
+The machine catalog of the worker's communication tools (`agents/_runtime/tools.json`),
+baked into its image; reads and context are the agent's own built-ins (`gh`, file ops).
 _Avoid_: tool list, allow-list
 
 **Escalation**:
@@ -296,5 +298,5 @@ _Avoid_: posting, pushing (as Orchestrator acts), relayed publication
 The GitHub content the worker writes itself — its issue comments (questions, decision
 requests, blockers, environment reports, the Spec, progress notes) and the Pull
 Request with its description — under the token-scope guardrail, the boundary of what
-the worker may write. It never includes Status labels or system notifications.
+the worker may write.
 _Avoid_: direct publication (of labels), relayed content

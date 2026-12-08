@@ -2,12 +2,16 @@
 # Runs INSIDE the build VM (incus exec): installs Docker and bakes the daemon
 # configuration. The outer build script renders the placeholders and feeds this
 # via stdin; the content must stay byte-identical in spirit to
-# WorkflowVmManager.DaemonDropIn / DaemonJson (the drift-repair baseline).
+# WorkflowVmManager.DaemonDropIn / DaemonJson (the drift-repair baseline), and the
+# drop-in's FILE NAME comes from the same settings-file key the worker reads
+# (Incus:DaemonDropInName) — a name mismatch would fire the drift repair on every
+# fresh VM.
 #
 # Placeholders (rendered by the outer script, never committed):
 #   __DOCKER_VERSION__     — the pinned docker-ce version
 #   __BRIDGE_IP__          — the Incus bridge's host-side IPv4 (registry mirror target)
 #   __LAZYDOCKER_VERSION__ — the pinned lazydocker version (no leading "v")
+#   __DROP_IN_NAME__       — the docker systemd drop-in's file name (Incus:DaemonDropInName)
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -23,7 +27,7 @@ apt-get update -qq
 apt-get install -y -qq docker-ce=__DOCKER_VERSION__ docker-ce-cli=__DOCKER_VERSION__ containerd.io docker-buildx-plugin docker-compose-plugin
 
 mkdir -p /etc/systemd/system/docker.service.d
-cat > /etc/systemd/system/docker.service.d/tcp.conf <<EOF
+cat > /etc/systemd/system/docker.service.d/__DROP_IN_NAME__ <<EOF
 [Service]
 ExecStart=
 ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock

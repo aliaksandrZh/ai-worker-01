@@ -29,6 +29,6 @@ The build produces self-contained MCP bundles in `dist/mcp/`. Zod is bundled, so
 
 ## MCP manifest
 
-Each profile's `agent.json` declares its available tools. The MCP server registers only the communication tools listed in that manifest. Context tools are passed to the GitHub MCP server by the generator; unknown names are not registered by the communication server.
+Each profile's `agent.json` declares its available tools. The MCP server registers only the communication tools listed in that manifest; unknown names are never registered. There is no GitHub MCP server — `gh` is the agent's one GitHub interface.
 
 The MCP server validates tool payload schemas and returns acknowledgements. It does not publish to GitHub or call the Orchestrator directly. The Bridge observes successful tool executions in Pi's RPC event stream and sends the corresponding callbacks to the Runtime API.

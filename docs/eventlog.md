@@ -31,10 +31,19 @@ public interface IEventLog
     /// absorbed into the module.
     Task<long> AppendAsync<TEvent>(TEvent evt, IEventTransaction tx, CancellationToken ct)
         where TEvent : IEvent;
+
+    /// Open a unit-of-work transaction the caller can also use for its own
+    /// state change; pass it back to the transactional AppendAsync.
+    Task<IEventTransaction> BeginTransactionAsync(long? causationEventId, CancellationToken ct);
 }
 
-/// A unit of orchestration work bound to the current transaction.
-public interface IEventTransaction { /* created inside the module, e.g. via factory */ }
+/// A unit of orchestration work bound to the current Postgres transaction
+/// (commit + the causation anchor of the events appended inside it).
+public interface IEventTransaction
+{
+    Task CommitAsync(CancellationToken ct);
+    long CausationId { get; }
+}
 ```
 
 Consumers never call the log to receive — they subscribe:
@@ -47,16 +56,17 @@ public abstract class EventConsumer<TEvent> : IEventConsumer where TEvent : IEve
     public Type[] Consumes { get; } = [typeof(TEvent)];
 
     /// attempt >= 1; attempt > 1 means a previous delivery did not finish —
-    /// the handler may soften work, not skip it.
-    protected abstract Task HandleAsync(TEvent evt, int attempt, CancellationToken ct);
+    /// the handler may soften work, not skip it. causationId is the claimed
+    /// event's row id (the causation anchor for everything the handler appends).
+    protected abstract Task HandleAsync(TEvent evt, int attempt, long causationId, CancellationToken ct);
 }
 ```
 
 Wiring, one extension per module like the reference repo's `DependencyInjection.cs`:
 
 ```csharp
-services.AddEventLog(configuration);                 // delivery + poll loops
-services.AddEventConsumer<PollerConsumer>(config);   // started only if Workers:{Name}:Enabled
+services.AddEventLog(configuration);                   // delivery + poll loops
+services.AddEventConsumer<PublisherConsumer>(config);  // started only if Workers:{Name}:Enabled
 ```
 
 ## Invariants
@@ -69,7 +79,7 @@ services.AddEventConsumer<PollerConsumer>(config);   // started only if Workers:
    may also declare a failure permanent (`PoisonAsync`) — the event dead-letters
    immediately, because no retry can succeed.
 3. **Dead-letter is inspectable and replayable.** Parked events stay; replay re-enters
-   the log with attempt reset. Dead-lettering also emits a user-facing notification.
+   the log with attempt reset.
 4. **Strict order inside a stream, parallel across streams.** While a stream's head
    event is being processed, nothing later in that stream starts — a slow handler
    delays only its own stream until the visibility timeout releases it.
@@ -92,34 +102,26 @@ services.AddEventConsumer<PollerConsumer>(config);   // started only if Workers:
    `run_scheduled` sits deferred, because the stop event cannot be claimed while blocked
    behind it (ADR-0010 amendment #106). A currently-claimed event survives — its handler
    may already be running. The cancel participates in the caller's transaction.
-3. **Dead-letter is inspectable and replayable.** Parked events stay; replay re-enters
-   the log with attempt reset. Dead-lettering also emits a user-facing notification.
-4. **Strict order inside a stream, parallel across streams.** While a stream's head
-   event is being processed, nothing later in that stream starts — a slow handler
-   delays only its own stream until the visibility timeout releases it.
-5. **Multi-instance safe.** Several instances may run the same consumer; at any moment
-   at most one instance processes a given stream head. This is the claim mechanism, not
-   a distributed lock the callers know about.
-6. **Transactional append.** State change + announcing event commit together; no event
-   may announce state that did not commit, no state change may go unannounced.
-7. **Consumers are config-gated.** `Workers:{Name}:Enabled` decides startup — per
+9. **Consumers are config-gated.** `Workers:{Name}:Enabled` decides startup — per
    instance, per consumer; the code never enumerates consumers itself. Workers poll;
-   latency budget = `PollInterval`. LISTEN/NOTIFY is a future implementation swap, not
-   an interface change.
-8. **Batch is a config knob** (`Batch`), no adaptive sizing.
+   latency budget = `PollIntervalSeconds`. LISTEN/NOTIFY is a future implementation swap,
+   not an interface change.
+10. **Batch is a config knob** (`EventLog:Batch`), no adaptive sizing.
 
 ## Configuration knobs
 
-| Knob | Meaning | Default posture |
-|---|---|---|
-| `Workers:{Name}:Enabled` | start this consumer on this instance | off |
-| `PollInterval` | poll cadence for all consumers | short (seconds) |
-| `VisibilityTimeout` | how long a claimed event is invisible | generous enough for the slowest handler |
-| `MaxAttempts` | deliveries before dead-letter | small; dead-letter exists for the odd case |
-| `Batch` | events claimed per loop iteration | small |
+| Knob | Meaning |
+|---|---|
+| `Workers:{Name}:Enabled` | start this consumer on this instance |
+| `EventLog:PollIntervalSeconds` | poll cadence for all consumers |
+| `EventLog:VisibilityTimeoutSeconds` | how long a claimed event is invisible |
+| `EventLog:MaxAttempts` | deliveries before dead-letter |
+| `EventLog:Batch` | events claimed per loop iteration |
+
+No defaults: a missing or invalid key is a startup error naming the key.
 
 ## What the implementation hides
 
-Tables, cursors, claim SQL (`SKIP LOCKED`), JSON serialization, retry bookkeeping,
+Tables, claim SQL (`SKIP LOCKED`), JSON serialization, retry bookkeeping,
 dead-letter storage, poison detection, clock skew. Callers see only: append, subscribe,
 handle.

@@ -7,7 +7,7 @@ namespace PiAgent.Events;
 /// docs/run-worker.md "Run input (pointers v2)"). The Orchestrator fills every pointer
 /// from Workflow state at run_scheduled; the worker exports the entry-facing subset
 /// as container env and the Bridge renders the task prompt from the same file.
-/// SessionId is the Orchestrator's globally unique pi session id (docs/run-session-id.md):
+/// SessionId is the Orchestrator's globally unique pi session id:
 /// it scopes the Bridge's terminal eventIds and the worker's callback guard. Null on rows
 /// created before the field existed — the worker falls back to the run id.
 /// </summary>
@@ -28,7 +28,7 @@ public sealed record RunInput : RepositoryEvent
     /// PI_RUN_ID — so a DB reset's numeric-id remap can never land on a previous era's run
     /// tree (issue #71). Regenerated on every fresh run row, auto-retry included. Null on
     /// rows created before the field existed — provisioning falls back to the numeric run
-    /// id (docs/run-session-id.md precedent).
+    /// id (the pre-sessionId-row precedent).
     /// </summary>
     public string? RunGuid { get; init; }
 

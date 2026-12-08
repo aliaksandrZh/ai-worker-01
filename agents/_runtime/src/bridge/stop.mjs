@@ -19,7 +19,7 @@ export const SIGTERM_GRACE_MS = 5_000;
 
 /**
  * Builds the terminal `cancelled` spool entry (step 7). Deterministic id, scoped by the pi session
- * id AND the run id (docs/run-session-id.md): a redelivery after a bridge restart can never
+ * id AND the run id: a redelivery after a bridge restart can never
  * duplicate (the spool/runtime API both key on it); a stale spool terminal from a previous DB
  * lifetime of the same run id gets a different id; and — because a continued session reuses one
  * session id across resumed runs — the run id keeps two DIFFERENT runs' terminals distinct, so

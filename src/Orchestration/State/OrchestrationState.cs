@@ -26,8 +26,8 @@ public sealed record RunRow(long Id, Guid WorkflowId, string Status, RunInput In
 
 /// <summary>
 /// Workflow statuses (docs/flows events.md): working (a Run is active),
-/// waiting_for_human (paused for exactly one user reply), delivered (result published),
-/// cancelled, closed (Issue closed).
+/// waiting_for_human (paused for exactly one user reply), delivered (the reported PR
+/// recorded), cancelled, closed (Issue closed).
 /// </summary>
 public static class WorkflowStatuses
 {

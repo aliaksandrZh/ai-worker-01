@@ -32,7 +32,7 @@ public abstract class EventConsumer<TEvent> : IEventConsumer where TEvent : IEve
     /// <summary>
     /// attempt ≥ 1; attempt &gt; 1 means a previous delivery did not finish —
     /// the handler may soften work, not skip it. causationId is the claimed log row's id —
-    /// the causation for the events this handler appends (docs/event-correlation.md).
+    /// the causation for the events this handler appends (docs/persistence.md).
     /// </summary>
     protected abstract Task HandleAsync(TEvent evt, int attempt, long causationId, CancellationToken ct);
 }

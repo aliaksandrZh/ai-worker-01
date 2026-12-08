@@ -52,8 +52,9 @@ body: { eventId: "<runId>-tool-<callId>", occurredAt, toolName, args }
 id on legacy rows ([ADR-0009](adr/0009-run-guid-provisioning.md)).
 
 - `eventId` is deterministic (run + toolCallId): spool redelivery repeats it verbatim, and
-  deduplication happens at ingestion — a unique index on `(type, payload->>'eventId')` with
-  `ON CONFLICT DO NOTHING` for the callback row; no consumer sees a duplicate.
+  deduplication happens at ingestion — the run-scoped unique index on
+  `(type, run_id, payload->>'eventId')` (run-less events: `(type, payload->>'eventId')`)
+  with `ON CONFLICT DO NOTHING` for the callback row; no consumer sees a duplicate.
 - A failed or permission-denied call produces no `tool` callback.
 - `report_completion` rides the route (its Bridge vocabulary includes it) but carries no
   payload event: its observation is the terminal completion mandate — the consumer skips
@@ -79,7 +80,7 @@ RunInput {
   AgentBranch?,                   // resumed Run: continue this branch/PR
   DefaultBranch,                  // PR base (the repository registry, ADR-0011)
   ReviewHeadSha?,                 // the pinned revision a review-feedback Run reviews
-  SessionId,                      // the globally unique pi session id (run-session-id.md)
+  SessionId,                      // the globally unique pi session id
   RunGuid?,                       // the globally unique Run identity (ADR-0009)
   ResumeRunId?,                   // the anchor run whose session this Run continues
   ResumeRunGuid?                  // the anchor's provisioning name (ADR-0009)
@@ -137,9 +138,9 @@ POST /events        (Bridge → app host)
 - The Bridge spools and retransmits (already built): terminal events are never lost —
   the EventLog's at-least-once contract makes the worker side free of deduplication
   except idempotency.
-- `/input` (the run input: pointers to the item, PR and command) is provisioning, not
-  egress — an implementation detail behind the seam ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md):
-  agents read GitHub themselves).
+- Run-input delivery (the bind-mounted `input.json`: pointers to the item, PR and
+  command) is provisioning, not egress — an implementation detail behind the seam
+  ([ADR-0006](adr/0006-github-sync-and-no-snapshot.md): agents read GitHub themselves).
 
 ## The workflow's VM (incus mode)
 
@@ -306,8 +307,8 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | Knob | Meaning |
 |---|---|
 | `Workers:RunWorker:Enabled` | run the worker on this instance (standard consumer gating) |
-| `RunTimeout` | watchdog ceiling per Run |
-| `StopGracePeriod` | how long a stop waits before the container is killed |
+| `RunWorker:RunTimeoutSeconds` | watchdog ceiling per Run |
+| `RunWorker:StopGraceSeconds` | how long a stop waits before the container is killed |
 | `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
 | `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Machine plane — env: compose.incus.yaml wires `https://127.0.0.1:8443` (correct for a host-run app host, `task dev-app`); the containerized app host overrides it (`Incus__Endpoint` in `deploy/.env`) because its loopback is not the host |
 | `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/projects/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
@@ -318,11 +319,14 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | `Incus:VmCpu` | the provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM — the default profile carries no `limits.*` — froze under a heavy build inside it, reproducibly. Settings file (ADR-0011); the committed file carries `6` — edit it per dev machine |
 | `Incus:VmMemory` | the provisioned VM's memory limit (`limits.memory`, ticket #100). Settings file (ADR-0011); the committed file carries `6GiB` |
 | `Incus:MaxActiveVms` | the **VM capacity limit** (ticket #106, ADR-0010 amendment): how many **Active VMs** — Running or still starting, counted live from the daemon — may exist at once. A `run_scheduled` claimed beyond the ceiling is **deferred** (never failed): the delivery re-claims every poll until a slot frees; no retry budget, no watchdog time, nothing user-visible. Cancelling a queued Run happens on the Orchestrator's side (`CancelPendingAsync` + the run row cancelled — the stop event cannot be claimed while blocked behind the deferred event on the stream). Settings file (ADR-0011); the committed file carries `3`; `0` = unlimited; direct mode is never limited |
-| `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed) |
+| `Incus:DaemonPortBase` | first candidate host port for a VM's Docker-daemon proxy device (allocation scans upward, registry-backed; requires the range to fit within 1..245) |
+| `Incus:DaemonPortRange` | the scan range's width (the settings file carries `200`) |
+| `Incus:DaemonRestartTimeoutSeconds` | how long the VM's Docker-daemon restart may take (the drift-repair path) |
 | `Incus:VmStartTimeoutSeconds` | how long one VM's start may take |
 | `Incus:VmAgentBootTimeoutSeconds` | how long the VM's Incus agent may take to boot after the start beat reports Running (the files/exec plane polls the same call until it answers — observed on Incus 6.0.7) |
 | `Incus:RegistryPort` | the local registry port the VM daemons mirror (`Incus` section; the compose default is 5000) |
 | `Incus:WorkspaceRoot` | the VM-internal root of the per-Run workspace directories (incus mode; the settings file carries `/var/lib/pi-agent/workspaces`, ADR-0011): the agent's workspace lives on the VM's own ext4 — the host run-tree share is virtiofs and breaks MSBuild's mmap (ticket #86, OBS-11) |
-| `RunWorker:IdleSweepSeconds` | the idle VM sweep's period (ticket #111, incus mode): how often the sweeper looks for RUNNING registry-known VMs with no in-flight run. The sweep is a safety net behind the settle-stops (ticket #98), never replacing them. Default `60` (`RunWorker__IdleSweepSeconds` in `deploy/.env`) |
-| `RunWorker:IdleVmStopMinutes` | how long a RUNNING VM may sit with no in-flight run before the idle sweep stops it (ticket #111; minutes anchored at the workflow's last settle, or its `orch_vm` creation). The minutes scale is the fresh-claim guard (a Run's registry row lands seconds after its VM starts). A deferred `run_scheduled` is intentionally stoppable — its claim starts the VM back. Default `10` (`RunWorker__IdleVmStopMinutes` in `deploy/.env`) |
+| `Incus:DaemonDropInName` | the docker systemd drop-in's FILE NAME (under `/etc/systemd/system/docker.service.d`) — the path half of the drift-repair baseline (the content half is `WorkflowVmManager.DaemonDropIn`). The base image bakes the same name: `deploy/incus/images/build-azh-run-base.sh` reads this key, so image and worker can never disagree on the path — a name mismatch would fire the drift repair on every fresh VM. Single path segment ending in `.conf` (systemd ignores non-`.conf` drop-ins) |
+| `RunWorker:IdleSweepSeconds` | the idle VM sweep's period (ticket #111, incus mode): how often the sweeper looks for RUNNING registry-known VMs with no in-flight run. The sweep is a safety net behind the settle-stops (ticket #98), never replacing them. Settings file (ADR-0011); the committed file carries `60` |
+| `RunWorker:IdleVmStopMinutes` | how long a RUNNING VM may sit with no in-flight run before the idle sweep stops it (ticket #111; minutes anchored at the workflow's last settle, or its `orch_vm` creation). The minutes scale is the fresh-claim guard (a Run's registry row lands seconds after its VM starts). A deferred `run_scheduled` is intentionally stoppable — its claim starts the VM back. Settings file (ADR-0011); the committed file carries `10` |
 | `RunWorker:IncusCallbackPort` | the app host port published on the Incus bridge (incus mode; the per-VM callback base derives from it) — one variable for the publish and the per-VM callback base (`RunWorker__IncusCallbackPort` in `deploy/.env`; the .NET listener stays `:8080`) |

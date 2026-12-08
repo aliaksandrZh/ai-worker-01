@@ -4,11 +4,9 @@ using System.Net.Http.Headers;
 namespace PiAgent.Platform.GitHub;
 
 /// <summary>
-/// Shared GitHub REST client mechanics (mirrors the former per-host private copies in the Poller's
-/// GitHubReadClient and the Outbox Worker's GitHubWriteClient): header discipline (Bearer PAT,
-/// GitHub JSON accept, own user agent), rate-limit header extraction, and PAT redaction from any
-/// response-echoed detail. Exception types and failure semantics stay per host — the Poller, the
-/// Outbox Worker and the Config Loader classify failures differently by design.
+/// Shared GitHub REST client mechanics: header discipline (Bearer PAT, GitHub JSON accept,
+/// own user agent), rate-limit header extraction, and PAT redaction from any
+/// response-echoed detail.
 /// </summary>
 public static class GitHubHttp
 {

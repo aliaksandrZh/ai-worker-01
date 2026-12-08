@@ -87,7 +87,7 @@ services:
       # client over HTTPS with a project-scoped certificate from the secrets mount — the app
       # host needs no Incus admin access and no host group.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Per-Run trees (workspace + session + input).
+      # Per-Run trees (workspace, session, logs, spool, input.json).
       - ${STORAGE_ROOT:-../runtime/runs}:/var/lib/pi-agent/runs
       # Configuration plane — a directory bind: single-file binds break on atomic rename, so
       # reload-on-change (the settings file, ADR-0011) needs the whole directory, and nothing

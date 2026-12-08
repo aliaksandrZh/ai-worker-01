@@ -1,5 +1,5 @@
 #!/bin/sh
-# The ONE shared agent entry (ticket 08): the clone prelude "token → clone → scrub" lives here
+# The ONE shared agent entry: the clone prelude "token → clone → scrub" lives here
 # once, parameterized by the agent manifest's clone_mode (agent.json — the agent delta is data):
 #   none             — no clone prelude at all (stub: proves the pipeline without credentials)
 #   plain            — clone the repository's default branch (planner)

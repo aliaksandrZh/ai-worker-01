@@ -13,7 +13,7 @@ namespace PiAgent.Persistence.Migrations;
 /// database is disposable: this baseline is recreated, not incrementally migrated. The
 /// dedup expression indexes (raw-SQL-only, outside the Fluent API) are part of this
 /// baseline: run-less events dedup on (type, (payload ->> 'eventId')), run-scoped ones on
-/// (type, run_id, (payload ->> 'eventId')) (docs/run-session-id.md).
+/// (type, run_id, (payload ->> 'eventId')).
 /// </summary>
 [DbContext(typeof(AppDbContext))]
 [Migration("20261129000000_InitialCreate")]

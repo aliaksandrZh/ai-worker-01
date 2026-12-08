@@ -19,7 +19,7 @@ Considered options:
   by SessionId would collapse a resumed run onto the previous run's tree.
 - **Backfilling GUIDs onto legacy rows** — rejected: `RunInput` is jsonb, pre-guid rows
   deserialize the field null, and provisioning falls back to the numeric name (the
-  session-id fix's precedent, docs/run-session-id.md).
+  session-id fix's precedent, git history: docs/run-session-id.md).
 - **Belt guards on top** (a provisioning-time identity stamp plus an entry-side
   foreign-workspace refusal) — rejected for now by owner decision: with a fresh GUID on
   every run the collision window is closed at the source, and the guards would add

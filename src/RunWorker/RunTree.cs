@@ -38,8 +38,8 @@ public static class RunTree
         // a reprovision means the previous attempt never settled (else this Run would not be
         // scheduled again) — its undelivered spool entries belong to a dead attempt. Entries
         // written before the session-id fix carry no sessionId and would slip past the
-        // callback guard, so the wipe happens at the source, not in the guard (docs/run-session-id.md
-        // "Instance-scoped callbacks", fix B). The .terminal-delivered marker lives here too.
+        // callback guard, so the wipe happens at the source, not in the guard (the
+        // "Instance-scoped callbacks" fix B). The .terminal-delivered marker lives here too.
         var spoolPath = Path.Combine(runDir, "spool");
         if (Directory.Exists(spoolPath))
             Directory.Delete(spoolPath, recursive: true);

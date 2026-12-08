@@ -91,7 +91,8 @@ scheduled ──► processing ──► succeeded   (settled with report_comple
                     └────► cancelled     (stopped on /stop or item closure)
 ```
 
-Runs execute sequentially within a Workflow (ref: `Run.cs`, the active-slot check).
+Runs execute sequentially within a Workflow (ref: `ActiveRunStatuses` and
+`PostgresOrchestrationState.GetActiveRunAsync`).
 The run worker owns dispatch and settlement; the Orchestrator consumes the terminal
 events (`run_completed`, `run_failed`) and applies the transition (ref:
 `HandleRunCompletedAsync`, `HandleRunFailedAsync`). A late terminal event after a park
@@ -164,8 +165,7 @@ The worker's `/resume` reply continues the previous Run's pi session (GLOSSARY
 "Handoff"): the globally unique session id is generated per Run, persisted on the run
 row and the `run_scheduled` event, and a resumed Run inherits the *session home's* id
 — the anchor run whose tree holds the session file — via `ResumeRunId` plus the anchor's
-provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`;
-[run-session-id.md](run-session-id.md)). Retries deliberately do the
+provisioning name (`ResumeRunGuid`; ref: `StartRunAsync`). Retries deliberately do the
 opposite: a fresh session, so a failed Run's context is never resumed. Continuation is
 a profile setting (settings.json `Orchestrator:ProfileResumeSession`), on by default for `azh-worker` (ADR-0011).
 
@@ -191,6 +191,6 @@ about module seams, not processes.
 | Neighbor | Direction | Contract |
 |---|---|---|
 | **GithubSync** | in | `user_command` with author permission + sync events; it owns the command grammar and every GitHub read |
-| **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested` / `workflow_vm_release_requested`, emits terminal events; it owns container execution, sessions, the workflow's Incus VM, and the run watchdog ([run-worker.md](run-worker.md)) |
+| **Run Worker** | in/out | consumes `run_scheduled` / `run_stop_requested` / `workflow_vm_release_requested` / `agent_callback` (the Bridge ingest rows the worker translates), emits terminal events; it owns container execution, sessions, the workflow's Incus VM, and the run watchdog ([run-worker.md](run-worker.md)) |
 | **Publisher** | out | consumes `publish_comment` / `publish_label` — Status labels and system notifications; no publication beats come back (ADR-0008) ([publisher.md](publisher.md)) |
 | **Config plane** | in | the settings file (`settings.json`, ADR-0011) — the Orchestrator group: permission tier, worker profile, status-label vocabulary, retry budget, default-branch fallback, awaiting-user label, profile secrets/session maps; desired configuration lives in files, never in the DB — the repository registry is the one exception (ADR-0011, default branches read from Postgres rows) |

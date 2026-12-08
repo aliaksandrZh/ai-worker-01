@@ -3,10 +3,11 @@
 > **Status: contract.** The worker loop's tool set is fixed by ADR-0007 (one worker
 > profile) and ADR-0008 (agent-direct GitHub access): **seven communication signals**,
 > no read tools. The machine declaration of the catalog (names, carriers, field specs)
-> is [`agents/_runtime/tools.json`](../../agents/_runtime/tools.json); the seven names
+> is [`agents/_runtime/tools.json`](../../agents/_runtime/tools.json); the six markers
 > are the Runtime Bridge's `tool`-route vocabulary (see
-> [../run-worker.md](../run-worker.md)): the Bridge observes each completed call and
-> turns it into exactly one event.
+> [../run-worker.md](../run-worker.md)) — the Bridge observes each completed call and
+> turns it into exactly one event; `report_completion` is terminal-only (the settle
+> callback, never a `tool` callback).
 >
 > The worker communicates with the Orchestrator / User **only through tools and its own
 > GitHub writes**. There is one profile — **azh-worker** — and its `agent.json` `tools`

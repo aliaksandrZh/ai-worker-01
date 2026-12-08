@@ -57,7 +57,7 @@ public static class OrchestrationServiceCollectionExtensions
     /// <summary>
     /// Per-repository PR base branches from the repository registry in Postgres (ADR-0011):
     /// the optional `default_branch` of each row, key "owner/name" — repositories without
-    /// one (or unknown to the registry) fall back to OrchestratorOptions.DefaultBranchFallback.
+    /// one (or unknown to the registry) fall back to OrchestrationOptions.DefaultBranchFallback.
     /// </summary>
     private static IReadOnlyDictionary<string, string> ReadDefaultBranches(IConfiguration configuration)
     {

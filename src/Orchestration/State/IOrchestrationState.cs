@@ -17,7 +17,7 @@ public interface IOrchestrationUnitOfWorkFactory
     /// <summary>
     /// Begins one event reaction: state changes and appended events commit atomically.
     /// The causation event id (the claimed log row being processed) stamps every event
-    /// appended in the unit of work that carries none of its own (docs/event-correlation.md).
+    /// appended in the unit of work that carries none of its own (docs/persistence.md).
     /// </summary>
     Task<IOrchestrationUnitOfWork> BeginAsync(long? causationEventId, CancellationToken ct);
 }

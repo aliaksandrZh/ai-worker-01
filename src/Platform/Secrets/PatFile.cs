@@ -1,8 +1,8 @@
 namespace PiAgent.Platform.Secrets;
 
 /// <summary>
-/// Host-managed PAT reading, single copy of the discipline shared by the Poller, Outbox Worker and
-/// Config Loader (fine-grained PATs, host-managed secret files, one read-only sync PAT):
+/// Host-managed PAT reading, single copy of the discipline shared by the sync (read-only)
+/// and the Publisher (write) — fine-grained PATs, host-managed secret files:
 /// unset/missing/empty fail startup naming the env var or file path;
 /// token content is never included in errors. The value is read once at startup — a fixed
 /// secret requires a redeploy, which the compose restart gate makes visible.
@@ -10,7 +10,7 @@ namespace PiAgent.Platform.Secrets;
 public static class PatFile
 {
     /// <param name="purpose">Human-readable purpose suffix for the "not set" message — it names what
-    /// the PAT is for (e.g. "the Poller syncs with a fine-grained read-only PAT").</param>
+    /// the PAT is for (e.g. "the sync polls with a fine-grained read-only PAT").</param>
     public static string Read(string? patFile, string envName, string purpose)
     {
         if (string.IsNullOrWhiteSpace(patFile))

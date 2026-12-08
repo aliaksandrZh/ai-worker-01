@@ -8,7 +8,7 @@ namespace PiAgent.Platform.Http;
 
 public sealed class DockerOptions
 {
-    /// <summary>Host Docker Engine unix socket (Host Monitor + Build Worker dependency).</summary>
+    /// <summary>Host Docker Engine unix socket (the Run Worker's container-provisioning daemon).</summary>
     public string SocketPath { get; set; } = "/var/run/docker.sock";
 }
 
@@ -59,7 +59,7 @@ public static class DockerRegistrationExtensions
 }
 
 /// <summary>HTTP over the docker unix socket, shared by every socket-mounted component (readiness
-/// check, Build Worker engine client, Host Monitor observer) — one connect-callback shape, no duplication.</summary>
+/// check, provisioning clients) — one connect-callback shape, no duplication.</summary>
 public static class SocketHttpClient
 {
     public static HttpClient Create(IOptions<DockerOptions> options, int connectTimeoutSeconds = 5) =>

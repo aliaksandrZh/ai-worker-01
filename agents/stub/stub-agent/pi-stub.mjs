@@ -2,7 +2,7 @@
 /**
  * Stub agent CLI: the pi-shaped fake headless agent speaking the CANONICAL stream protocol
  * (real-pi record shapes — top-level stream fields, typed `assistantMessageEvent` text deltas,
- * `isError` on tool ends; the dual-shape `data`-nesting world is deleted with ticket 07).
+ * `isError` on tool ends; the dual-shape `data`-nesting world is deleted).
  * Reads JSON objects on stdin (one per line), answers one `prompt` with the event set on stdout,
  * writes a session `.jsonl` (history) plus the artifact files into the workspace (the artifacts/
  * directory convention the Bridge collects), then exits. Behavior (env STUB_BEHAVIOR):
@@ -78,8 +78,8 @@ function respond(id, command, data) {
   process.stdout.write(JSON.stringify(record) + "\n");
 }
 
-/** One observed tool call: the start/end pair the Bridge maps (and, from ticket 06, routes
- * to the `tool` callback when the name is in the vocabulary and the end is error-free). */
+/** One observed tool call: the start/end pair the Bridge maps (and routes to the `tool`
+ * callback when the name is in the vocabulary and the end is error-free). */
 function toolCall(toolName, args, { isError = false, progress = false } = {}) {
   const callId = `call-${++callSeq}`;
   emit({ id: nextId(), type: "tool_execution_start", toolCallId: callId, toolName,

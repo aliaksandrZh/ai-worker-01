@@ -3,14 +3,14 @@
  * assistant_output), git facts (branch/commitSha — the pointer producers for
  * RunCompleted.Branch/CommitSha) and the discovered session file path. The artifacts/
  * convention and the review outcome are gone with the old mandates; the worker parses the
- * git facts tolerantly from `result`. The id and body carry the pi session id
- * (docs/run-session-id.md): terminal ids are instance-scoped, and the worker's callback
+ * git facts tolerantly from `result`. The id and body carry the pi session id;
+ * terminal ids are instance-scoped, and the worker's callback
  * guard reads the body's sessionId.
  */
 import { execFileSync } from "node:child_process";
 
 export function completedTerminal(sessionId, runId, sessionFilePath, summary, facts) {
-  // the terminal id is scoped by the session AND the run (docs/run-session-id.md): a continued
+  // the terminal id is scoped by the session AND the run: a continued
   // session reuses one pi session id across resumed runs, so the session alone cannot make two
   // runs' terminals distinct — the dedup would swallow the later run's terminal as an earlier
   // run's redelivery. The run id separates them; a redelivery of THIS run repeats verbatim.

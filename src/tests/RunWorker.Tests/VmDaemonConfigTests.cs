@@ -58,7 +58,7 @@ public sealed class VmDaemonConfigTests : IAsyncLifetime
         Assert.Contains("\"registry-mirrors\": [\"http://10.154.34.1:5000\"]", daemonJson);
         Assert.Contains("\"insecure-registries\": [\"10.154.34.1:5000\"]", daemonJson);
 
-        var dropIn = _vm.Files[WorkflowVmManager.DaemonDropInPath];
+        var dropIn = _vm.Files[_manager.DaemonDropInPath];
         Assert.Contains("-H tcp://0.0.0.0:2375", dropIn);
         Assert.Contains(_vm.MkdirCalls, c => c.Path == WorkflowVmManager.DaemonDropInDir);
 

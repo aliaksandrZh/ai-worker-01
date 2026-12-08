@@ -4,7 +4,7 @@
 > plan → develop → review → test pipeline, the Task entity, the per-stage agent
 > profiles, and the board automation are deleted; what remains is a worker loop and a
 > deterministic control plane around it. One app host runs the whole control plane as
-> EventLog consumers: **GithubSync** (trigger detection at the edge, cursor-diff — no
+> EventLog consumers: **GithubSync** (trigger detection at the edge, stateless — no
 > GitHub mirror) → **Orchestrator** (a pure event reactor: Workflow → Run, command
 > admission, one active Run per Workflow, retries, timeouts, cancellation, publication
 > routing) → **Run Worker** (container provisioning, per-run tokens, `POST /events`
@@ -29,25 +29,26 @@ issues/PRs/comments/reviews; desired configuration is JSON in `deploy/config/` (
 ```
               ┌──────────────── private compose network pi-agent-net ────────────────┐
 GitHub ──> GithubSync ──events──> EventLog (Postgres) <──events── Publisher ──> GitHub
-  ▲          (cursor-diff,        │  ▲   per-stream order,     ▲   (publish_*,    (PR, comments,
-  │           no webhooks;        │  │   visibility timeout,   │    labels,
-  │           commands at the     │  │   dead-letter)          │    key-once)
-  │           edge; the only      ▼  │                         │
+  ▲          (stateless,        │  ▲   per-stream order,     ▲   (publish_*,   (labels, system
+  │           no webhooks —     │  │   visibility timeout,   │    comments,
+  │           the fingerprint   │  │   dead-letter)          │    key-once)
+  │           IS the cursor —  ▼  │                         │
   │           trigger parsing   Orchestrator ──run_scheduled──> Run Worker
   │           outside the       (admission, wake rules, one     │  docker socket
   │           worker's loop)     active Run, retries,           ▼
   │                              cancellation, publication   pi-session-<id> container
   │                              routing)                    azh-worker: bridge +
-  └── agents never write                                    communication tools
-      to GitHub; git push is                       ▲                   │
-      the worker's single carve-out                └── POST /events ───┘  (route tool: one
-                                                                    call = one event)
+  └── agents author their own                               communication tools
+      GitHub content (comments,                    ▲                   │
+      the PR — ADR-0008); git push                 └── POST /events ───┘  (route tool: one
+      is the code path (ADR-0001)                                        call = one event)
 ```
 
 One comment travels like this:
 
-1. **Command** — GithubSync pulls the configured repos (cursor-diff, no webhooks,
-   tombstones for deletions) and detects the only user triggers at the edge: a
+1. **Command** — GithubSync pulls the configured repos (stateless re-detection —
+   the fingerprint is the cursor, no webhooks) and detects the only user triggers at
+   the edge: a
    bot-mention command (`@bot /start`, `/resume <reply>`, `/stop`). The author's
    permission and the trailing text travel in the `user_command` payload (ADR-0006) —
    the Orchestrator has zero GitHub knowledge. Issue edits, ordinary comments, and
@@ -59,19 +60,21 @@ One comment travels like this:
 3. **Provision** — the Run Worker claims the Run, writes the run tree (`input.json` —
    pointers only), binds the profile's secrets read-only, and starts the container
    (`agent-azh-worker:latest` from the shared `agent-runtime-base`; the shared entry
-   clones by `clone_mode`: plain / branch-continue / pinned review — a resumed Run
-   continues the persisted pi session).
+   clones by `clone_mode`: plain / branch-continue / pinned-review / none — a resumed
+   Run continues the persisted pi session).
 4. **Execute** — the worker reads the Issue and decides the next step itself: grill
    unclear requirements, write the Spec, implement with tests and self-review — guided
-   by its skills (`grill-with-docs`, `to-spec`, `implement`). It talks back **only
-   through communication tools** (`report_progress`, `submit_specs`,
-   `request_clarification`, `report_blocker`, `submit_pr_description`,
-   `report_completion`, …): each observed, error-free call becomes exactly one `tool`
-   callback → one typed event on the root item's stream (dedup by deterministic
-   `eventId`; the full payload lands in the JSONB audit). Publication is never the
-   agent's act — the single carve-out is the worker's git push (ADR-0001).
-5. **Control** — the Orchestrator reacts to the tool events: publishes the Spec,
-   status labels, and the PR through the Publisher; parks escalations in
+   by its skills (`grill-with-docs`, `to-spec`, `implement`). It signals back **only
+   through communication tools** (`report_progress`, `report_pr_creation`,
+   `request_clarification`, `request_decision`, `report_blocker`,
+   `report_env_issue`, `report_completion`): each observed, error-free call becomes
+   exactly one `tool` callback → one typed event on the root item's stream (dedup by
+   deterministic `eventId`; the full payload lands in the JSONB audit). The agent
+   authors its own GitHub content (comments, the PR — ADR-0008); the signals only
+   park, label, and settle.
+5. **Control** — the Orchestrator reacts to the tool events: sets the status labels
+   and system notifications through the Publisher (the Spec and the PR are the
+   worker's own `gh` writes); parks escalations in
    `waiting_for_human` (the `awaiting-user` overlay goes on; the User replies
    `@bot /resume <answer>`, which starts the next Run with the session restored);
    applies the run retry policy. A Run that ends without an observed
@@ -79,7 +82,8 @@ One comment travels like this:
    takes over.
 6. **Settle** — the terminal callback (`completed` with summary + git facts + session
    path, `failed`, `cancelled`) becomes the Run lifecycle event; the Workflow is
-   `delivered` once the PR is published (`pr_published`). A human review on the PR
+   `delivered` once the completed Run has reported its PR (`pr_reported` +
+   `run_completed`). A human review on the PR
    wakes the idle worker; `@bot /stop` cancels; issue closure closes the Workflow.
 
 ## Quick start
@@ -96,7 +100,8 @@ task build-agents              # agent-runtime-base + agent-<profile>:latest (id
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 ```
 
-CI runs on GitHub Actions for every pull request (`.github/workflows/ci.yml`: the bridge
-node suite → restore → build → `dotnet test` on the full solution). Development is local;
+CI runs on GitHub Actions for every pull request (`.github/workflows/ci.yml` — two
+parallel jobs: the agent-runtime node suite, and restore → build → `dotnet test` on the
+full solution). Development is local;
 `dotnet test` (from `src/`) runs all suites (some spin a Testcontainers postgres, so Docker
 must be running).

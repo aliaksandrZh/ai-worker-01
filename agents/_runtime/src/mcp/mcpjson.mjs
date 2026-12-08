@@ -1,6 +1,6 @@
 /**
  * mcp.json generator: the single entry point to an agent's tools, emitted from the agent's
- * agent.json manifest at image build (ticket 08). One server only (T4 — the GitHub MCP server
+ * agent.json manifest at image build. One server only (T4 — the GitHub MCP server
  * and its carrier left the worker; `gh` is the agent's one GitHub interface):
  *   - "communication": this bundle, which registers the manifest's COMMUNICATION tools
  *     (intersection with the vocabulary of agents/_runtime/tools.json) and takes the manifest
