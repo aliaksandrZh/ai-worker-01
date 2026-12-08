@@ -46,65 +46,65 @@ The final inventory after ticket #132's consolidation (the groups the committed 
 carries; every consumer reads the file, no duplicate active defaults remain in code,
 Dockerfile ENV, Taskfile, compose or shell scripts):
 
-| Setting | Source (pre-#132) | Note |
-|---|---|---|
-| `RunWorker:IdleSweepSeconds` (60) | migrated from `.env` (#122) | |
-| `RunWorker:IdleVmStopMinutes` (10) | env | |
-| `RunWorker:RunTimeoutSeconds` (4·3600) | hardcoded | |
-| `RunWorker:StopGraceSeconds` (60) | hardcoded | |
-| `RunWorker:ContainerUserId` (1000) | hardcoded | |
-| `RunWorker:AgentNetwork` (`pi-agent-net`) | hardcoded | compose's network topology keeps its own literal name (infrastructure) |
-| `RunWorker:CallbackBaseUrl` (`http://app-host:8080`) | hardcoded | direct mode only |
-| `RunWorker:ImageTag` (`latest`) | hardcoded + Taskfile/compose `:latest` | the task recipes build/tag/push `agent-<profile>:<ImageTag>`; profile Dockerfiles build FROM the base at this tag |
-| `RunWorker:ContainerStartTimeoutSeconds` (30) | hardcoded (`RunWorkerConsumer`) | |
-| `RunWorker:ContainerStatusPollIntervalSeconds` (1) | hardcoded (`ContainerProvisioner`) | |
-| `RunWorker:WatchdogPollIntervalSeconds` (30) | hardcoded (`RunWatchdog`) | |
-| `Incus:VmCpu` (6), `Incus:VmMemory` (`6GiB`) | hardcoded | future per-repo candidate |
-| `Incus:MaxActiveVms` (3) | hardcoded | the VM capacity limit |
-| `Incus:DaemonPortBase` (23000), `DaemonPortRange` (200) | hardcoded | |
-| `Incus:VmStartTimeoutSeconds` (120), `DaemonRestartTimeoutSeconds` (30), `VmAgentBootTimeoutSeconds` (60) | hardcoded | |
-| `Incus:WorkspaceRoot` (`/var/lib/pi-agent/workspaces`) | hardcoded | VM-internal path (no compose pairing) |
-| `Incus:DaemonDropInName` (`40-tcp-listener.conf`) | hardcoded | the base image bakes the same name — the build script reads the same key |
-| `Incus:BridgeNetwork` (`incusbr0`) | hardcoded const + scripts | the build/bootstrap scripts read the same key |
-| `Incus:DockerDaemonPort` (2375) | hardcoded (`WorkflowVmManager`, drop-in, install script) | one value across the runtime and the image-building paths |
-| `Incus:BaseImageAlias` (`azh-run-base`), `Incus:BaseImageBuildVm` (`azh-img-build`) | hardcoded (`build-azh-run-base.sh`, `bootstrap.sh`) | |
-| `Incus:OperationWaitSeconds` (600) | hardcoded (`IncusProvisioningClient`) | |
-| `Incus:ConnectTimeoutSeconds` (5) | hardcoded (`IncusTlsClient`) | |
-| `Incus:ReadinessTimeoutSeconds` (3) | hardcoded (`IncusReadinessCheck`) | |
-| `Incus:AgentBootPollIntervalSeconds` (1) | hardcoded (`IncusProvisioningClient`) | |
-| `Incus:DaemonPollIntervalSeconds` (1) | hardcoded (`WorkflowVmManager`) | |
-| `Docker:SocketPath` (`/var/run/docker.sock`) | hardcoded (`DockerOptions` default) | |
-| `Docker:SocketConnectTimeoutSeconds` (5) | hardcoded (`SocketHttpClient`) | every socket/TCP Docker connect |
-| `Docker:ReadinessConnectTimeoutSeconds` (2), `ReadinessRequestTimeoutSeconds` (3) | hardcoded (`DockerSocketReadinessCheck`) | |
-| `GitHub:HttpTimeoutSeconds` (30) | hardcoded (`GithubSync` + `Publisher` registrations) | both GitHub clients |
-| `GithubSync:PageSize` (100) | hardcoded (`RestGithubReadApi` per_page) | issues, comments, reviews |
-| `Bridge:HttpDeliveryTimeoutSeconds` (30) | hardcoded (`bridge.mjs`) | callback HTTP delivery |
-| `Bridge:RetryBackoffSeconds` (`1,2,4,8,16,30`) | hardcoded (`bridge.mjs`) | spooled events' retry sequence |
-| `Bridge:TerminalRetryIntervalSeconds` (30) | hardcoded (`bridge.mjs`) | never-dropped terminal retries |
-| `Bridge:EmptySpoolPollIntervalMs` (200) | hardcoded (`bridge.mjs`) | |
-| `Bridge:RpcCommandTimeoutMs` (60000) | hardcoded (`rpc.mjs`) | |
-| `Bridge:StopSettleWaitMs` (30000), `StdinGraceMs` (10000), `SigtermGraceMs` (5000) | hardcoded (`stop.mjs`) | graceful-stop budgets |
-| `Bridge:ChildProcessPollIntervalMs` (250), `ChildProcessWaitIntervalMs` (3000) | hardcoded (`stop.mjs`) | child-process termination checks |
-| `Bridge:InputFile` (`/run/input.json`), `Workspace` (`/workspace`), `SessionDir` (`/session`), `LogsDir` (`/logs`), `SpoolDir` (`/spool`) | inline env fallbacks (`bridge.mjs`) | also the worker's container bind targets |
-| `Bridge:MaxLogMb` (50) | inline env fallback (`bridge.mjs`) | |
-| `Bridge:GitAuthorName` (`pi-coder-agent`), `GitAuthorEmail` (`pi-coder-agent@users.noreply.github.com`) | inline shell fallbacks (`entry`) | |
-| `Bridge:AgentManifest` (`/opt/pi-agent/profile/agent.json`) | env-only fallback (`server.mjs`) | worker-injected |
-| `Bridge:CcCompletionGuard` (empty = off) | env-only (`server.mjs`), never set | deliberately off — the azh-worker's clarify/spec runs settle without a pushed branch |
-| `Bridge:StubStayAlive` (false) | env-only (`pi-stub.mjs`) | test switch |
-| `Build:PiVersion` (1.6.0), `NodeImage`, `DotnetSdkImage`, `DotnetAspnetImage`, `DockerCliImage`, `DockerComposeImage`, `GhVersion` | Dockerfile ARG defaults | build args from `settings-env.sh` |
-| `Build:PostgresImage`, `RegistryImage`, `LokiImage`, `AlloyImage`, `GrafanaImage` | compose `image:` literals | compose interpolation from `settings-env.sh` |
-| `Build:DockerCeVersion` (5:29.10.1-1~ubuntu.24.04~noble), `Build:LazydockerVersion` (0.25.2) | script ENV defaults (`build-azh-run-base.sh` — the #132 deferral, later agreed into the file) | rendered into the install script's pins and the published image description |
-| `Orchestrator:MinCommandPermission` (`write`) | hardcoded | |
-| `Orchestrator:WorkerProfile` (`azh-worker`) | hardcoded | profile *name*, not agent settings |
-| `Orchestrator:MaxRunRetries` (2) | hardcoded | |
-| `Orchestrator:DefaultBranchFallback` (`main`) | hardcoded | |
-| `Orchestrator:ProfileSecrets` | migrated from system.json | names only; frozen in run_scheduled |
-| `Orchestrator:ProfileResumeSession` | migrated from system.json | frozen in run_scheduled |
-| `Orchestrator:StatusLabels` (5 labels) | hardcoded | |
-| `Orchestrator:AwaitingUserLabel` (`awaiting-user`) | hardcoded | |
-| `EventLog:PollIntervalSeconds` (2), `VisibilityTimeoutSeconds` (300), `MaxAttempts` (5), `Batch` (10) | hardcoded | delivery tuning |
-| `GithubSync:PollIntervalSeconds` (60) | migrated from system.json `poll_interval` | |
-| `GithubSync:BotLogin` | migrated from system.json `github.bot_login` | |
+| Setting | Note |
+|---|---|
+| `RunWorker:IdleSweepSeconds` (60) | |
+| `RunWorker:IdleVmStopMinutes` (10) | |
+| `RunWorker:RunTimeoutSeconds` (4·3600) | |
+| `RunWorker:StopGraceSeconds` (60) | |
+| `RunWorker:ContainerUserId` (1000) | |
+| `RunWorker:AgentNetwork` (`pi-agent-net`) | compose's network topology keeps its own literal name (infrastructure) |
+| `RunWorker:CallbackBaseUrl` (`http://app-host:8080`) | direct mode only |
+| `RunWorker:ImageTag` (`latest`) | the task recipes build/tag/push `agent-<profile>:<ImageTag>`; profile Dockerfiles build FROM the base at this tag |
+| `RunWorker:ContainerStartTimeoutSeconds` (30) | |
+| `RunWorker:ContainerStatusPollIntervalSeconds` (1) | |
+| `RunWorker:WatchdogPollIntervalSeconds` (30) | |
+| `Incus:VmCpu` (6), `Incus:VmMemory` (`6GiB`) | future per-repo candidate |
+| `Incus:MaxActiveVms` (3) | the VM capacity limit |
+| `Incus:DaemonPortBase` (23000), `DaemonPortRange` (200) | |
+| `Incus:VmStartTimeoutSeconds` (120), `DaemonRestartTimeoutSeconds` (30), `VmAgentBootTimeoutSeconds` (60) | |
+| `Incus:WorkspaceRoot` (`/var/lib/pi-agent/workspaces`) | VM-internal path (no compose pairing) |
+| `Incus:DaemonDropInName` (`40-tcp-listener.conf`) | the base image bakes the same name — the build script reads the same key |
+| `Incus:BridgeNetwork` (`incusbr0`) | the build/bootstrap scripts read the same key |
+| `Incus:DockerDaemonPort` (2375) | one value across the runtime and the image-building paths |
+| `Incus:BaseImageAlias` (`azh-run-base`), `Incus:BaseImageBuildVm` (`azh-img-build`) | |
+| `Incus:OperationWaitSeconds` (600) | |
+| `Incus:ConnectTimeoutSeconds` (5) | |
+| `Incus:ReadinessTimeoutSeconds` (3) | |
+| `Incus:AgentBootPollIntervalSeconds` (1) | |
+| `Incus:DaemonPollIntervalSeconds` (1) | |
+| `Docker:SocketPath` (`/var/run/docker.sock`) | |
+| `Docker:SocketConnectTimeoutSeconds` (5) | every socket/TCP Docker connect |
+| `Docker:ReadinessConnectTimeoutSeconds` (2), `ReadinessRequestTimeoutSeconds` (3) | |
+| `GitHub:HttpTimeoutSeconds` (30) | both GitHub clients |
+| `GithubSync:PageSize` (100) | issues, comments, reviews |
+| `Bridge:HttpDeliveryTimeoutSeconds` (30) | callback HTTP delivery |
+| `Bridge:RetryBackoffSeconds` (`1,2,4,8,16,30`) | spooled events' retry sequence |
+| `Bridge:TerminalRetryIntervalSeconds` (30) | never-dropped terminal retries |
+| `Bridge:EmptySpoolPollIntervalMs` (200) | |
+| `Bridge:RpcCommandTimeoutMs` (60000) | |
+| `Bridge:StopSettleWaitMs` (30000), `StdinGraceMs` (10000), `SigtermGraceMs` (5000) | graceful-stop budgets |
+| `Bridge:ChildProcessPollIntervalMs` (250), `ChildProcessWaitIntervalMs` (3000) | child-process termination checks |
+| `Bridge:InputFile` (`/run/input.json`), `Workspace` (`/workspace`), `SessionDir` (`/session`), `LogsDir` (`/logs`), `SpoolDir` (`/spool`) | also the worker's container bind targets |
+| `Bridge:MaxLogMb` (50) | |
+| `Bridge:GitAuthorName` (`pi-coder-agent`), `GitAuthorEmail` (`pi-coder-agent@users.noreply.github.com`) | |
+| `Bridge:AgentManifest` (`/opt/pi-agent/profile/agent.json`) | worker-injected |
+| `Bridge:CcCompletionGuard` (empty = off) | deliberately off — the azh-worker's clarify/spec runs settle without a pushed branch |
+| `Bridge:StubStayAlive` (false) | test switch |
+| `Build:PiVersion` (1.6.0), `NodeImage`, `DotnetSdkImage`, `DotnetAspnetImage`, `DockerCliImage`, `DockerComposeImage`, `GhVersion` | build args from `settings-env.sh` |
+| `Build:PostgresImage`, `RegistryImage`, `LokiImage`, `AlloyImage`, `GrafanaImage` | compose interpolation from `settings-env.sh` |
+| `Build:DockerCeVersion` (5:29.10.1-1~ubuntu.24.04~noble), `Build:LazydockerVersion` (0.25.2) | rendered into the install script's pins and the published image description |
+| `Orchestrator:MinCommandPermission` (`write`) | |
+| `Orchestrator:WorkerProfile` (`azh-worker`) | profile *name*, not agent settings |
+| `Orchestrator:MaxRunRetries` (2) | |
+| `Orchestrator:DefaultBranchFallback` (`main`) | |
+| `Orchestrator:ProfileSecrets` | names only; frozen in run_scheduled |
+| `Orchestrator:ProfileResumeSession` | frozen in run_scheduled |
+| `Orchestrator:StatusLabels` (5 labels) | |
+| `Orchestrator:AwaitingUserLabel` (`awaiting-user`) | |
+| `EventLog:PollIntervalSeconds` (2), `VisibilityTimeoutSeconds` (300), `MaxAttempts` (5), `Batch` (10) | delivery tuning |
+| `GithubSync:PollIntervalSeconds` (60) | |
+| `GithubSync:BotLogin` | |
 
 Stays hardcoded *in code* or env-class wiring, not user-facing settings:
 `RunWorker:WorkspaceHostRoot` / `SecretsHostDir` (compose-derived env overrides),
