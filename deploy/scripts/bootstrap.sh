@@ -149,9 +149,9 @@ def nonempty($noun; $p):
   if (type == "string") and ((gsub("^\\s+|\\s+$"; "") | length) > 0)
   then [] else e($p; "must be a non-empty " + $noun) end;
 
-def perm($p):
+def perm($p):   # the host lowercases first (Permissions.IsValid) — case-insensitive match
   . as $v |
-  if (type == "string") and ((["read", "triage", "write", "maintain", "admin"] | index($v)) != null)
+  if (type == "string") and ((["read", "triage", "write", "maintain", "admin"] | index($v | ascii_downcase)) != null)
   then [] else e($p; "must be a GitHub permission tier (read, triage, write, maintain, admin)") end;
 
 def names($p):   # Orchestrator:ProfileSecrets — names only, the ProfileSecretName grammar
