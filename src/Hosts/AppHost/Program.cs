@@ -6,6 +6,7 @@ using PiAgent.Orchestration;
 using PiAgent.Persistence;
 using PiAgent.RunWorker;
 using PiAgent.Publisher;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.Http;
 using PiAgent.Platform.Logging;
 
@@ -15,6 +16,8 @@ using PiAgent.Platform.Logging;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddPiJsonLogging("app-host");
+// the settings file (ADR-0011) joins the config plane before any Settings group binds it
+builder.Configuration.AddSettingsFile(builder.Configuration["PI_AGENT_CONFIG_DIR"]);
 builder.Services.AddEventLog(builder.Configuration);
 builder.Services.AddPiPersistence(builder.Configuration); // the shared EF model the Orchestration read side queries
 builder.Services.AddOrchestrator(builder.Configuration);

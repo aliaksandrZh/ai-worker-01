@@ -1,0 +1,9 @@
+// System settings (ADR-0011): the single home of system (global) settings — committed to the
+// repo, every value explicit, reloaded on change (no restart needed). A missing or invalid key
+// fails host startup naming the key; there are no defaults in code.
+{
+  "GithubSync": {
+    "PollIntervalSeconds": 60,
+    "BotLogin": "jsxhuz"
+  }
+}
