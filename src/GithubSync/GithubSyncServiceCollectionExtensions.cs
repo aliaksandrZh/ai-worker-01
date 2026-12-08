@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events.Delivery;
+using PiAgent.Persistence;
 using PiAgent.Platform.Config;
 using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
@@ -16,11 +17,26 @@ public static class GithubSyncServiceCollectionExtensions
     /// Registers the GitHub sync adapter: the read client (a read-only PAT) and the worker
     /// under the Workers:GithubSync gate. Detection is stateless — no cursor tables; the
     /// EventLog's unique (type, eventId) index is the sync's only memory (docs/github-sync.md).
+    /// The registered repositories come from the repository registry in Postgres (ADR-0011);
+    /// the rest of the sync's configuration is the GithubSync Settings group — the settings
+    /// file (ADR-0011).
     /// </summary>
     public static IServiceCollection AddGithubSync(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddSingleton(sp => SyncConfig.Read(
-            configuration["PI_AGENT_CONFIG_DIR"] ?? "config"));
+        services.AddSingleton(sp =>
+        {
+            var connectionString = configuration.GetConnectionString("DefaultDb")
+                ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
+            return new SyncConfig
+            {
+                // enabled rows with a well-formed owner/name; disabled or malformed rows are not polled
+                Repositories = [.. RepositoryRegistry.Read(connectionString)
+                    .Where(r => r.Enabled
+                                && !string.IsNullOrWhiteSpace(r.Owner)
+                                && !string.IsNullOrWhiteSpace(r.Name))
+                    .Select(r => new SyncConfig.RepoConfig(r.Owner, r.Name))],
+            };
+        });
 
         if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
             return services;

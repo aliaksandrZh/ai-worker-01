@@ -35,7 +35,7 @@ Outside `src/` (repo root):
 
 | path | what |
 |---|---|
-| `deploy/config/` | configuration-plane JSON: `system.json`, `repositories.json` (`//` comments allowed) — mounted read-only at the config root |
+| `deploy/config/` | configuration-plane JSON: `system.json` (`//` comments allowed) — mounted read-only at the config root |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
@@ -63,12 +63,12 @@ with `dev/env/shared.env`, then start AppHost with the same environment.
 
 JSON in `deploy/config/` is the desired configuration; PostgreSQL holds the runtime state
 (the EventLog + orchestration state + cursors + dead-letter + Publisher markers — nothing
-else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006).
+else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006). The
+repository registry is the one exception (ADR-0011): registered repositories are Postgres
+rows, not configuration-plane JSON — registering a repository is a data operation.
 
 - `system.json` — `github.bot_login` + operational knobs + the profile maps
   (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
-- `repositories.json` — registered repositories (allowlist semantics) + the default-branch
-  map the Orchestrator reads for `RunInput.DefaultBranch`.
 - `agents/<name>/agent.json` — the agent's tools (a subset of the ONE catalog
   `agents/_runtime/tools.json`) + clone_mode + prompt path; the single source for the
   generated `mcp.json` (built into the image).

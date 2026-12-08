@@ -12,6 +12,7 @@ using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
 using PiAgent.Platform.Config;
+using PiAgent.Persistence.Entities;
 using PiAgent.Tests.Postgres;
 using Xunit;
 
@@ -49,17 +50,19 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               }
             }
             """);
-        await File.WriteAllTextAsync(Path.Combine(_configRoot, "repositories.json"), """
+        // the registered repository comes from the repository registry in Postgres (ADR-0011),
+        // seeded through the fixture's DbContext — not from a config-plane file
+        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
+        {
+            context.Repositories.Add(new RepositoryEntity
             {
-              "repositories": [
-                {
-                  "owner": "workflow-tests",
-                  "name": "sync-fixture",
-                  "enabled": true
-                }
-              ]
-            }
-            """);
+                Owner = "workflow-tests",
+                Name = "sync-fixture",
+                Enabled = true,
+                DefaultBranch = "main",
+            });
+            await context.SaveChangesAsync();
+        }
 
         var now = DateTime.UtcNow;
         _github.Items.Add(new GithubItem(
@@ -249,6 +252,7 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Assert.Equal("sync-fixture", run.Input.Repo);
         Assert.Equal(301, run.Input.ItemNumber);
         Assert.Equal("azh-worker", run.Input.Profile);
+        Assert.Equal("main", run.Input.DefaultBranch); // the registry row's PR base branch
 
         var state = _host!.Services.GetRequiredService<IOrchestrationState>();
         await using var uow = await state.Factory.BeginAsync(null, CancellationToken.None);
@@ -372,6 +376,41 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         await using var finalUow = await state.Factory.BeginAsync(null, CancellationToken.None);
         var finalWorkflow = await state.GetWorkflowAsync(run.WorkflowId!.Value, finalUow, CancellationToken.None);
         Assert.Equal(WorkflowStatuses.WaitingForHuman, finalWorkflow.Status);
+    }
+
+    [Fact]
+    public async Task A_disabled_registry_row_is_not_registered_for_the_sync()
+    {
+        // a second row, disabled in the registry (ADR-0011): the sync polls enabled rows only.
+        // The host is not started — resolving the sync config IS the registry read.
+        await using (var context = await _fx.ContextFactory.CreateDbContextAsync())
+        {
+            context.Repositories.Add(new RepositoryEntity
+            {
+                Owner = "workflow-tests",
+                Name = "disabled-fixture",
+                Enabled = false,
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["PI_AGENT_CONFIG_DIR"] = _configRoot,
+        };
+
+        using var host = Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders())
+            .ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(settings))
+            .ConfigureServices((context, services) => services.AddGithubSync(context.Configuration))
+            .Build();
+
+        var config = host.Services.GetRequiredService<SyncConfig>();
+        var repo = Assert.Single(config.Repositories);
+        Assert.Equal("workflow-tests", repo.Owner);
+        Assert.Equal("sync-fixture", repo.Name);
     }
 
     private async Task<WorkflowRow> ReadWorkflowAsync(IOrchestrationState state, Guid workflowId)

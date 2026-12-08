@@ -10,6 +10,7 @@ using PiAgent.Events.Postgres;
 using PiAgent.Orchestration.Consumers;
 using PiAgent.Orchestration.State;
 using PiAgent.Orchestration.State.Postgres;
+using PiAgent.Persistence;
 using PiAgent.Platform.Config;
 
 namespace PiAgent.Orchestration;
@@ -28,8 +29,7 @@ public static class OrchestrationServiceCollectionExtensions
             .PostConfigure(o =>
             {
                 if (o.DefaultBranches.Count == 0)
-                    o.DefaultBranches = RepositoriesConfig.ReadDefaultBranches(
-                        configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
+                    o.DefaultBranches = ReadDefaultBranches(configuration);
                 if (o.ProfileSecrets.Count == 0)
                     o.ProfileSecrets = ReadProfileSecrets(
                         configuration["PI_AGENT_CONFIG_DIR"] ?? "config");
@@ -56,6 +56,27 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddHostedService<EventConsumerRunner<OrchestratorRuns>>();
         services.AddHostedService<EventConsumerRunner<OrchestratorAgent>>();
         return services;
+    }
+
+    /// <summary>
+    /// Per-repository PR base branches from the repository registry in Postgres (ADR-0011):
+    /// the optional `default_branch` of each row, key "owner/name" — repositories without
+    /// one (or unknown to the registry) fall back to OrchestratorOptions.DefaultBranchFallback.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> ReadDefaultBranches(IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("DefaultDb")
+            ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
+        var branches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var repo in RepositoryRegistry.Read(connectionString))
+        {
+            if (string.IsNullOrWhiteSpace(repo.Owner) || string.IsNullOrWhiteSpace(repo.Name))
+                continue;
+            if (!string.IsNullOrWhiteSpace(repo.DefaultBranch))
+                branches[$"{repo.Owner}/{repo.Name}"] = repo.DefaultBranch;
+        }
+
+        return branches;
     }
 
     /// <summary>

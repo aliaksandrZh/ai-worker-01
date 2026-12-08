@@ -21,8 +21,8 @@ public sealed class OrchestrationOptions
     public int MaxRunRetries { get; set; } = 2;
 
     /// <summary>
-    /// Default (PR-base) branch per repository, key "owner/name" — read from the config
-    /// plane's repositories.json (optional default_branch per entry) at wiring time.
+    /// Default (PR-base) branch per repository, key "owner/name" — read from the
+    /// repository registry in Postgres (the optional default_branch per row) at wiring time.
     /// </summary>
     public IReadOnlyDictionary<string, string> DefaultBranches { get; set; } =
         new Dictionary<string, string>();

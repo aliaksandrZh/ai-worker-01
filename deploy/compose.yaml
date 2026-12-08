@@ -94,8 +94,10 @@ services:
       # Per-Run trees (workspace + session + input).
       - ${STORAGE_ROOT:-../runtime/runs}:/var/lib/pi-agent/runs
       # Configuration plane — a directory bind: single-file binds break on atomic rename, so
-      # reload-on-change (the settings file, ADR-0011) needs the whole directory. The sync
-      # reads settings.json + repositories.json; the Orchestrator reads system.json.
+      # reload-on-change (the settings file, ADR-0011) needs the whole directory, and nothing
+      # mounts under it (a mountpoint inside the read-only parent bind fails mkdirat → EROFS).
+      # The repository registry is Postgres rows (ADR-0011), not a config-plane file; the
+      # Orchestrator still reads system.json until its group moves (ticket #118).
       - ../deploy/config:/etc/pi-agent/config:ro
       # Host-managed secrets (read-only).
       - ${SECRETS_DIR:-../secrets}:/etc/pi-agent/secrets:ro

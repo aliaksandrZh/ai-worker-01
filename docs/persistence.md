@@ -2,7 +2,7 @@
 
 PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persistence.csproj`.
 
-`AppDbContext` defines the six application tables and their relationships:
+`AppDbContext` defines the application tables and their relationships:
 
 - `orch_workflow`, `orch_run` — the Workflow (one per Issue, carries the lifecycle
   status and the agent-branch/review-pin pointers) owns its Runs directly; the Task
@@ -13,6 +13,8 @@ PostgreSQL schema and migrations are owned by `src/Persistence/PiAgent.Persisten
 - `events`, `dead_letter`
 - `run_container`
 - `publish_marker`
+- `repository` — the repository registry (ADR-0011): registered repositories as rows
+  (owner/name/enabled/allowlist/PR base branch) — the only configuration in the database
 
 The initial schema is `Migrations/20261129000000_InitialCreate.cs`. The `Migrator` executable applies pending migrations with `Database.MigrateAsync()` as a separate one-shot container before AppHost starts. AppHost only registers the context factory; it does not own database migration lifecycle.
 

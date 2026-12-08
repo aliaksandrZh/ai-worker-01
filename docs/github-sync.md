@@ -60,4 +60,4 @@ Stream key: the root item when derivable, otherwise a repo-level stream.
 |---|---|
 | `Workers:Poller:Enabled` | run the sync on this instance (standard consumer gating) |
 | `PollInterval` | per stream-type polling cadence |
-| repositories | config plane (`repositories.json`: registered repositories + default branch per repo) |
+| repositories | the repository registry in Postgres (ADR-0011): enabled rows are the polling set |

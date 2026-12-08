@@ -12,6 +12,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<RunContainerEntity> RunContainers => Set<RunContainerEntity>();
     public DbSet<WorkflowVmEntity> WorkflowVms => Set<WorkflowVmEntity>();
     public DbSet<PublishMarkerEntity> PublishMarkers => Set<PublishMarkerEntity>();
+    public DbSet<RepositoryEntity> Repositories => Set<RepositoryEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
 
@@ -173,6 +174,20 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasForeignKey(x => x.WorkflowId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("fk_orch_vm_orch_workflow_workflow_id");
+        });
+
+        modelBuilder.Entity<RepositoryEntity>(entity =>
+        {
+            entity.ToTable("repository");
+            entity.Property(x => x.Owner).HasColumnName("owner");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.Enabled).HasColumnName("enabled");
+            entity.Property(x => x.Allowlist).HasColumnName("allowlist");
+            entity.Property(x => x.DefaultBranch).HasColumnName("default_branch");
+            entity.HasKey(x => new { x.Owner, x.Name }).HasName("pk_repository");
+            entity.Property(x => x.Owner).IsRequired();
+            entity.Property(x => x.Name).IsRequired();
+            entity.Property(x => x.Enabled).IsRequired();
         });
 
         modelBuilder.Entity<PublishMarkerEntity>(entity =>
