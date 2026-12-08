@@ -2,7 +2,7 @@
 /**
  * Stub agent CLI: the pi-shaped fake headless agent speaking the CANONICAL stream protocol
  * (real-pi record shapes — top-level stream fields, typed `assistantMessageEvent` text deltas,
- * `isError` on tool ends; the dual-shape `data`-nesting world is deleted with ticket 07).
+ * `isError` on tool ends; the dual-shape `data`-nesting world is deleted).
  * Reads JSON objects on stdin (one per line), answers one `prompt` with the event set on stdout,
  * writes a session `.jsonl` (history) plus the artifact files into the workspace (the artifacts/
  * directory convention the Bridge collects), then exits. Behavior (env STUB_BEHAVIOR):

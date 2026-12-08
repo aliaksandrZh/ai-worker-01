@@ -2,7 +2,7 @@
 # The agent delta is data: agent.json (clone_mode + tools + the profile settings the worker
 # interprets itself) + the prompts + the skills (agents/azh-worker/skills/ — the loop-stage
 # skills and the bundled reference skills; Pi discovers them at PI_CODING_AGENT_DIR/skills and
-# loads them model-invocably). mcp.json is GENERATED at build from agent.json (the ticket-04
+# loads them model-invocably). mcp.json is GENERATED at build from agent.json (the
 # generator baked in the base): the seven communication signals ride the communication MCP
 # transport; there is no GitHub MCP server — `gh` is the worker's one GitHub interface
 # (ADR-0008; the gh CLI below shares the write PAT with git push).

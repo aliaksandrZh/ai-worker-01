@@ -98,7 +98,7 @@ tasks:
           done
 
   incus-base-image:
-    desc: 'Build and import the Run Worker base VM image (azh-run-base) via cloud-init (definition + script live together in deploy/incus/images/; zero new host-side dependencies); re-points the azh-run-base alias at the new fingerprint'
+    desc: 'Build and import the Run Worker base VM image (azh-run-base) through a throwaway build VM (scripts live together in deploy/incus/images/; zero new host-side dependencies); re-points the azh-run-base alias at the new fingerprint'
     cmds:
       - ./deploy/incus/images/build-azh-run-base.sh
 
