@@ -59,17 +59,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             await command.ExecuteNonQueryAsync();
         }
 
-        // the Run Worker's Settings group fixture (ADR-0011): the committed group shape with
-        // the test's own paths; the secrets checks are explicitly off (no host-managed files)
-        var configRoot = Path.Combine(
-            Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N"));
+        // the Run Worker's Settings group fixture (ADR-0011): the committed group shape
+        // (the posture ProvisionMode is machine-plane env — not a file key), with the test's
+        // own paths; the secrets checks are explicitly off (no host-managed files)
+        var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"),
             JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["RunWorker"] = new Dictionary<string, string>
                 {
-                    ["ProvisionMode"] = "direct",
                     ["RunTimeoutSeconds"] = "14400",
                     ["StopGraceSeconds"] = "60",
                     ["ContainerUserId"] = "1000",
@@ -78,6 +77,21 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                     ["AgentNetwork"] = "pi-agent-net",
                     ["CallbackBaseUrl"] = "http://app-host:8080",
                     ["ImageTag"] = "latest",
+                },
+                ["Orchestrator"] = new Dictionary<string, object>
+                {
+                    ["MinCommandPermission"] = "write",
+                    ["WorkerProfile"] = "azh-worker",
+                    ["MaxRunRetries"] = 2,
+                    ["DefaultBranchFallback"] = "main",
+                    ["ProfileSecrets"] = new Dictionary<string, string[]>
+                    {
+                        ["azh-worker"] = ["github-write-pat.txt", "auth.json"],
+                        ["stub"] = [],
+                    },
+                    ["StatusLabels"] = new[] { "grilling", "writing-spec", "implementing", "verifying", "delivered" },
+                    ["AwaitingUserLabel"] = "awaiting-user",
+                    ["ProfileResumeSession"] = new Dictionary<string, bool> { ["azh-worker"] = true },
                 },
             }));
 

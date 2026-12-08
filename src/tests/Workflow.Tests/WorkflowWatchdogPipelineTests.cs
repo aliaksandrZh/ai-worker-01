@@ -9,8 +9,8 @@ using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
-using PiAgent.Persistence.Entities;
 using PiAgent.Platform.Config;
+using PiAgent.Persistence.Entities;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
@@ -71,15 +71,14 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
 
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
-        await File.WriteAllTextAsync(Path.Combine(configRoot, "system.json"), "{}");
-        // the Run Worker's Settings group fixture (ADR-0011): the committed group shape, with
-        // the grace at zero — the exited container below is failed on the first sweep
+        // the fixture settings file (ADR-0011): the Run Worker's group with the grace at
+        // zero — the exited container below is failed on the first sweep — and the
+        // Orchestrator group with a zero retry budget — a failed Run parks immediately
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"),
             JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["RunWorker"] = new Dictionary<string, string>
                 {
-                    ["ProvisionMode"] = "direct",
                     ["RunTimeoutSeconds"] = "1",   // the running container below is failed on the first sweep
                     ["StopGraceSeconds"] = "0",   // the exited container below is failed on the first sweep
                     ["ContainerUserId"] = "1000",
@@ -88,6 +87,21 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     ["AgentNetwork"] = "pi-agent-net",
                     ["CallbackBaseUrl"] = "http://app-host:8080",
                     ["ImageTag"] = "latest",
+                },
+                ["Orchestrator"] = new Dictionary<string, object>
+                {
+                    ["MinCommandPermission"] = "write",
+                    ["WorkerProfile"] = "azh-worker",
+                    ["MaxRunRetries"] = 0,
+                    ["DefaultBranchFallback"] = "main",
+                    ["ProfileSecrets"] = new Dictionary<string, string[]>
+                    {
+                        ["azh-worker"] = ["github-write-pat.txt", "auth.json"],
+                        ["stub"] = [],
+                    },
+                    ["StatusLabels"] = new[] { "grilling", "writing-spec", "implementing", "verifying", "delivered" },
+                    ["AwaitingUserLabel"] = "awaiting-user",
+                    ["ProfileResumeSession"] = new Dictionary<string, bool> { ["azh-worker"] = true },
                 },
             }));
 
@@ -99,7 +113,6 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["EventLog:MaxAttempts"] = "3",
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
-            ["Orchestrator:MaxRunRetries"] = "0",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
