@@ -23,7 +23,7 @@ moves into the repository registry in Postgres, **—** is dead or not a Setting
 | `REGISTRY_HOST_PORT` | compose publish + `IncusOptions.RegistryPort` | env | publish value and its mirror stay paired |
 | `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | compose publish | env | |
 | `GRAFANA_ADMIN_USER/PASSWORD` | grafana | env | |
-| `PI_AGENT_GITHUB_PAT_FILE`, `PI_AGENT_GITHUB_WRITE_PAT_FILE` | sync read PAT; the Publisher is wired to `PI_AGENT_GITHUB_PAT_FILE` (the write-PAT var is set in compose but read by no code — wiring bug) | env | secret file *paths* only |
+| `PI_AGENT_GITHUB_PAT_FILE`, `PI_AGENT_GITHUB_WRITE_PAT_FILE` | sync read PAT, Publisher write PAT | env | secret file *paths* only |
 | `RunWorker__ProvisionMode` | `RunWorkerEnvOptions.ProvisionMode` | env | machine posture (CI has no Incus); required — a missing value is a startup error |
 
 Compose `environment:` constants (not `.env` variables): `RunWorker__WorkspaceRoot`,

@@ -77,5 +77,5 @@ it.
 | Knob | Meaning |
 |---|---|
 | `Workers:Publisher:Enabled` | run the publisher on this instance |
-| `PI_AGENT_GITHUB_PAT_FILE` | the credential the Publisher actually reads (`PublisherServiceCollectionExtensions`) — as of now the sync-side read PAT path, which looks like a wiring bug: `PI_AGENT_GITHUB_WRITE_PAT_FILE` is set in compose but read by no code |
+| `PI_AGENT_GITHUB_WRITE_PAT_FILE` | the Publisher's write credential — the mounted read-only secret file path (`PI_AGENT_GITHUB_PAT_FILE` is the sync-side read credential) |
 | `VisibilityTimeout`, `MaxAttempts`, `Batch` | inherited from the EventLog contract |
