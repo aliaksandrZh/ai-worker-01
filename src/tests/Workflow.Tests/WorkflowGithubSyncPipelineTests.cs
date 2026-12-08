@@ -47,7 +47,17 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               "GithubSync": {
                 "PollIntervalSeconds": 1,
                 "BotLogin": "workflow-bot"
-              }
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              },
             }
             """);
         // the registered repository comes from the repository registry in Postgres (ADR-0011),
@@ -128,7 +138,17 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             {
               "GithubSync": {
                 "PollIntervalSeconds": 60
-              }
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              },
             }
             """);
 
@@ -160,7 +180,17 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               "GithubSync": {
                 "PollIntervalSeconds": 0,
                 "BotLogin": "workflow-bot"
-              }
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              },
             }
             """);
 
@@ -199,7 +229,17 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               "GithubSync": {
                 "PollIntervalSeconds": 1,
                 "BotLogin": "workflow-bot-2"
-              }
+              },
+              "Orchestrator": {
+                "MinCommandPermission": "write",
+                "WorkerProfile": "azh-worker",
+                "MaxRunRetries": 2,
+                "DefaultBranchFallback": "main",
+                "ProfileSecrets": { "azh-worker": ["github-write-pat.txt", "auth.json"], "stub": [] },
+                "StatusLabels": ["grilling", "writing-spec", "implementing", "verifying", "delivered"],
+                "AwaitingUserLabel": "awaiting-user",
+                "ProfileResumeSession": { "azh-worker": true }
+              },
             }
             """);
         _github.Comments[301] =
