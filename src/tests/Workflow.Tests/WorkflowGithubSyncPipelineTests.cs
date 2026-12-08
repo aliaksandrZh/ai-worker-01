@@ -95,6 +95,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
@@ -165,6 +167,9 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
         using var host = SyncHostBuilder(configRoot, settings).Build();
@@ -210,6 +215,9 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
         using var host = SyncHostBuilder(configRoot, settings).Build();
@@ -452,6 +460,10 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:GithubSync:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 

@@ -397,6 +397,16 @@ public static class TestRunWorkerSettings
         ContainerUserId = 1000,
         IdleSweepSeconds = 60,
         IdleVmStopMinutes = 10,
+        // the merged group: the provisioning plane lives in the same settings file —
+        // the committed bind targets and posture, the stub levers and the callback port
+        WorkspaceRoot = "/var/lib/pi-agent/runs",
+        WorkspaceHostRoot = "/var/lib/pi-agent/runs",
+        SecretsDir = "/etc/pi-agent/secrets",
+        SecretsHostDir = "/etc/pi-agent/secrets",
+        ProvisionMode = ProvisionMode.Incus,
+        StubBehavior = "succeed",
+        StubSpecApproval = false,
+        IncusCallbackPort = 8080,
     };
 
     /// <summary>The committed group with the test's overrides applied.</summary>
@@ -408,11 +418,19 @@ public static class TestRunWorkerSettings
         return options;
     }
 
-    /// <summary>The committed machine-plane record: the compose bind targets as defaults,
-    /// with the test's overrides applied (WorkspaceRoot/SecretsDir are env, not file).</summary>
-    public static RunWorkerEnvOptions Env(params Action<RunWorkerEnvOptions>[] overrides)
+    /// <summary>The pinned provisioning snapshot the compose wiring carries (the direct
+    /// posture, the direct-mode bind targets), with the test's overrides applied.</summary>
+    public static RunWorkerOptions Env(params Action<RunWorkerOptions>[] overrides)
     {
-        var options = new RunWorkerEnvOptions();
+        var options = new RunWorkerOptions
+        {
+            WorkspaceRoot = "/var/lib/pi-agent/runs",
+            SecretsDir = "/etc/pi-agent/secrets",
+            ProvisionMode = ProvisionMode.Direct,
+            StubBehavior = "succeed",
+            StubSpecApproval = false,
+            IncusCallbackPort = 8080,
+        };
         foreach (var apply in overrides)
             apply(options);
         return options;

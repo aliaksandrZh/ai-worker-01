@@ -21,7 +21,7 @@ public sealed class RunWorkerConsumer(
     IWorkflowVmManager vmManager,
     IOptionsMonitor<RunWorkerOptions> settings,
     IOptionsMonitor<BridgeOptions> bridgeSettings,
-    IOptions<RunWorkerEnvOptions> envOptions,
+    IOptions<RunWorkerOptions> pinnedOptions,
     IOptions<IncusOptions> incusOptions,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
@@ -97,8 +97,12 @@ public sealed class RunWorkerConsumer(
         // also never reads the Incus group: it validates on first read (ADR-0011) and a
         // direct-mode host carries no Incus env — the mode gate comes first.
         var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
-        var machinePlane = envOptions.Value;
-        if (machinePlane.ProvisionMode == ProvisionMode.Incus)
+        // the posture is PINNED at registration (ADR-0010) — the pinned snapshot, never the
+        // reload-aware monitor: a mid-run edit of the file must not move provisioning
+        var pinned = pinnedOptions.Value;
+        // the same pinned snapshot carries the provisioning plane's paths and the stub levers
+        var machinePlane = pinned;
+        if (pinned.ProvisionMode == ProvisionMode.Incus)
         {
             var incus = incusOptions.Value;
             if (incus.MaxActiveVms > 0)

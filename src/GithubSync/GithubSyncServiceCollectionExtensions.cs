@@ -41,7 +41,9 @@ public static class GithubSyncServiceCollectionExtensions
 
         services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
 
-        if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
+        // the gate is a registration-time decision (WorkersOptions, ADR-0011): read once
+        // here — a missing key fails naming Workers:GithubSync:Enabled
+        if (!configuration.ReadSettingsSection<WorkersOptions>(WorkersOptions.SectionName).GithubSync.Enabled)
             return services;
 
         // the GithubSync Settings group (ADR-0011): reload-aware, a missing or invalid key
@@ -53,7 +55,7 @@ public static class GithubSyncServiceCollectionExtensions
         {
             var github = sp.GetRequiredService<IOptionsMonitor<GitHubOptions>>().CurrentValue;
             var sync = sp.GetRequiredService<IOptionsMonitor<GithubSyncOptions>>().CurrentValue;
-            var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_PAT_FILE"], "PI_AGENT_GITHUB_PAT_FILE",
+            var pat = PatFile.Read(github.SyncPatFile, "GitHub:SyncPatFile",
                 "the sync polls with a fine-grained read-only PAT");
             return new RestGithubReadApi(GitHubHttp.Initialize(new HttpClient
             {

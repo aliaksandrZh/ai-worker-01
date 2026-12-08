@@ -67,6 +67,9 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:Orchestrator:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:GithubSync:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 

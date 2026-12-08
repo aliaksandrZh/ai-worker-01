@@ -124,12 +124,14 @@ public sealed class WorkflowVmManager(
     IVmDaemonProbe daemonProbe,
     RunRegistryStore registryStore,
     IOptions<IncusOptions> incusOptions,
-    IOptions<RunWorkerEnvOptions> envOptions,
+    IOptions<RunWorkerOptions> pinnedOptions,
     IOptionsMonitor<RunWorkerOptions> runOptions,
     ILogger<WorkflowVmManager> logger) : IWorkflowVmManager
 {
     private readonly IncusOptions _incus = incusOptions.Value;
-    private readonly RunWorkerEnvOptions _env = envOptions.Value;
+    // the provisioning plane's paths — the pinned registration snapshot, never the
+    // reload-aware monitor (ADR-0010: the posture and its bind sources must not move mid-run)
+    private readonly RunWorkerOptions _env = pinnedOptions.Value;
 
     public async Task EnsureRunningAsync(Guid workflowId, CancellationToken ct)
     {

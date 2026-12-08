@@ -88,7 +88,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "PageSize": 100
               },
               "GitHub": {
-                "HttpTimeoutSeconds": 30
+                "HttpTimeoutSeconds": 30,
+                "SyncPatFile": "/etc/pi-agent/secrets/github-sync-pat.txt",
+                "WritePatFile": "/etc/pi-agent/secrets/github-write-pat.txt"
               },
               "RunWorker": {
                 "RunTimeoutSeconds": 14400,
@@ -99,6 +101,14 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "AgentNetwork": "pi-agent-net",
                 "CallbackBaseUrl": "http://app-host:8080",
                 "ImageTag": "latest",
+                "WorkspaceRoot": "/var/lib/pi-agent/runs",
+                "WorkspaceHostRoot": "/var/lib/pi-agent/runs",
+                "SecretsDir": "/etc/pi-agent/secrets",
+                "SecretsHostDir": "/etc/pi-agent/secrets",
+                "ProvisionMode": "direct",
+                "StubBehavior": "succeed",
+                "StubSpecApproval": false,
+                "IncusCallbackPort": 8080,
                 "ContainerStartTimeoutSeconds": 30,
                 "ContainerStatusPollIntervalSeconds": 1,
                 "WatchdogPollIntervalSeconds": 30
@@ -135,6 +145,13 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
               // the Incus group is registered with the worker in both postures; direct mode
               // never reads it — the keys ride along so the fixture file mirrors the committed one
               "Incus": {
+                "Endpoint": "https://127.0.0.1:8443",
+                "CertificateFile": "/etc/pi-agent/secrets/incus-client.pem",
+                "Project": "azh",
+                "ServerFingerprint": "",
+                "BaseImageFingerprint": "",
+                "BridgeIp": "10.154.34.1",
+                "RegistryPort": 5000,
                 "VmCpu": 6,
                 "VmMemory": "6GiB",
                 "MaxActiveVms": 3,
@@ -165,7 +182,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",
+            ["Workers:GithubSync:Enabled"] = "false",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
+            ["RunWorker:WorkspaceHostRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,

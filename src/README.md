@@ -116,9 +116,9 @@ The shared runtime is assembled once as `agent-runtime-base` from `agents/_runti
 entry; OCI label `pi.version`). Each profile is a slim layer over it: `agent.json` + the
 baked prompt + the baked skills (+ the .NET SDK for the azh-worker); `mcp.json` is
 generated from the manifest at build. The stub agent (also on the base) drives the
-failure/human levers (`RunWorker__StubBehavior`: `succeed | no_completion | escalate |
-bad_payload | … | worker_loop`) and the worker_loop lever's spec-approval gate
-(`RunWorker__StubSpecApproval`).
+failure/human levers (`RunWorker:StubBehavior` in the settings file — `succeed |
+no_completion | escalate | bad_payload | … | worker_loop`) and the worker_loop lever's
+spec-approval gate (`RunWorker:StubSpecApproval`).
 
 ## A Run end-to-end
 

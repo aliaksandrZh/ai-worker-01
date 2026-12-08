@@ -90,6 +90,14 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                     ["ContainerStartTimeoutSeconds"] = "30",
                     ["ContainerStatusPollIntervalSeconds"] = "1",
                     ["WatchdogPollIntervalSeconds"] = "30",
+                    ["WorkspaceRoot"] = "/var/lib/pi-agent/runs",
+                    ["WorkspaceHostRoot"] = "",
+                    ["SecretsDir"] = "",
+                    ["SecretsHostDir"] = "",
+                    ["ProvisionMode"] = "Direct",
+                    ["StubBehavior"] = "succeed",
+                    ["StubSpecApproval"] = "false",
+                    ["IncusCallbackPort"] = "8080",
                 },
                 ["Bridge"] = new Dictionary<string, object>
                 {
@@ -175,6 +183,9 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["RunWorker:ProvisionMode"] = "direct",
             ["Workers:Orchestrator:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:GithubSync:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
@@ -191,8 +202,8 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
                 WorkflowTestServices.UseSharedEventLog(services, _fx);
                 services.AddPiPersistence(context.Configuration);
                 services.AddOrchestrator(context.Configuration);
-                services.AddOptions<RunWorkerEnvOptions>()
-                    .Bind(context.Configuration.GetSection(RunWorkerEnvOptions.SectionName));
+                services.AddOptions<RunWorkerOptions>()
+                    .Bind(context.Configuration.GetSection(RunWorkerOptions.SectionName));
                 services.AddSettingsGroup<RunWorkerOptions>(
                     context.Configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
                 WorkflowTestServices.UseSharedRunRegistry(services, _fx);

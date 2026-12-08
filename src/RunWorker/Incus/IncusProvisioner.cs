@@ -9,19 +9,21 @@ using PiAgent.Platform.Http;
 namespace PiAgent.RunWorker.Incus;
 
 /// <summary>
-/// The Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from the
-/// settings file, the machine-plane values (endpoint, certificate, fingerprints, project,
-/// bridge IP, registry port) from env via compose — no defaults: a missing or invalid key
-/// is an explicit error naming the key. Incus-mode consumers read the group at startup
-/// (the readiness gate, the VM manager), so validation fails host startup; direct mode
-/// never reads the group. (ADR-0010: the daemon is a dev-machine dependency; ticket #92:
-/// the transport is a restricted TLS client, project-scoped.)
+/// The Incus Settings group (ADR-0011, ticket #120): the provisioning knobs and the
+/// transport's values (endpoint, certificate, fingerprints, project, bridge IP, registry
+/// port) — all of them settings-file keys, the same group as every other setting (no
+/// separate machine plane; env keeps the override channel while compose still forwards
+/// it). No defaults: a missing or invalid key is an explicit error naming the key.
+/// Incus-mode consumers read the group at startup (the readiness gate, the VM manager),
+/// so validation fails host startup; direct mode never reads the group. (ADR-0010: the
+/// daemon is a dev-machine dependency; ticket #92: the transport is a restricted TLS
+/// client, project-scoped.)
 /// </summary>
 public sealed class IncusOptions
 {
     public const string SectionName = "Incus";
 
-    // --- machine plane (env via compose, ADR-0011) ---
+    // --- the transport's values (the secrets-side identities and the machine's addresses) ---
 
     /// <summary>The daemon's HTTPS listener (its `core.https_address`): the unix socket is
     /// retired from the incus mode's contract (ticket #92) — the restricted TLS client
@@ -59,7 +61,7 @@ public sealed class IncusOptions
     /// Required key; the initializer only satisfies nullability.</summary>
     public string BaseImageFingerprint { get; set; } = "";
 
-    // --- settings file (ADR-0011) ---
+    // --- the provisioning knobs (ADR-0011) ---
 
     /// <summary>The provisioned VM's CPU limit (`limits.cpu`, ticket #100): an unbounded VM
     /// (the default profile carries no `limits.*`) froze under a heavy build inside it —

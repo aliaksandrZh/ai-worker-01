@@ -30,13 +30,15 @@ public static class PublisherServiceCollectionExtensions
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresPublishMarkerStore>()));
         services.AddSingleton<IPublishMarkerStore>(sp => sp.GetRequiredService<PostgresPublishMarkerStore>());
 
-        if (configuration.GetValue<bool?>($"Workers:Publisher:Enabled") is not true)
+        // the gate is a registration-time decision (WorkersOptions, ADR-0011): read once
+        // here — a missing key fails naming Workers:Publisher:Enabled
+        if (!configuration.ReadSettingsSection<WorkersOptions>(WorkersOptions.SectionName).Publisher.Enabled)
             return services;
 
         services.AddSingleton<IGithubWriteApi>(sp =>
         {
             var github = sp.GetRequiredService<IOptionsMonitor<GitHubOptions>>().CurrentValue;
-            var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_WRITE_PAT_FILE"], "PI_AGENT_GITHUB_WRITE_PAT_FILE",
+            var pat = PatFile.Read(github.WritePatFile, "GitHub:WritePatFile",
                 "the Publisher publishes with a repo-scoped contents+write PAT");
             return new RestGithubWriteApi(GitHubHttp.Initialize(new HttpClient
             {

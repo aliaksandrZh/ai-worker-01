@@ -16,9 +16,23 @@
     "PageSize": 100
   },
   // the GitHub HTTP client's shared timeout — both GitHub clients (the sync's read
-  // client and the Publisher's write client) ride it.
+  // client and the Publisher's write client) ride it — and the secret-file PATHS (ADR-0001:
+  // the values stay in the host-managed files; only the paths are configuration). The
+  // container paths pair with the compose secrets bind; a host-run app host overrides
+  // them with repo-relative paths through the env.
   "GitHub": {
-    "HttpTimeoutSeconds": 30
+    "HttpTimeoutSeconds": 30,
+    "SyncPatFile": "/etc/pi-agent/secrets/github-sync-pat.txt",
+    "WritePatFile": "/etc/pi-agent/secrets/github-write-pat.txt"
+  },
+  // the worker gates (docs/eventlog.md invariant 7): which consumers this instance
+  // registers. Read once at registration (the registration decision is the gate's whole
+  // job); a flip applies at the next host start.
+  "Workers": {
+    "Orchestrator": { "Enabled": true },
+    "Publisher": { "Enabled": true },
+    "GithubSync": { "Enabled": true },
+    "RunWorker": { "Enabled": true }
   },
   "Orchestrator": {
     // MinCommandPermission — the minimum GitHub permission a command author must have.
@@ -54,6 +68,27 @@
     }
   },
   "Incus": {
+    // the daemon's HTTPS listener and the transport's identity (ADR-0010, ticket #92): the
+    // restricted TLS client speaks HTTPS only. The endpoint's host is the address the
+    // CONTAINERIZED app host reaches (the daemon listens on :8443 on all interfaces; the
+    // client certificate is the trust anchor). ServerFingerprint empty = accept the
+    // daemon's (self-signed) certificate as-is. BaseImageFingerprint empty = incus mode is
+    // not usable — the readiness gate fails closed; Bootstrap re-syncs the real fingerprint
+    // into this key after every base-image rebuild.
+    "Endpoint": "https://10.154.34.1:8443",
+    "CertificateFile": "/etc/pi-agent/secrets/incus-client.pem",
+    "Project": "azh",
+    "ServerFingerprint": "",
+    "BaseImageFingerprint": "",
+    // the host-side IPv4 of the managed bridge (the INCUS_BRIDGE_IP compose publishes
+    // shape): the NAT-proxy listen address, the daemon endpoint's host and the callback
+    // base's host — read from configuration, not from the daemon (a restricted certificate
+    // sees a redacted network config, observed on Incus 6.0.7).
+    "BridgeIp": "10.154.34.1",
+    // the local Docker registry's port (ticket #85): `build-agents` pushes profile images
+    // to 127.0.0.1:<this>, and every VM's daemon.json mirror points at the same port on
+    // the bridge — one value, the compose publish and the .NET mirror stay paired.
+    "RegistryPort": 5000,
     "VmCpu": 6,
     "VmMemory": "6GiB",
     "MaxActiveVms": 3,
@@ -95,12 +130,12 @@
     "DaemonPollIntervalSeconds": 1
   },
   // the Run Worker's global group (docs/run-worker.md): the watchdog's budget, the agent
-  // network, the direct-mode callback base and the agent image tag. The provisioning
-  // posture (ADR-0010) is machine-plane env — it depends on what the machine has (CI has
-  // no Incus) — and is read once at startup and pinned; a mid-run flip must not move
-  // provisioning between the host daemon and the VM. The machine-plane knobs (the bind
-  // targets, the host bind sources, the CI stub levers, the Incus callback port) stay in
-  // deploy/.env.
+  // network, the direct-mode callback base and the agent image tag — plus the provisioning
+  // plane's paths, posture and the stub's scenario levers, the same settings as every
+  // other key (no separate machine plane). The posture is read once at registration and
+  // pinned (ADR-0010: a mid-run flip must not move provisioning between the host daemon
+  // and the VM); the paths pair with the compose bind targets, and a host-run app host
+  // overrides them through the env.
   "RunWorker": {
     "RunTimeoutSeconds": 14400,
     "StopGraceSeconds": 60,
@@ -110,6 +145,29 @@
     "AgentNetwork": "pi-agent-net",
     "CallbackBaseUrl": "http://app-host:8080",
     "ImageTag": "latest",
+    // the worker's own view of the per-Run tree and the host-managed secret files —
+    // the compose bind targets the agent containers' mounts use. The *HostRoot keys are
+    // the ABSOLUTE HOST paths the host docker daemon resolves the binds from: the same
+    // directories when the app host runs on the host, the host-side path of the compose
+    // binds when it runs in a container. Empty = the non-Host value (workspace) / secret
+    // mounts are not configured (secrets — a Run carrying secret names then fails
+    // closed at provisioning).
+    "WorkspaceRoot": "/var/lib/pi-agent/runs",
+    "WorkspaceHostRoot": "/var/lib/pi-agent/runs",
+    "SecretsDir": "/etc/pi-agent/secrets",
+    "SecretsHostDir": "/etc/pi-agent/secrets",
+    // the provisioning posture (ADR-0010): direct (the host Docker daemon) or incus (one
+    // VM per Workflow). Compose still forwards the machine's choice as an override.
+    "ProvisionMode": "incus",
+    // the stub's scenario levers (only the stub reads them): the behavior and the
+    // worker_loop lever's spec-approval gate (simulating the azh-worker profile setting
+    // `require_spec_approval`). Stack-level acceptance drivers — compose forwards the
+    // machine's lever settings as overrides.
+    "StubBehavior": "succeed",
+    "StubSpecApproval": false,
+    // the port the app host's HTTP surface is published on the Incus bridge (incus mode,
+    // deploy/compose.incus.yaml): the per-VM callback base is `http://<bridge-gateway>:<this>`.
+    "IncusCallbackPort": 8080,
     // how long a newly started agent container may take to become running, and the
     //   interval the provisioner polls its state while waiting.
     "ContainerStartTimeoutSeconds": 30,

@@ -53,11 +53,41 @@ public sealed class RunWorkerRegistrationTests
 
     private static ServiceProvider Host(params (string Key, string? Value)[] settings)
     {
-        // the posture is machine-plane env (ADR-0011): direct unless a test overrides it —
-        // the same default the app host's compose wiring carries
+        // the posture: direct unless a test overrides it — the same default the app host's
+        // compose wiring carries while it still forwards the machine keys
         var allSettings = settings.Any(s => s.Key == "RunWorker:ProvisionMode")
             ? []
             : new List<KeyValuePair<string, string?>> { new("RunWorker:ProvisionMode", "direct") };
+        // the worker gates are settings now (WorkersOptions): the read demands the whole
+        // group — the tests default every gate off unless they override it
+        allSettings.AddRange(new List<KeyValuePair<string, string?>> {
+            new("Workers:Orchestrator:Enabled", "false"),
+            new("Workers:Publisher:Enabled", "false"),
+            new("Workers:GithubSync:Enabled", "false"),
+            new("Workers:RunWorker:Enabled", "false"),
+        });
+        // the Run Worker group as the committed settings.json carries it (a test may
+        // override any of these by passing the same key; ProvisionMode is handled above)
+        allSettings.AddRange(new List<KeyValuePair<string, string?>> {
+            new("RunWorker:AgentNetwork", "pi-agent-net"),
+            new("RunWorker:CallbackBaseUrl", "http://app-host:8080"),
+            new("RunWorker:ImageTag", "latest"),
+            new("RunWorker:RunTimeoutSeconds", "14400"),
+            new("RunWorker:StopGraceSeconds", "60"),
+            new("RunWorker:ContainerUserId", "1000"),
+            new("RunWorker:IdleSweepSeconds", "60"),
+            new("RunWorker:IdleVmStopMinutes", "10"),
+            new("RunWorker:WorkspaceRoot", "/var/lib/pi-agent/runs"),
+            new("RunWorker:WorkspaceHostRoot", "/var/lib/pi-agent/runs"),
+            new("RunWorker:SecretsDir", "/etc/pi-agent/secrets"),
+            new("RunWorker:SecretsHostDir", "/etc/pi-agent/secrets"),
+            new("RunWorker:StubBehavior", "succeed"),
+            new("RunWorker:StubSpecApproval", "false"),
+            new("RunWorker:IncusCallbackPort", "8080"),
+            new("RunWorker:ContainerStartTimeoutSeconds", "30"),
+            new("RunWorker:ContainerStatusPollIntervalSeconds", "1"),
+            new("RunWorker:WatchdogPollIntervalSeconds", "30"),
+        });
         allSettings.AddRange(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)));
         // the Docker Settings group as the committed settings.json carries it (a test may
         // override any of these by passing the same key)
@@ -80,7 +110,7 @@ public sealed class RunWorkerRegistrationTests
     {
         using var host = Host();
 
-        var options = host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value;
+        var options = host.GetRequiredService<IOptions<RunWorkerOptions>>().Value;
         Assert.Equal(ProvisionMode.Direct, options.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.DoesNotContain("incus", checks);
@@ -92,7 +122,7 @@ public sealed class RunWorkerRegistrationTests
     {
         using var host = Host(("RunWorker:ProvisionMode", "incus"));
 
-        Assert.Equal(ProvisionMode.Incus, host.GetRequiredService<IOptions<RunWorkerEnvOptions>>().Value.ProvisionMode);
+        Assert.Equal(ProvisionMode.Incus, host.GetRequiredService<IOptions<RunWorkerOptions>>().Value.ProvisionMode);
         var checks = await ReadinessNames(host);
         Assert.Contains("incus", checks);
         Assert.Contains("docker", checks);

@@ -15,8 +15,16 @@ using PiAgent.Platform.Logging;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddPiJsonLogging("app-host");
-// the settings file (ADR-0011) joins the config plane before any Settings group binds it
-builder.Configuration.AddSettingsFile(builder.Configuration["PI_AGENT_CONFIG_DIR"]);
+// Config source order (ADR-0011): the settings file first, the environment variables
+// after it — the committed settings.json is the single home of every setting, and the
+// env (deploy/.env through compose; dev/env/shared.env for a host-run app host) remains
+// the override channel for machine-specific values. The file's location comes straight
+// from the process environment: the config stack does not exist yet at this point.
+builder.Configuration.Sources.Clear();
+builder.Configuration.AddSettingsFile(Environment.GetEnvironmentVariable("PI_AGENT_CONFIG_DIR"));
+builder.Configuration.AddEnvironmentVariables();
+if (args.Length > 0)
+    builder.Configuration.AddCommandLine(args);
 builder.Services.AddEventLog(builder.Configuration);
 builder.Services.AddPiPersistence(builder.Configuration); // the shared EF model (registry reads + migrations)
 builder.Services.AddOrchestrator(builder.Configuration);

@@ -246,14 +246,19 @@ container up → callbacks through the bridge publication → terminal event):
    create in the `default` project is refused (403) — the daemon enforces the confinement,
    and the transport never even addresses another project (every request carries
    `?project=azh`; the `X-Incus-project` header is not honored on Incus 6.0.7).
-3. `deploy/.env`: `RunWorker__ProvisionMode=incus`, `Incus__BaseImageFingerprint`, and
-   `INCUS_BRIDGE_IP` (the managed bridge's host-side IPv4 — `incus network get incusbr0`).
+3. The machine values are settings-file keys (the ADR-0011 amendment — no separate
+   machine plane): `RunWorker:ProvisionMode=incus` and `Incus:BaseImageFingerprint` live
+   in `deploy/config/settings.json` — Bootstrap re-syncs the fingerprint into the file
+   after every base-image rebuild — and `INCUS_BRIDGE_IP` stays in `deploy/.env` (it
+   shapes the port publishes) while compose still forwards it as the
+   `Incus:BridgeIp` override.
    The bridge IP is configuration because a restricted certificate sees a **redacted**
    network config (an empty config map — observed on Incus 6.0.7), so the manager cannot
    read it from the daemon anymore. For the containerized app host, also set
-   `Incus__Endpoint` (its loopback is not the host; the daemon listens on `:8443` on all
-   interfaces and the restricted client certificate is what guards it). A host-run app
-   host (`task dev-app`) keeps the `https://127.0.0.1:8443` default.
+   `Incus:Endpoint` in the file (its loopback is not the host; the daemon listens on
+   `:8443` on all interfaces and the restricted client certificate is what guards it;
+   compose.incus.yaml keeps the env override). A host-run app host (`task dev-app`)
+   keeps the `https://127.0.0.1:8443` default.
 
    _One variable per knob (ticket #108): app configuration knobs use the .NET config key
    as the variable name (`Section__Name` — compose interpolates it verbatim into the
@@ -310,10 +315,10 @@ The share remains correct for everything that does not mmap (clone plumbing, edi
 | `Workers:RunWorker:Enabled` | run the worker on this instance (standard consumer gating) |
 | `RunWorker:RunTimeoutSeconds` | watchdog ceiling per Run |
 | `RunWorker:StopGraceSeconds` | how long a stop waits before the container is killed |
-| `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (default — the host Docker daemon; CI and stub runs) or `incus` (one VM per Workflow, opt-in per dev machine); incus mode adds the Incus readiness gate to `/readyz` |
-| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). Machine plane — env: compose.incus.yaml wires `https://127.0.0.1:8443` (correct for a host-run app host, `task dev-app`); the containerized app host overrides it (`Incus__Endpoint` in `deploy/.env`) because its loopback is not the host |
+| `RunWorker:ProvisionMode` | provisioning posture ([ADR-0010](adr/0010-incus-vm-isolated-provisioning.md)): `direct` (the host Docker daemon) or `incus` (one VM per Workflow, opt-in per dev machine) — a settings-file key, read once at registration and pinned; incus mode adds the Incus readiness gate to `/readyz` |
+| `Incus:Endpoint` | the Incus daemon's HTTPS listener (ticket #92: the transport is a restricted TLS client; the unix socket is retired from the incus mode's contract). A settings-file key; the committed file carries the containerized host's address (`https://10.154.34.1:8443` — its loopback is not the host), and a host-run app host (`task dev-app`) keeps the env override at `https://127.0.0.1:8443` (compose.incus.yaml) |
 | `Incus:CertificateFile` | the client certificate's PEM bundle (CERTIFICATE + PRIVATE KEY), a host-managed secret file delivered through the secrets mount (`deploy/incus/projects/setup-azh-project.sh` generates it and adds it to the trust store restricted to the project); unset → never ready |
-| `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). Machine plane — env: compose.incus.yaml wires `azh` (`Incus__Project`) |
+| `Incus:Project` | the Incus project every Run Worker provisioned VM lives in (the trust-store certificate is restricted to it; the transport scopes every request to it). A settings-file key (`azh`); compose.incus.yaml keeps the env override |
 | `Incus:BridgeIp` | the managed bridge's host-side IPv4 (compose wires `INCUS_BRIDGE_IP`); read from configuration, not the daemon — a restricted certificate sees a redacted network config. Unset → incus mode fails closed at provisioning |
 | `Incus:ServerFingerprint` | optional SHA-256 pin of the daemon's self-signed server certificate; empty = accept as-is (host-loopback endpoint; the trust anchor is the client certificate) |
 | `Incus:BaseImageFingerprint` | the version-pinned base VM image (Ubuntu with Docker preinstalled, built manually for now) the readiness check requires in incus mode; unset → never ready |

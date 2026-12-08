@@ -14,10 +14,13 @@
 #   2. Transport repair — when the `azh` project or the client certificate is missing,
 #      the idempotent deploy/incus/projects/setup-azh-project.sh is invoked (it fails
 #      closed on trust drift and names both remedies).
-#   3. Drift convergence — Incus is the source of truth: the base image fingerprint
-#      (`Incus__BaseImageFingerprint`, readiness checks the fingerprint, never the alias)
-#      and the bridge IP (`INCUS_BRIDGE_IP`) are rewritten in deploy/.env when they
-#      diverge, each fix printed. Everything else is only reported. A note on
+#   3. Drift convergence — Incus is the source of truth: the base image fingerprint is
+#      rewritten into deploy/config/settings.json (Incus:BaseImageFingerprint — the
+#      readiness gate checks the fingerprint, never the alias; the legacy .env line, if
+#      one survived from the pre-settings layout, is removed — an env override would
+#      fight the file's drift repair) and the bridge IP (`INCUS_BRIDGE_IP`) is rewritten
+#      in deploy/.env when they diverge, each fix printed. Everything else is only
+#      reported. A note on
 #      POSTGRES_PASSWORD: a real password must be set BEFORE the first postgres volume
 #      initialization — compose applies it at volume init only, so `change-me` on an
 #      already-initialized volume is harmless and is NOT treated as a missing value.
@@ -210,10 +213,22 @@ def boolean($p):   # a JSON boolean (Bridge:StubStayAlive)
 def stringish($p):   # a JSON string, possibly empty (Bridge:CcCompletionGuard — empty = off)
   if type == "string" then [] else e($p; "must be a string (empty = off)") end;
 
+def gates($p):   # Workers:<Name>:Enabled — the per-worker gate object
+  if type != "object" then e($p; "must be a gate object")
+  elif has("Enabled") | not then e($p + ":Enabled"; "is missing from the settings file")
+  elif (.Enabled | type) != "boolean" then e($p + ":Enabled"; "must be a boolean")
+  else [] end;
+
+def mode($p):   # RunWorker:ProvisionMode — the provisioning posture (ADR-0010)
+  if (type == "string") and ((["direct", "incus"] | index(.)) != null)
+  then [] else e($p; "must be direct or incus") end;
+
 def valid($spec; $p):
   if $spec[0] == "posint" then posint($p)
   elif $spec[0] == "nonnegint" then nonnegint($p)
   elif $spec[0] == "nonempty" then nonempty($spec[1]; $p)
+  elif $spec[0] == "gates" then gates($p)
+  elif $spec[0] == "mode" then mode($p)
   elif $spec[0] == "perm" then perm($p)
   elif $spec[0] == "names" then names($p)
   elif $spec[0] == "labels" then labels($p)
@@ -247,7 +262,14 @@ def group($name; $spec):
     BotLogin: ["nonempty", "login"],
     PageSize: ["posint"] }),
   group("GitHub"; {
-    HttpTimeoutSeconds: ["posint"] }),
+    HttpTimeoutSeconds: ["posint"],
+    SyncPatFile: ["nonempty", "secret file path"],
+    WritePatFile: ["nonempty", "secret file path"] }),
+  group("Workers"; {
+    Orchestrator: ["gates"],
+    Publisher: ["gates"],
+    GithubSync: ["gates"],
+    RunWorker: ["gates"] }),
   group("Orchestrator"; {
     MinCommandPermission: ["perm"],
     WorkerProfile: ["nonempty", "profile name"],
@@ -258,6 +280,13 @@ def group($name; $spec):
     AwaitingUserLabel: ["nonempty", "label"],
     ProfileResumeSession: ["resumemap"] }),
   group("Incus"; {
+    Endpoint: ["nonempty", "daemon endpoint"],
+    CertificateFile: ["stringish"],
+    Project: ["nonempty", "project name"],
+    ServerFingerprint: ["stringish"],
+    BaseImageFingerprint: ["stringish"],
+    BridgeIp: ["stringish"],
+    RegistryPort: ["posint"],
     VmCpu: ["posint"],
     VmMemory: ["nonempty", "memory limit"],
     MaxActiveVms: ["nonnegint"],
@@ -327,6 +356,14 @@ def group($name; $spec):
     AgentNetwork: ["nonempty", "network name"],
     CallbackBaseUrl: ["nonempty", "base URL"],
     ImageTag: ["nonempty", "tag"],
+    WorkspaceRoot: ["nonempty", "run-tree root"],
+    WorkspaceHostRoot: ["stringish"],
+    SecretsDir: ["stringish"],
+    SecretsHostDir: ["stringish"],
+    ProvisionMode: ["mode"],
+    StubBehavior: ["nonempty", "stub lever"],
+    StubSpecApproval: ["boolean"],
+    IncusCallbackPort: ["posint"],
     ContainerStartTimeoutSeconds: ["posint"],
     ContainerStatusPollIntervalSeconds: ["posint"],
     WatchdogPollIntervalSeconds: ["posint"] }) ]
@@ -372,7 +409,7 @@ if [ -f "$ENV_FILE" ]; then
   # the values Bootstrap cannot repair: presence + non-placeholder
   # (fingerprint and bridge IP are repaired later, so they are not checked here)
   for key in POSTGRES_DB POSTGRES_USER POSTGRES_HOST_PORT STORAGE_ROOT STORAGE_HOST_ROOT \
-             SECRETS_DIR SECRETS_HOST_DIR RunWorker__ProvisionMode Incus__Endpoint \
+             SECRETS_DIR SECRETS_HOST_DIR \
              REGISTRY_HOST_PORT LOKI_HOST_PORT GRAFANA_HOST_PORT GRAFANA_ADMIN_USER \
              GRAFANA_ADMIN_PASSWORD; do
     if missing_value "$(env_value "$key")"; then
@@ -466,11 +503,17 @@ BRIDGE_NETWORK="$(setting_str BridgeNetwork)"
 require_setting "Incus:BridgeNetwork" "$BRIDGE_NETWORK"
 bridge_ip="$(incus network get "$BRIDGE_NETWORK" ipv4.address | cut -d/ -f1)"
 
-if [ "$(env_value Incus__BaseImageFingerprint)" != "$base_fp" ]; then
-  upsert_env Incus__BaseImageFingerprint "$base_fp"
-  echo "» drift fixed: Incus__BaseImageFingerprint → $base_fp"
+if [ -n "$(env_value Incus__BaseImageFingerprint)" ]; then
+  # the fingerprint moved into the settings file (Incus:BaseImageFingerprint): drop the
+  # legacy .env line — an env override would forever shadow the file's drift repair
+  sed -i '/^Incus__BaseImageFingerprint=/d' "$ENV_FILE"
+  echo "» legacy Incus__BaseImageFingerprint removed from $ENV_FILE (the key lives in $SETTINGS_CONFIG now)"
+fi
+if [ "$(setting_str BaseImageFingerprint)" != "$base_fp" ]; then
+  sed -i "s|^\(    \"BaseImageFingerprint\": \"\).*\"|\1${base_fp}\"|" "$SETTINGS_CONFIG"
+  echo "» drift fixed: Incus:BaseImageFingerprint → $base_fp"
 else
-  echo "» Incus__BaseImageFingerprint is in sync ($base_fp)"
+  echo "» Incus:BaseImageFingerprint is in sync ($base_fp)"
 fi
 
 if [ "$(env_value INCUS_BRIDGE_IP)" != "$bridge_ip" ]; then
