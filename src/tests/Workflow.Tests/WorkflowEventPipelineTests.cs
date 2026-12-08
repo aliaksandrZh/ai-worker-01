@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events;
@@ -24,6 +26,8 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
 {
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
     private readonly PostgresFixture _fx;
+    private readonly string _configRoot = Path.Combine(
+        Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N"));
     private IHost? _host;
 
     public WorkflowEventPipelineTests(PostgresFixture fx)
@@ -35,22 +39,31 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
     {
         await _fx.ResetAsync();
 
+        // the EventLog delivery tuning comes from the settings file (ADR-0011) — the
+        // pipeline observes the cadence/attempts behavior from this fixture file
+        Directory.CreateDirectory(_configRoot);
+        await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
+            {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              }
+            }
+            """);
+
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
-            ["PI_AGENT_CONFIG_DIR"] = Path.Combine(
-                Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N")),
+            ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(_configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
@@ -65,12 +78,15 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_host is null)
-            return;
+        if (_host is not null)
+        {
+            await _host.StopAsync();
+            _host.Dispose();
+            _host = null;
+        }
 
-        await _host.StopAsync();
-        _host.Dispose();
-        _host = null;
+        if (Directory.Exists(_configRoot))
+            Directory.Delete(_configRoot, recursive: true);
     }
 
     [Fact]
@@ -147,7 +163,7 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IEventQueue>(_fx.Log);
-                services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new EventLogOptions
+                services.AddSingleton<IOptionsMonitor<EventLogOptions>>(new FixedOptionsMonitor(new EventLogOptions
                 {
                     PollIntervalSeconds = 1,
                     VisibilityTimeoutSeconds = 30,
@@ -449,6 +465,13 @@ public sealed class WorkflowEventPipelineTests : IAsyncLifetime
         AuthorPermission = "write",
         Text = "/start",
     };
+
+    private sealed class FixedOptionsMonitor(EventLogOptions options) : IOptionsMonitor<EventLogOptions>
+    {
+        public EventLogOptions CurrentValue => options;
+        public EventLogOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<EventLogOptions, string?> listener) => null;
+    }
 
     private static async Task<T> EventuallyAsync<T>(
         Func<Task<T>> read,

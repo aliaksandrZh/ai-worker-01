@@ -1,10 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Npgsql;
 using PiAgent.Events;
-using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
 using PiAgent.Persistence;
 using Testcontainers.PostgreSql;
@@ -35,9 +33,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         await _container.StartAsync();
         ConnectionString = _container.GetConnectionString();
         DataSource = NpgsqlDataSource.Create(ConnectionString);
-        Log = new EventQueueStore(
-            Options.Create(new EventLogOptions { ConnectionString = _container.GetConnectionString() }),
-            NullLogger<EventQueueStore>.Instance);
+        Log = new EventQueueStore(ConnectionString, NullLogger<EventQueueStore>.Instance);
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(ConnectionString)
             .Options;

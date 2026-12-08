@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using PiAgent.Events.Postgres;
+using PiAgent.Platform.Config;
 
 namespace PiAgent.Events.Delivery;
 
@@ -9,18 +11,19 @@ public static class EventLogServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the Postgres event log (producer side + delivery side). Configuration:
-    /// ConnectionStrings:DefaultDb + the EventLog section (docs/eventlog.md knobs).
+    /// ConnectionStrings:DefaultDb + the EventLog Settings group — the settings file
+    /// (ADR-0011, docs/eventlog.md knobs).
     /// </summary>
     public static IServiceCollection AddEventLog(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<EventLogOptions>()
-            .Bind(configuration.GetSection(EventLogOptions.SectionName))
-            .PostConfigure(o =>
-            {
-                o.ConnectionString = configuration.GetConnectionString("DefaultDb")
-                    ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
-            });
-        services.AddSingleton<EventQueueStore>();
+        // the EventLog Settings group (ADR-0011): reload-aware, a missing or invalid key
+        // fails host startup naming the key (the consumer runners read it at startup)
+        services.AddSettingsGroup<EventLogOptions>(
+            configuration, EventLogOptions.SectionName, EventLogOptions.Validate);
+        services.AddSingleton(sp => new EventQueueStore(
+            configuration.GetConnectionString("DefaultDb")
+            ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured"),
+            sp.GetRequiredService<ILogger<EventQueueStore>>()));
         services.AddSingleton<IEventLog>(sp =>
         {
             var store = sp.GetRequiredService<EventQueueStore>();

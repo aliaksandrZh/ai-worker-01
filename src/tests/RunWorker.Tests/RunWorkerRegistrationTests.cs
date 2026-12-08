@@ -2,7 +2,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using PiAgent.Events.Delivery;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker;
@@ -25,7 +24,6 @@ public sealed class RunWorkerRegistrationTests
             .Build();
         var services = new ServiceCollection()
             .AddLogging(); // the provisioning clients log; the app host adds logging itself
-        services.AddOptions<EventLogOptions>().Bind(configuration.GetSection(EventLogOptions.SectionName)); // AddEventLog is the app host's
         return services.AddRunWorker(configuration).BuildServiceProvider();
     }
 
@@ -77,7 +75,7 @@ public sealed class RunWorkerRegistrationTests
         // the real manager resolves the durable registry, so the host must carry a db string
         using var host = Host(
             ("RunWorker:ProvisionMode", "incus"),
-            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+            ("ConnectionStrings:DefaultDb", "Host=localhost;Database=unused;Username=u;Password=p"));
 
         var manager = host.GetRequiredService<IWorkflowVmManager>();
         Assert.IsType<WorkflowVmManager>(manager);
@@ -94,7 +92,7 @@ public sealed class RunWorkerRegistrationTests
 
         using var incus = Host(
             ("RunWorker:ProvisionMode", "incus"),
-            ("EventLog:ConnectionString", "Host=localhost;Database=unused;Username=u;Password=p"));
+            ("ConnectionStrings:DefaultDb", "Host=localhost;Database=unused;Username=u;Password=p"));
         Assert.IsType<IncusContainerProvisionerSource>(incus.GetRequiredService<IContainerProvisionerSource>());
     }
 

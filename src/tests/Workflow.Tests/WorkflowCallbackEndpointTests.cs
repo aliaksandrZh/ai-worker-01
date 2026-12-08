@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Configuration;
+using PiAgent.Platform.Config;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events;
@@ -30,6 +31,7 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
     private static readonly Guid WorkflowId = new("00000000-0000-0000-0000-000000000002");
 
     private readonly PostgresFixture _fx;
+    private string? _configRoot;
     private WebApplication? _app;
     private HttpClient? _client;
 
@@ -80,16 +82,29 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
             await insert.ExecuteNonQueryAsync();
         }
 
+        // the EventLog delivery tuning comes from the settings file (ADR-0011)
+        var configRoot = Path.Combine(
+            Path.GetTempPath(), "pi-agent-workflow-callback-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(configRoot);
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
+            {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              }
+            }
+            """);
+        _configRoot = configRoot;
+
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
+        builder.Configuration.AddSettingsFile(configRoot);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
         });
         builder.Services.AddEventLog(builder.Configuration);
         WorkflowTestServices.UseSharedEventLog(builder.Services, _fx);
@@ -112,12 +127,15 @@ public sealed class WorkflowCallbackEndpointTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         _client?.Dispose();
-        if (_app is null)
-            return;
+        if (_app is not null)
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+            _app = null;
+        }
 
-        await _app.StopAsync();
-        await _app.DisposeAsync();
-        _app = null;
+        if (_configRoot is not null && Directory.Exists(_configRoot))
+            Directory.Delete(_configRoot, recursive: true);
     }
 
     [Fact]

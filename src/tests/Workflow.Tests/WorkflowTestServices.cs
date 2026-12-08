@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
-using PiAgent.Events.Delivery;
 using PiAgent.Events.Postgres;
 using PiAgent.RunWorker;
 using PiAgent.Tests.Postgres;
@@ -28,10 +26,7 @@ internal static class WorkflowTestServices
     {
         services.RemoveAll<RunRegistryStore>();
         var store = RunRegistries.GetOrAdd(fixture.ConnectionString, connectionString =>
-            new RunRegistryStore(Options.Create(new EventLogOptions
-            {
-                ConnectionString = connectionString,
-            })));
+            new RunRegistryStore(connectionString));
         services.AddSingleton(store);
     }
 }

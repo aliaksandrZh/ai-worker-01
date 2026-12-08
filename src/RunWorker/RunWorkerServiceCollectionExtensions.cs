@@ -61,7 +61,9 @@ public static class RunWorkerServiceCollectionExtensions
                 new DirectContainerProvisionerSource(sp.GetRequiredService<IContainerProvisioner>()));
         }
         // the durable run registry; requires AddEventLog on the host (shares its connection)
-        services.AddSingleton<RunRegistryStore>();
+        services.AddSingleton(sp => new RunRegistryStore(
+            configuration.GetConnectionString("DefaultDb")
+            ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")));
 
         if (configuration.GetValue<bool?>($"Workers:RunWorker:Enabled") is not true)
             return services;

@@ -12,4 +12,9 @@
     <PackageReference Include="Npgsql" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the EventLog Settings group (ADR-0011): the shared settings-file machinery -->
+    <ProjectReference Include="..\Platform\PiAgent.Platform.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Options;
-using PiAgent.Events.Delivery;
 using PiAgent.RunWorker;
 using PiAgent.Tests.Postgres;
 
@@ -12,7 +10,7 @@ namespace PiAgent.RunWorker.Tests;
 internal static class RunContainerSchema
 {
     public static RunRegistryStore Store(PostgresFixture fx) =>
-        new(Options.Create(new EventLogOptions { ConnectionString = fx.ConnectionString }));
+        new(fx.ConnectionString);
 
     /// <summary>Clean slate between tests: event rows, registry rows, and orchestration parents.</summary>
     public static async Task ResetAsync(PostgresFixture fx, CancellationToken ct = default)

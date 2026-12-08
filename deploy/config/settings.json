@@ -2,6 +2,12 @@
 // repo, every value explicit, reloaded on change (no restart needed). A missing or invalid key
 // fails host startup naming the key; there are no defaults in code.
 {
+  "EventLog": {
+    "PollIntervalSeconds": 2,
+    "VisibilityTimeoutSeconds": 300,
+    "MaxAttempts": 5,
+    "Batch": 10
+  },
   "GithubSync": {
     "PollIntervalSeconds": 60,
     "BotLogin": "jsxhuz"

@@ -44,6 +44,12 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Directory.CreateDirectory(_configRoot);
         await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
                 "BotLogin": "workflow-bot"
@@ -76,10 +82,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:GithubSync:Enabled"] = "true",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
@@ -126,6 +128,12 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "GithubSync": {
                 "PollIntervalSeconds": 60
               }
@@ -135,10 +143,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:GithubSync:Enabled"] = "true",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
@@ -157,6 +161,12 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "GithubSync": {
                 "PollIntervalSeconds": 0,
                 "BotLogin": "workflow-bot"
@@ -167,10 +177,6 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
-            ["EventLog:PollIntervalSeconds"] = "1",
-            ["EventLog:VisibilityTimeoutSeconds"] = "30",
-            ["EventLog:MaxAttempts"] = "3",
-            ["EventLog:Batch"] = "10",
             ["Workers:GithubSync:Enabled"] = "true",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
@@ -196,6 +202,12 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
 
         await File.WriteAllTextAsync(Path.Combine(_configRoot, "settings.json"), """
             {
+              "EventLog": {
+                "PollIntervalSeconds": 1,
+                "VisibilityTimeoutSeconds": 30,
+                "MaxAttempts": 3,
+                "Batch": 10
+              },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
                 "BotLogin": "workflow-bot-2"
