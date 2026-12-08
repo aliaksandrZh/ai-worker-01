@@ -19,7 +19,8 @@ public sealed class RunWorkerConsumer(
     IEventReader reader,
     RunRegistryStore registryStore,
     IWorkflowVmManager vmManager,
-    IOptions<RunWorkerOptions> options,
+    IOptionsMonitor<RunWorkerOptions> settings,
+    IOptions<RunWorkerEnvOptions> envOptions,
     IOptions<IncusOptions> incusOptions,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
@@ -60,7 +61,9 @@ public sealed class RunWorkerConsumer(
         // Counted live from the daemon (including orphans), never from the registry.
         // Direct mode provisions no VMs and is never limited; 0 = unlimited.
         var incus = incusOptions.Value;
-        if (options.Value.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
+        var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
+        var machinePlane = envOptions.Value;
+        if (runOptions.ProvisionMode == ProvisionMode.Incus && incus.MaxActiveVms > 0)
         {
             var active = await vmManager.ActiveVmsAsync(ct);
             if (active >= incus.MaxActiveVms)
@@ -75,7 +78,6 @@ public sealed class RunWorkerConsumer(
         // (fail-closed validation, provisioning) appends RunFailed and stops the workflow's
         // VM — a redelivery must not turn the same malformed event into duplicate RunFaileds
         var workflowId = scheduled.WorkflowId ?? throw new PermanentDeliveryException("run_scheduled carries no workflowId");
-        var runOptions = options.Value;
         // the provisioning key (ADR-0009): one derivation in RunTree — the Run GUID when the
         // input carries one, the numeric run id for legacy rows. The tree dir, the binds,
         // the container name, the label and PI_RUN_ID all derive from this one value.
@@ -109,7 +111,7 @@ public sealed class RunWorkerConsumer(
                     $"secret_missing: profile secret '{name}' exists but is empty; supply the host-managed secret value", ct);
                 return;
             }
-            secretBinds.Add($"{runOptions.SecretsHostDir}/{name}:/run/secrets/{name}:ro");
+            secretBinds.Add($"{machinePlane.SecretsHostDir}/{name}:/run/secrets/{name}:ro");
         }
 
         var token = Guid.NewGuid().ToString("N");
@@ -136,10 +138,10 @@ public sealed class RunWorkerConsumer(
             // base itself (merge-base origin/<default>, pinned head) — the run input has no base SHA
             $"GIT_DEFAULT_BRANCH={scheduled.Input.DefaultBranch}",
             // the stub's scenario levers (only the stub reads them; real profiles ignore them)
-            $"STUB_BEHAVIOR={runOptions.StubBehavior}",
+            $"STUB_BEHAVIOR={machinePlane.StubBehavior}",
             // the worker_loop lever's spec-approval gate: the stub's simulation of the
             // azh-worker profile setting `require_spec_approval`
-            $"STUB_SPEC_APPROVAL={(runOptions.StubSpecApproval ? "true" : "false")}",
+            $"STUB_SPEC_APPROVAL={(machinePlane.StubSpecApproval ? "true" : "false")}",
         };
         if (scheduled.Input.ReviewHeadSha is { } headSha)
             env.Add($"REVIEW_HEAD_SHA={headSha}");
@@ -157,8 +159,8 @@ public sealed class RunWorkerConsumer(
 
         // bind sources resolve on the HOST daemon (direct) or identically inside the VM
         // (incus — the disk devices mount the same absolute paths, ADR-0010)
-        var bindsHostRoot = runOptions.WorkspaceHostRoot.Length > 0
-            ? runOptions.WorkspaceHostRoot
+        var bindsHostRoot = machinePlane.WorkspaceHostRoot.Length > 0
+            ? machinePlane.WorkspaceHostRoot
             : runOptions.WorkspaceRoot;
 
         try
@@ -189,7 +191,7 @@ public sealed class RunWorkerConsumer(
                 // host's HTTP surface is published on the bridge interface only, and the
                 // bridge gateway is the VM's view of the host
                 env.RemoveAll(e => e.StartsWith("PI_CALLBACK_BASE_URL="));
-                env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{runOptions.IncusCallbackPort}");
+                env.Add($"PI_CALLBACK_BASE_URL=http://{endpoint.BridgeIp}:{machinePlane.IncusCallbackPort}");
                 // the workspace lives on the VM's own ext4 (ticket #86): created owned by
                 // the container user, keyed by the Run's provisioning name
                 workspaceSource = await vmManager.EnsureWorkspaceAsync(entry.WorkflowId, runDirName, ct);

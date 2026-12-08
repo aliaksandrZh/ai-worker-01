@@ -51,7 +51,8 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         // the direct posture: the VM manager seam no-ops, behavior unchanged
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
     }
@@ -61,10 +62,13 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         string? secretsDir = null, string? secretsHostDir = null,
         string? workspaceHostRoot = null, string? stubBehavior = null, IWorkflowVmManager? vmManager = null) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, vmManager ?? NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o =>
             {
-                WorkspaceRoot = _workspace,
-                SecretsDir = secretsDir ?? "",
+                o.WorkspaceRoot = _workspace;
+                o.SecretsDir = secretsDir ?? "";
+            })),
+            Options.Create(new RunWorkerEnvOptions
+            {
                 SecretsHostDir = secretsHostDir ?? "",
                 WorkspaceHostRoot = workspaceHostRoot ?? "",
                 StubBehavior = stubBehavior ?? "succeed",

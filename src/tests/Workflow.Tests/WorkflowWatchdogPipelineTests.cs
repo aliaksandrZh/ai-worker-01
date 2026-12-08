@@ -10,6 +10,7 @@ using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
 using PiAgent.Persistence;
 using PiAgent.Persistence.Entities;
+using PiAgent.Platform.Config;
 using PiAgent.RunWorker;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
@@ -71,6 +72,26 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
         var configRoot = Path.Combine(_workspaceRoot, "config");
         Directory.CreateDirectory(configRoot);
         await File.WriteAllTextAsync(Path.Combine(configRoot, "system.json"), "{}");
+        // the Run Worker's Settings group fixture (ADR-0011): the committed group shape, with
+        // the grace at zero — the exited container below is failed on the first sweep
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"),
+            JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["RunWorker"] = new Dictionary<string, string>
+                {
+                    ["ProvisionMode"] = "direct",
+                    ["RunTimeoutSeconds"] = "1",   // the running container below is failed on the first sweep
+                    ["StopGraceSeconds"] = "0",   // the exited container below is failed on the first sweep
+                    ["ContainerUserId"] = "1000",
+                    ["IdleSweepSeconds"] = "60",
+                    ["IdleVmStopMinutes"] = "10",
+                    ["WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
+                    ["SecretsDir"] = "",
+                    ["AgentNetwork"] = "pi-agent-net",
+                    ["CallbackBaseUrl"] = "http://app-host:8080",
+                    ["ImageTag"] = "latest",
+                },
+            }));
 
         var settings = new Dictionary<string, string?>
         {
@@ -81,18 +102,14 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Orchestrator:MaxRunRetries"] = "0",
-            ["RunWorker:WorkspaceRoot"] = Path.Combine(_workspaceRoot, "runs"),
-            ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
-            ["RunWorker:RunTimeoutSeconds"] = "0",
-            ["RunWorker:StopGraceSeconds"] = "0",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);
@@ -274,6 +291,9 @@ public sealed class WorkflowWatchdogPipelineTests : IAsyncLifetime
             scheduled, attempt: 1, causationId: 2, CancellationToken.None);
 
         Assert.Single(await _host.Services.GetRequiredService<RunRegistryStore>().LoadUnfinishedAsync());
+        // the run's elapsed time must exceed RunTimeoutSeconds (a positive setting, ADR-0011)
+        // before the first sweep — age the run past the 1s fixture ceiling
+        await Task.Delay(1200);
         await _host.StartAsync();
 
         var failed = await EventuallyAsync(

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
 
@@ -289,5 +290,45 @@ public sealed class RecordingVmManager : IWorkflowVmManager
     {
         ReapCalls++;
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>A fixed options monitor for directly-constructed consumers/managers — host-built
+/// tests get the real reload-aware monitor from AddSettingsGroup (ADR-0011).</summary>
+public sealed class FixedOptionsMonitor<T>(T options) : IOptionsMonitor<T>
+{
+    public T CurrentValue => options;
+    public T Get(string? name) => options;
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
+}
+
+/// <summary>
+/// The Run Worker's Settings group as the committed deploy/config/settings.json carries it
+/// (ADR-0011) — the tests' explicit baseline; a test overrides the members it exercises.
+/// </summary>
+public static class TestRunWorkerSettings
+{
+    public static RunWorkerOptions CommittedGroup() => new()
+    {
+        ProvisionMode = ProvisionMode.Direct,
+        WorkspaceRoot = "/var/lib/pi-agent/runs",
+        SecretsDir = "/etc/pi-agent/secrets",
+        AgentNetwork = "pi-agent-net",
+        CallbackBaseUrl = "http://app-host:8080",
+        ImageTag = "latest",
+        RunTimeoutSeconds = 4 * 3600,
+        StopGraceSeconds = 60,
+        ContainerUserId = 1000,
+        IdleSweepSeconds = 60,
+        IdleVmStopMinutes = 10,
+    };
+
+    /// <summary>The committed group with the test's overrides applied.</summary>
+    public static RunWorkerOptions Group(params Action<RunWorkerOptions>[] overrides)
+    {
+        var options = CommittedGroup();
+        foreach (var apply in overrides)
+            apply(options);
+        return options;
     }
 }

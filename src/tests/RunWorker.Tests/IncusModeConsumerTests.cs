@@ -39,11 +39,8 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1", RegistryPort = 5000 }),
-            Options.Create(new RunWorkerOptions
-            {
-                WorkspaceRoot = _workspace,
-                SecretsHostDir = "/host/secrets",
-            }),
+            Options.Create(new RunWorkerEnvOptions { SecretsHostDir = "/host/secrets" }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
@@ -52,17 +49,19 @@ public sealed class IncusModeConsumerTests : IAsyncLifetime
 
     private RunWorkerConsumer IncusConsumer(int maxActiveVms = 3) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, _manager,
-            Options.Create(new RunWorkerOptions
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o =>
             {
-                WorkspaceRoot = _workspace,
-                ProvisionMode = ProvisionMode.Incus,
-            }),
+                o.WorkspaceRoot = _workspace;
+                o.ProvisionMode = ProvisionMode.Incus;
+            })),
+            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions { MaxActiveVms = maxActiveVms }),
             NullLogger<RunWorkerConsumer>.Instance);
 
     private RunWorkerConsumer DirectConsumer() =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 

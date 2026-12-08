@@ -123,10 +123,12 @@ public sealed class WorkflowVmManager(
     IVmDaemonProbe daemonProbe,
     RunRegistryStore registryStore,
     IOptions<IncusOptions> incusOptions,
-    IOptions<RunWorkerOptions> runOptions,
+    IOptions<RunWorkerEnvOptions> envOptions,
+    IOptionsMonitor<RunWorkerOptions> runOptions,
     ILogger<WorkflowVmManager> logger) : IWorkflowVmManager
 {
     private readonly IncusOptions _incus = incusOptions.Value;
+    private readonly RunWorkerEnvOptions _env = envOptions.Value;
 
     public async Task EnsureRunningAsync(Guid workflowId, CancellationToken ct)
     {
@@ -172,7 +174,7 @@ public sealed class WorkflowVmManager(
         var vmName = WorkflowVm.Name(workflowId);
         var root = _incus.WorkspaceRoot.TrimEnd('/');
         var dir = $"{root}/{runDirName}";
-        var uid = checked((int)runOptions.Value.ContainerUserId);
+        var uid = checked((int)runOptions.CurrentValue.ContainerUserId);
         // the files API's mkdir is single-level and answers 404 on a missing parent — a
         // fresh VM carries none of the workspace root's ancestors (the disk devices carve
         // their own absolute paths — observed live, ticket #100's acceptance run), so the
@@ -432,10 +434,10 @@ public sealed class WorkflowVmManager(
     /// the explicit host path is unset (same directory when the worker runs on the host).</summary>
     private string WorkspaceHostRoot =>
         System.IO.Path.GetFullPath(
-            runOptions.Value.WorkspaceHostRoot.Length > 0 ? runOptions.Value.WorkspaceHostRoot : runOptions.Value.WorkspaceRoot);
+            _env.WorkspaceHostRoot.Length > 0 ? _env.WorkspaceHostRoot : runOptions.CurrentValue.WorkspaceRoot);
 
     private string SecretsHostDir =>
-        runOptions.Value.SecretsHostDir.Length > 0 ? runOptions.Value.SecretsHostDir : runOptions.Value.SecretsDir;
+        _env.SecretsHostDir.Length > 0 ? _env.SecretsHostDir : runOptions.CurrentValue.SecretsDir;
 
     /// <summary>A free host port for the daemon proxy: ports already claimed — by the
     /// registry's rows and by existing VMs outside the registry (a crashed provisioning left
@@ -499,17 +501,19 @@ public sealed class VmStartupReaper(IWorkflowVmManager vmManager) : IHostedServi
 /// Incus outage degrades to skipped ticks, never a stopped service.</summary>
 public sealed class VmIdleSweeper(
     IWorkflowVmManager vmManager,
-    IOptions<RunWorkerOptions> options,
+    IOptionsMonitor<RunWorkerOptions> options,
     ILogger<VmIdleSweeper> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.Value.IdleSweepSeconds));
+        // the period is read once (a PeriodicTimer's cadence is fixed at start); the
+        // threshold below re-reads at every sweep, so an edited settings file applies live
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.CurrentValue.IdleSweepSeconds));
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await vmManager.SweepIdleVmsAsync(TimeSpan.FromMinutes(options.Value.IdleVmStopMinutes), stoppingToken);
+                await vmManager.SweepIdleVmsAsync(TimeSpan.FromMinutes(options.CurrentValue.IdleVmStopMinutes), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

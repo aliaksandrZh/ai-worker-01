@@ -101,7 +101,8 @@ public sealed class ToolCallbackDeliveryTests : IAsyncLifetime
         var consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(new RecordingProvisioner()),
             new ThrowingAppendLog(_store), _store, store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = Path.GetTempPath() }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = Path.GetTempPath())),
+            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
 

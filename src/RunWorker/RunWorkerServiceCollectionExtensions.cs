@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.Events.Delivery;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Docker;
 using PiAgent.RunWorker.Incus;
@@ -20,7 +21,14 @@ public static class RunWorkerServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddRunWorker(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<RunWorkerOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
+        // the machine-plane knobs stay on the plain configuration bind (ADR-0011: the host
+        // bind sources, the CI stub levers and the callback port mirror live in env)
+        services.AddOptions<RunWorkerEnvOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
+        // the Settings group (ADR-0011): reload-aware, no defaults — a missing or invalid key
+        // errors naming RunWorker:<Key> when the group is first read (startup for the
+        // startup-read consumers)
+        services.AddSettingsGroup<RunWorkerOptions>(
+            configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
         services.AddDockerSocket(configuration);
         services.AddOptions<IncusOptions>().Bind(configuration.GetSection(IncusOptions.SectionName));
         // ADR-0010: incus mode is opt-in; direct (the default) keeps today's readiness set
@@ -32,8 +40,12 @@ public static class RunWorkerServiceCollectionExtensions
         // mode still needs the host daemon for the agent containers' substrate).
         // One parse of the mode key is the authority — the bound options are pinned to it so
         // the registration gate and every later ProvisionMode reader can never disagree.
-        var provisionMode = configuration.GetValue(
-            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}", ProvisionMode.Direct);
+        // The key is read from the settings file (ADR-0011): a missing key is an explicit
+        // registration error (this is a startup read), an unknown value fails the parse.
+        var provisionMode = configuration.GetValue<ProvisionMode?>(
+            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}")
+            ?? throw new ConfigException(
+                $"configuration error: {RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)} is missing from the settings file");
         services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
         services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         if (provisionMode == ProvisionMode.Incus)

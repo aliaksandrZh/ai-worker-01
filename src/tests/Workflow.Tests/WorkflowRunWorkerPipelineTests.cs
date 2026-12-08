@@ -10,6 +10,7 @@ using PiAgent.Events;
 using PiAgent.Events.Delivery;
 using PiAgent.Orchestration;
 using PiAgent.Orchestration.State;
+using PiAgent.Platform.Config;
 using PiAgent.Persistence;
 using PiAgent.Publisher;
 using PiAgent.RunWorker;
@@ -58,6 +59,30 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             await command.ExecuteNonQueryAsync();
         }
 
+        // the Run Worker's Settings group fixture (ADR-0011): the committed group shape with
+        // the test's own paths; the secrets checks are explicitly off (no host-managed files)
+        var configRoot = Path.Combine(
+            Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(configRoot);
+        await File.WriteAllTextAsync(Path.Combine(configRoot, "settings.json"),
+            JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["RunWorker"] = new Dictionary<string, string>
+                {
+                    ["ProvisionMode"] = "direct",
+                    ["RunTimeoutSeconds"] = "14400",
+                    ["StopGraceSeconds"] = "60",
+                    ["ContainerUserId"] = "1000",
+                    ["IdleSweepSeconds"] = "60",
+                    ["IdleVmStopMinutes"] = "10",
+                    ["WorkspaceRoot"] = _workspaceRoot,
+                    ["SecretsDir"] = "/etc/pi-agent/secrets",
+                    ["AgentNetwork"] = "pi-agent-net",
+                    ["CallbackBaseUrl"] = "http://app-host:8080",
+                    ["ImageTag"] = "latest",
+                },
+            }));
+
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
@@ -68,17 +93,15 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",
-            ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
-            ["PI_AGENT_CONFIG_DIR"] = Path.Combine(
-                Path.GetTempPath(), "pi-agent-workflow-tests", Guid.NewGuid().ToString("N")),
+            ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(settings))
+                configuration.AddSettingsFile(configRoot).AddInMemoryCollection(settings))
             .ConfigureServices((context, services) =>
             {
                 services.AddEventLog(context.Configuration);

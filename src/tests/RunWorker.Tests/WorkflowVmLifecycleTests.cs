@@ -36,15 +36,12 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _store = RunContainerSchema.Store(fx);
         _workspace = Path.Combine(Path.GetTempPath(), "pi-vm-lifecycle-tests", Guid.NewGuid().ToString("N"));
         var incusOptions = Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" });
-        var runOptions = Options.Create(new RunWorkerOptions
-        {
-            WorkspaceRoot = _workspace,
-            SecretsHostDir = "/host/secrets",
-        });
+        var envOptions = Options.Create(new RunWorkerEnvOptions { SecretsHostDir = "/host/secrets" });
+        var runOptions = new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace));
         _manager = new WorkflowVmManager(
-            _vm, _probe, _store, incusOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
+            _vm, _probe, _store, incusOptions, envOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, Options.Create(new IncusOptions()), NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, envOptions, Options.Create(new IncusOptions()), NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -479,7 +476,8 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
     {
         var consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = _workspace }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = _workspace)),
+            Options.Create(new RunWorkerEnvOptions()),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
         var input = StubInput();
@@ -533,13 +531,17 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "base-fingerprint", BridgeIp = "10.154.34.1" }),
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
+            Options.Create(new RunWorkerEnvOptions()),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = "/host/runs")),
             NullLogger<WorkflowVmManager>.Instance);
     }
 
-    private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null) =>
+    private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null,
+        RunWorkerEnvOptions? env = null) =>
         new(_vm, _probe, _store, Options.Create(incus ?? new IncusOptions()),
-            Options.Create(run ?? new RunWorkerOptions()), NullLogger<WorkflowVmManager>.Instance);
+            Options.Create(env ?? new RunWorkerEnvOptions()),
+            new FixedOptionsMonitor<RunWorkerOptions>(run ?? TestRunWorkerSettings.CommittedGroup()),
+            NullLogger<WorkflowVmManager>.Instance);
 
     [Fact]
     public async Task The_vm_resource_limits_honor_explicit_knob_overrides()
@@ -685,8 +687,13 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     [Fact]
     public async Task The_device_plan_omits_secrets_when_none_are_configured()
     {
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
-            run: new RunWorkerOptions { WorkspaceRoot = "/host/runs", SecretsHostDir = "", SecretsDir = "" });
+        var manager = Manager(
+            incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
+            run: TestRunWorkerSettings.Group(o =>
+            {
+                o.WorkspaceRoot = "/host/runs";
+                o.SecretsDir = "";   // explicit: no host-managed secret files are configured
+            }));
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
@@ -699,8 +706,10 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     {
         // the worker's own container view differs from the host path (ADR-0010): the disk
         // device must carry the HOST path the VM's daemon resolves the binds from
-        var manager = Manager(incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
-            run: new RunWorkerOptions { WorkspaceRoot = "/var/lib/pi-agent/runs", WorkspaceHostRoot = "/host/runs" });
+        var manager = Manager(
+            incus: new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1" },
+            run: TestRunWorkerSettings.Group(o => o.WorkspaceRoot = "/var/lib/pi-agent/runs"),
+            env: new RunWorkerEnvOptions { WorkspaceHostRoot = "/host/runs" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
@@ -742,7 +751,8 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
     private WorkflowVmManager Manager() =>
         new(_vm, _probe, _store,
             Options.Create(new IncusOptions { BaseImageFingerprint = "fpr", BridgeIp = "10.154.34.1", DaemonPortBase = 23790, DaemonPortRange = 20 }),
-            Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs" }),
+            Options.Create(new RunWorkerEnvOptions { WorkspaceHostRoot = "/host/runs" }),
+            new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group(o => o.WorkspaceRoot = "/host/runs")),
             NullLogger<WorkflowVmManager>.Instance);
 
     [Fact]
