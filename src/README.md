@@ -35,7 +35,7 @@ Outside `src/` (repo root):
 
 | path | what |
 |---|---|
-| `deploy/config/` | configuration-plane JSON: `system.json` (`//` comments allowed) — mounted read-only at the config root |
+| `deploy/config/` | configuration-plane JSON: `settings.json` (`//` comments allowed) — mounted read-only at the config root |
 | `agents/` | the agents: per-agent `agent.json` (name, clone_mode, tools, prompt) + baked prompt; `agents/_runtime/` is the shared runtime — the Runtime Bridge and MCP server sources, the ONE entry, the base Dockerfile |
 | `deploy/` | `compose.yaml` (postgres + one-shot migrator + app-host + observability stack, private network `pi-agent-net`), `.env.example`, logging config (`logging/`) |
 | `secrets/` | host-managed secret files (gitignored), mounted read-only into app-host and bound into agent containers at provisioning |
@@ -67,8 +67,9 @@ else; there is no GitHub mirror, agents read GitHub themselves per ADR-0006). Th
 repository registry is the one exception (ADR-0011): registered repositories are Postgres
 rows, not configuration-plane JSON — registering a repository is a data operation.
 
-- `system.json` — `github.bot_login` + operational knobs + the profile maps
-  (`profile_secrets`, `profile_resume_session` — keyed by the agent profile).
+- `settings.json` — the settings file (ADR-0011): the Settings groups, every value
+  explicit (`GithubSync`, the `Orchestrator` group with the profile maps
+  `ProfileSecrets`/`ProfileResumeSession` — keyed by the agent profile).
 - `agents/<name>/agent.json` — the agent's tools (a subset of the ONE catalog
   `agents/_runtime/tools.json`) + clone_mode + prompt path; the single source for the
   generated `mcp.json` (built into the image).
@@ -77,11 +78,12 @@ Before `task stack`: create the secret files and align identities
 
 ```sh
 mkdir -p secrets && printf '<your-pat>' > secrets/github-sync-pat.txt   # gitignored
-#   → the PAT's login (GET /user) must equal github.bot_login in deploy/config/system.json
+#   → the PAT's login (GET /user) must equal GithubSync:BotLogin in deploy/config/settings.json
 printf '<your-write-pat>' > secrets/github-write-pat.txt               # the Publisher's single write path
 ```
 
-Agent profiles name their own secrets in `deploy/config/system.json` (`profile_secrets`) —
+Agent profiles name their own secrets in `deploy/config/settings.json`
+(`Orchestrator:ProfileSecrets`) —
 the Orchestrator freezes the names into the Run at scheduling and the Run Worker binds the
 host files read-only at `/run/secrets/<name>`: the write PAT for the azh-worker (git push
 only, ADR-0001 carve-out). Missing secret file → fail-closed (`run_failed`, cause

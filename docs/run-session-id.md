@@ -156,7 +156,7 @@ branch and reopens its own session, which is the desired idempotent recovery.
 
 ## Restoring a session (session-continuation resumes)
 
-Profiles flagged `true` in system.json's `profile_resume_session` resume a parked Workflow by
+Profiles flagged `true` in the settings file's `Orchestrator:ProfileResumeSession` (ADR-0011) resume a parked Workflow by
 CONTINUING the previous Run's pi session: the Orchestrator's resume clones the previous run's
 `SessionId` into the new run's input plus a `ResumeRunId` pointer, and the worker mounts that
 run tree's `session/` directory — pi reopens
