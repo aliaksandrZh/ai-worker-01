@@ -7,7 +7,7 @@
 #   1. Preflight — ONE pass, ONE report: tool availability, deploy/.env (created from
 #      deploy/.env.example when missing; placeholder `<…>`/empty values count as missing),
 #      the required secret files, and that the sync PAT's GitHub login equals
-#      `github.bot_login` from deploy/config/system.json. Never interactive: anything
+#      `GithubSync:BotLogin` from deploy/config/settings.json. Never interactive: anything
 #      missing is reported with a remedy and the run aborts (exit 1).
 #   2. Transport repair — when the `azh` project or the client certificate is missing,
 #      the idempotent deploy/incus/projects/setup-azh-project.sh is invoked (it fails
@@ -42,7 +42,7 @@ cd "$(dirname "$0")/../.."   # repo root: everything below is repo-relative
 
 ENV_FILE="deploy/.env"
 ENV_EXAMPLE="deploy/.env.example"
-SYSTEM_CONFIG="deploy/config/system.json"
+SETTINGS_CONFIG="deploy/config/settings.json"
 SECRETS_DIR="secrets"
 PROJECT="azh"
 ALIAS="azh-run-base"
@@ -161,12 +161,15 @@ for f in "$SECRETS_DIR/github-sync-pat.txt" "$SECRETS_DIR/github-write-pat.txt" 
   [ -s "$f" ] || problem "missing or empty secret file: $f" "create it (see the README quick start for the PAT files; incus-client.pem comes from deploy/incus/projects/setup-azh-project.sh)"
 done
 
-# the sync PAT's login must equal github.bot_login (README quick start)
-if [ -s "$SECRETS_DIR/github-sync-pat.txt" ] && have curl && have jq && [ -f "$SYSTEM_CONFIG" ]; then
-  bot_login="$(sed 's://.*$::' "$SYSTEM_CONFIG" | jq -r '.github.bot_login' 2>/dev/null || true)"
+# the settings file (ADR-0011) is committed — nothing generates it; the host fails without it
+[ -f "$SETTINGS_CONFIG" ] || problem "missing $SETTINGS_CONFIG" "it is committed to the repo — restore it (git checkout -- $SETTINGS_CONFIG)"
+
+# the sync PAT's login must equal GithubSync:BotLogin in settings.json (README quick start)
+if [ -s "$SECRETS_DIR/github-sync-pat.txt" ] && have curl && have jq && [ -f "$SETTINGS_CONFIG" ]; then
+  bot_login="$(sed 's://.*$::' "$SETTINGS_CONFIG" | jq -r '."GithubSync".BotLogin' 2>/dev/null || true)"
   pat_login="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(cat "$SECRETS_DIR/github-sync-pat.txt")" https://api.github.com/user 2>/dev/null | jq -r '.login' 2>/dev/null || true)"
   if [ -n "$bot_login" ] && [ "$pat_login" != "$bot_login" ]; then
-    problem "the sync PAT's login is '$pat_login', but github.bot_login is '$bot_login'" "create a PAT whose user is $bot_login and put it in $SECRETS_DIR/github-sync-pat.txt (GithubSync commands only that user)"
+    problem "the sync PAT's login is '$pat_login', but GithubSync:BotLogin is '$bot_login'" "create a PAT whose user is $bot_login and put it in $SECRETS_DIR/github-sync-pat.txt (GithubSync commands only that user)"
   fi
 fi
 

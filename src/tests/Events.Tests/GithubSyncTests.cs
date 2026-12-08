@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using PiAgent.Events;
 using PiAgent.GithubSync;
 using PiAgent.Tests.Postgres;
@@ -55,6 +56,13 @@ public sealed class CommandGrammarTests
 [Collection("PostgresLog")]
 public sealed class GithubSyncWorkerTests : IAsyncLifetime
 {
+    private sealed class FixedOptionsMonitor(GithubSyncOptions options) : IOptionsMonitor<GithubSyncOptions>
+    {
+        public GithubSyncOptions CurrentValue => options;
+        public GithubSyncOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<GithubSyncOptions, string?> listener) => null;
+    }
+
     private sealed class FakeGithubApi : IGithubReadApi
     {
         public List<GithubItem> Items { get; } = [];
@@ -93,11 +101,11 @@ public sealed class GithubSyncWorkerTests : IAsyncLifetime
         var config = new SyncConfig
         {
             Repositories = [new SyncConfig.RepoConfig("o", "r")],
-            BotLogin = "jsxhuz",
-            PollIntervalSeconds = 1,
         };
         _worker = new GithubSyncWorker(
-            config, _api, fx.Log, NullLogger<GithubSyncWorker>.Instance);
+            config,
+            new FixedOptionsMonitor(new GithubSyncOptions { BotLogin = "jsxhuz", PollIntervalSeconds = 1 }),
+            _api, fx.Log, NullLogger<GithubSyncWorker>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();

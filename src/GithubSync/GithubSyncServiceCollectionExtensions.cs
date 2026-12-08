@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PiAgent.Events.Delivery;
 using PiAgent.Persistence;
+using PiAgent.Platform.Config;
 using PiAgent.Platform.GitHub;
 using PiAgent.Platform.Secrets;
 using PiAgent.GithubSync.Github;
@@ -17,14 +18,13 @@ public static class GithubSyncServiceCollectionExtensions
     /// under the Workers:GithubSync gate. Detection is stateless — no cursor tables; the
     /// EventLog's unique (type, eventId) index is the sync's only memory (docs/github-sync.md).
     /// The registered repositories come from the repository registry in Postgres (ADR-0011);
-    /// the rest of the sync's configuration stays in the config plane's system.json.
+    /// the rest of the sync's configuration is the GithubSync Settings group — the settings
+    /// file (ADR-0011).
     /// </summary>
     public static IServiceCollection AddGithubSync(this IServiceCollection services, IConfiguration configuration)
     {
-        var configDir = configuration["PI_AGENT_CONFIG_DIR"] ?? "config";
         services.AddSingleton(sp =>
         {
-            var fileConfig = SyncConfig.Read(configDir);
             var connectionString = configuration.GetConnectionString("DefaultDb")
                 ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured");
             return new SyncConfig
@@ -35,13 +35,16 @@ public static class GithubSyncServiceCollectionExtensions
                                 && !string.IsNullOrWhiteSpace(r.Owner)
                                 && !string.IsNullOrWhiteSpace(r.Name))
                     .Select(r => new SyncConfig.RepoConfig(r.Owner, r.Name))],
-                BotLogin = fileConfig.BotLogin,
-                PollIntervalSeconds = fileConfig.PollIntervalSeconds,
             };
         });
 
         if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
             return services;
+
+        // the GithubSync Settings group (ADR-0011): reload-aware, a missing or invalid key
+        // fails host startup naming the key (the worker reads it at startup)
+        services.AddSettingsGroup<GithubSyncOptions>(
+            configuration, GithubSyncOptions.SectionName, GithubSyncOptions.Validate);
 
         services.AddSingleton<IGithubReadApi>(sp =>
         {

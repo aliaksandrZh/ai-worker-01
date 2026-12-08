@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PiAgent.Events;
 
 namespace PiAgent.GithubSync;
@@ -25,14 +26,19 @@ namespace PiAgent.GithubSync;
 /// </summary>
 public sealed class GithubSyncWorker(
     SyncConfig config,
+    IOptionsMonitor<GithubSyncOptions> settings,
     IGithubReadApi github,
     IEventLog log,
     ILogger<GithubSyncWorker> logger) : BackgroundService
 {
+    // read once at construction: a missing or invalid key aborts host startup naming the key
+    // (ADR-0011) — the per-cycle reads below keep reload-on-change
+    private readonly GithubSyncOptions _startupSettings = settings.CurrentValue;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("github sync started for [{repos}] as bot {bot}",
-            string.Join(", ", config.Repositories.Select(r => $"{r.Owner}/{r.Name}")), config.BotLogin);
+            string.Join(", ", config.Repositories.Select(r => $"{r.Owner}/{r.Name}")), _startupSettings.BotLogin);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -52,13 +58,15 @@ public sealed class GithubSyncWorker(
                 }
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(config.PollIntervalSeconds, 1)), stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(settings.CurrentValue.PollIntervalSeconds, 1)), stoppingToken);
         }
     }
 
     public async Task SyncRepoAsync(SyncConfig.RepoConfig repo, CancellationToken ct)
     {
         var repoKey = $"{repo.Owner}/{repo.Name}";
+        // read at the point of use: an edited settings file applies from the next cycle on
+        var botLogin = settings.CurrentValue.BotLogin;
         var itemsProcessed = 0;
         var commentsProcessed = 0;
 
@@ -89,7 +97,7 @@ public sealed class GithubSyncWorker(
             foreach (var comment in await github.ListCommentsAsync(repo.Owner, repo.Name, item.Number, ct))
             {
                 commentsProcessed++;
-                var derived = Derivation.CommentEvents(repo.Owner, repo.Name, item.Number, comment, config.BotLogin);
+                var derived = Derivation.CommentEvents(repo.Owner, repo.Name, item.Number, comment, botLogin);
                 await log.AppendAsync(derived.Comment, ct);
 
                 foreach (var draft in derived.Commands)
