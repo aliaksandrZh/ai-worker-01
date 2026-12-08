@@ -8,9 +8,9 @@
 # fresh VM.
 #
 # Placeholders (rendered by the outer script, never committed):
-#   __DOCKER_VERSION__     — the pinned docker-ce version
+#   __DOCKER_VERSION__     — the pinned docker-ce version (Build:DockerCeVersion)
 #   __BRIDGE_IP__          — the Incus bridge's host-side IPv4 (registry mirror target)
-#   __LAZYDOCKER_VERSION__ — the pinned lazydocker version (no leading "v")
+#   __LAZYDOCKER_VERSION__ — the pinned lazydocker version, no leading "v" (Build:LazydockerVersion)
 #   __DROP_IN_NAME__       — the docker systemd drop-in's file name (Incus:DaemonDropInName)
 #   __DAEMON_PORT__        — the VM's Docker TCP listener port (Incus:DockerDaemonPort —
 #                            the same key the worker's drift-repair baseline reads)

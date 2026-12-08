@@ -93,6 +93,7 @@ Dockerfile ENV, Taskfile, compose or shell scripts):
 | `Bridge:StubStayAlive` (false) | env-only (`pi-stub.mjs`) | test switch |
 | `Build:PiVersion` (1.6.0), `NodeImage`, `DotnetSdkImage`, `DotnetAspnetImage`, `DockerCliImage`, `DockerComposeImage`, `GhVersion` | Dockerfile ARG defaults | build args from `settings-env.sh` |
 | `Build:PostgresImage`, `RegistryImage`, `LokiImage`, `AlloyImage`, `GrafanaImage` | compose `image:` literals | compose interpolation from `settings-env.sh` |
+| `Build:DockerCeVersion` (5:29.10.1-1~ubuntu.24.04~noble), `Build:LazydockerVersion` (0.25.2) | script ENV defaults (`build-azh-run-base.sh` — the #132 deferral, later agreed into the file) | rendered into the install script's pins and the published image description |
 | `Orchestrator:MinCommandPermission` (`write`) | hardcoded | |
 | `Orchestrator:WorkerProfile` (`azh-worker`) | hardcoded | profile *name*, not agent settings |
 | `Orchestrator:MaxRunRetries` (2) | hardcoded | |
@@ -121,19 +122,17 @@ env and fail loudly when a value is missing — the image carries no second copy
 
 ## Deferred: the Incus helper scripts' ENV variables (ticket #132, pending agreement)
 
-The script-specific ENV variables below were identified for centralization but a separate
-decision is pending on whether they belong in the settings file or remain command-level
-overrides. Their semantics are unchanged; they are recorded here as the agreed inventory:
+The two base-image build version ENV knobs were later agreed INTO the settings file (the
+owner's call after the initial deferral): they are now `Build:DockerCeVersion` and
+`Build:LazydockerVersion` — the build script renders them into the install script's pins
+and the published image description, and no longer accepts script-level overrides.
+
+Still deferred, semantics unchanged, pending a separate decision:
 
 | Variable | Script | Today's default / consumer | Purpose |
 |---|---|---|---|
-| `DOCKER_VERSION` | `deploy/incus/images/build-azh-run-base.sh` | default `5:29.10.1-1~ubuntu.24.04~noble` in the script; rendered into the install script's docker-ce pin and the published description | the base VM image's pinned docker-ce version |
-| `LAZYDOCKER_VERSION` | `deploy/incus/images/build-azh-run-base.sh` | default `0.25.2` in the script; rendered into the install script's lazydocker pin, its checksum check and the published description | the pinned lazydocker release |
 | `PROJECT` | `deploy/incus/projects/setup-azh-project.sh`, `teardown-azh-project.sh`, `bootstrap.sh` | default `azh` in each script | the Incus project the hardened transport is scoped to (the machine plane carries the same value as `Incus:Project` via compose) |
 | `FORCE` | `deploy/incus/projects/teardown-azh-project.sh` | default off (`0`) | stops and deletes the project's instances before deleting a non-empty project |
-
-A base-image build version move would additionally touch the published image description
-and the install script's pins, so the decision should weigh both consumers together.
 
 ## deploy/config/repositories.json → Postgres (repo-table)
 

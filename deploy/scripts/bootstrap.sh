@@ -311,6 +311,8 @@ def group($name; $spec):
     DockerCliImage: ["nonempty", "image pin"],
     DockerComposeImage: ["nonempty", "image pin"],
     GhVersion: ["nonempty", "version pin"],
+    DockerCeVersion: ["nonempty", "version pin"],
+    LazydockerVersion: ["nonempty", "version pin"],
     PostgresImage: ["nonempty", "image pin"],
     RegistryImage: ["nonempty", "image pin"],
     LokiImage: ["nonempty", "image pin"],

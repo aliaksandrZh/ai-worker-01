@@ -9,25 +9,21 @@
 # (a few minutes; occasional rebuilds only).
 #
 # Env knobs (all optional):
-#   DOCKER_VERSION    — the pinned docker-ce version; a bump = a commit to the
-#                       install script + this default
-#   LAZYDOCKER_VERSION  — the pinned lazydocker version (no leading "v"; ticket
-#                       #103); a bump = a commit to the install script + this
-#                       default
 #   INCUS_BRIDGE_IP   — the Incus bridge's host-side IPv4; by default it is read
 #                       from Incus itself (no stale-default footgun); override only
 #                       if deploy/.env's INCUS_BRIDGE_IP disagrees with the bridge
 #
-# The build identity and the VM contract are the settings file's Incus group
-# (deploy/config/settings.json, ticket #132): the build VM name (Incus:BaseImageBuildVm),
-# the image alias (Incus:BaseImageAlias), the managed bridge network
-# (Incus:BridgeNetwork — the bridge IP is read from IT, not a hardcoded name) and the
-# Docker daemon port inside the VM (Incus:DockerDaemonPort — the same key the worker's
-# drop-in baseline uses, so image and worker can never disagree on the port).
-# The docker drop-in's FILE NAME is read from the same file (Incus:DaemonDropInName) —
-# the same key the worker reads, so the baked image and the drift-repair baseline can
-# never disagree on the path. Fail-closed: a missing key aborts the build instead of
-# baking a mismatched value.
+# The build identity, the VM contract and the image's package pins are the settings
+# file's groups (deploy/config/settings.json, ticket #132): the build VM name
+# (Incus:BaseImageBuildVm), the image alias (Incus:BaseImageAlias), the managed bridge
+# network (Incus:BridgeNetwork — the bridge IP is read from IT, not a hardcoded name),
+# the Docker daemon port inside the VM (Incus:DockerDaemonPort — the same key the
+# worker's drop-in baseline uses, so image and worker can never disagree on the port),
+# the docker drop-in's FILE NAME (Incus:DaemonDropInName — the same key the worker
+# reads, so the baked image and the drift-repair baseline can never disagree on the
+# path), and the docker-ce / lazydocker pins (Build:DockerCeVersion /
+# LazydockerVersion — rendered into the install script and the published description).
+# Fail-closed: a missing key aborts the build instead of baking a mismatched value.
 #
 set -euo pipefail
 
@@ -47,8 +43,10 @@ require_setting "Incus:BaseImageAlias" "$ALIAS"
 require_setting "Incus:BridgeNetwork" "$BRIDGE_NETWORK"
 require_setting "Incus:DockerDaemonPort" "$DOCKER_DAEMON_PORT"
 require_setting "Incus:DaemonDropInName" "$DROP_IN_NAME"
-DOCKER_VERSION="${DOCKER_VERSION:-5:29.10.1-1~ubuntu.24.04~noble}"
-LAZYDOCKER_VERSION="${LAZYDOCKER_VERSION:-0.25.2}"
+DOCKER_VERSION="$(setting_str DockerCeVersion)"
+LAZYDOCKER_VERSION="$(setting_str LazydockerVersion)"
+require_setting "Build:DockerCeVersion" "$DOCKER_VERSION"
+require_setting "Build:LazydockerVersion" "$LAZYDOCKER_VERSION"
 # The bridge IP comes from Incus itself, on the settings-named network — the source of
 # truth both the VM's daemon.json mirror and deploy/.env must agree with.
 INCUS_BRIDGE_IP="${INCUS_BRIDGE_IP:-$(incus network get "$BRIDGE_NETWORK" ipv4.address | cut -d/ -f1)}"

@@ -173,6 +173,10 @@
     "DockerCliImage": "docker:29.10.1-cli",
     "DockerComposeImage": "docker:29.10.1-dind",
     "GhVersion": "2.106.1",
+    // the azh-run-base VM image's package pins — the build script renders them into the
+    //   install script and the published image description (a bump = an image rebuild).
+    "DockerCeVersion": "5:29.10.1-1~ubuntu.24.04~noble",
+    "LazydockerVersion": "0.25.2",
     "PostgresImage": "postgres:17",
     "RegistryImage": "registry:2",
     "LokiImage": "grafana/loki:3.6.22",
