@@ -26,6 +26,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openSpool } from "./spool.mjs";
+import { requiredEnv, requiredInt, requiredIntList } from "./env.mjs"; // the Bridge-contract env parsers
 import { EventMapper, isSuccessfulToolEnd, normalizeToolName } from "./events.mjs"; // the mapper owns the observed-tool-call stream
 import { RpcCorrelator, promptDisposition } from "./rpc.mjs";
 import { openLogs } from "./logs.mjs";
@@ -97,24 +98,6 @@ function echoRunEvent(body) {
 function fail(message) {
   process.stderr.write(`bridge: ${message}\n`);
   process.exit(4);
-}
-function requiredEnv(name) {
-  const value = env[name];
-  if (typeof value !== "string" || value.length === 0)
-    fail(`${name} is required`);
-  return value;
-}
-function requiredInt(name) {
-  const parsed = Number(requiredEnv(name));
-  if (!Number.isFinite(parsed) || parsed <= 0)
-    fail(`${name} must be a positive number (got: ${env[name]})`);
-  return parsed;
-}
-function requiredIntList(name) {
-  const values = requiredEnv(name).split(",").map((part) => Number(part.trim()));
-  if (values.length === 0 || values.some((value) => !Number.isFinite(value) || value <= 0))
-    fail(`${name} must be a comma-separated list of positive numbers (got: ${env[name]})`);
-  return values;
 }
 function clampSeconds(value, fallback) {
   const parsed = Number(value);

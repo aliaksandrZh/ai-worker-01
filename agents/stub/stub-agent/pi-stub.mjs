@@ -35,6 +35,18 @@ const sessionDir = args["session-dir"] ?? "/session";
 const sessionId = args["session-id"] ?? "stub";
 const workspace = args["workspace"] ?? process.env.PI_WORKSPACE
   ?? (() => { process.stderr.write("pi-stub: PI_WORKSPACE is required\n"); process.exit(4); })();
+// STUB_STAY_ALIVE — the Bridge group's StubStayAlive state, injected as its explicit
+// "true"/"false" strings; a truthy check would read the string "false" as on, so the
+// state is parsed strictly, mirroring the bridge's env parsers (src/bridge/env.mjs —
+// its relative path differs between the repo and the baked image, so the parse is local).
+// Absent = off (tests spawn the stub directly without the injection).
+const stayAlive = (() => {
+  const value = process.env.STUB_STAY_ALIVE;
+  if (value === undefined || value === "false") return false;
+  if (value === "true") return true;
+  process.stderr.write(`pi-stub: STUB_STAY_ALIVE must be "true" or "false" (got: ${value})\n`);
+  process.exit(4);
+})();
 const behavior = process.env.STUB_BEHAVIOR || argvBehavior() || "succeed";
 // the worker_loop's spec-approval gate: the stub's simulation of the azh-worker profile
 // setting `require_spec_approval` (agent.json) — the real profile's instructions read the
@@ -249,9 +261,8 @@ function answerPrompt() {
   // one-shot sessions: after settling the agent is done with this run — exit regardless
   // of stdin state (the Bridge closes stdin after settle either way). STUB_STAY_ALIVE keeps the
   // process alive instead (exit on stdin EOF) so nudge-loop tests are deterministic — the agent
-  // answers the Bridge's follow-up prompts the same way. Strict "true": the Bridge group
-  // (Bridge:StubStayAlive) injects the explicit state, tests set it directly.
-  if (process.env.STUB_STAY_ALIVE === "true")
+  // answers the Bridge's follow-up prompts the same way.
+  if (stayAlive)
     process.stdin.on("end", () => process.exit(0));
   else
     setTimeout(() => process.exit(0), 200);
