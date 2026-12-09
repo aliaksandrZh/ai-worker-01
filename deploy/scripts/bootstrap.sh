@@ -18,8 +18,9 @@
 #      rewritten into deploy/config/settings.json (Incus:BaseImageFingerprint — the
 #      readiness gate checks the fingerprint, never the alias; the legacy .env line, if
 #      one survived from the pre-settings layout, is removed — an env override would
-#      fight the file's drift repair) and the bridge IP (`INCUS_BRIDGE_IP`) is rewritten
-#      in deploy/.env when they diverge, each fix printed. Everything else is only
+#      fight the file's drift repair) and the bridge IP (`Incus:BridgeIp`) are rewritten
+#      in deploy/config/settings.json when they diverge (the publishes interpolate the
+#      bridge IP from the settings-env export), each fix printed. Everything else is only
 #      reported. A note on
 #      POSTGRES_PASSWORD: a real password must be set BEFORE the first postgres volume
 #      initialization — compose applies it at volume init only, so `change-me` on an
@@ -53,6 +54,10 @@ PROJECT="azh"
 # the base image identity is the settings file's Incus group (ticket #132; the shared
 # readers live in deploy/config/settings-read.sh)
 source deploy/config/settings-read.sh
+# the compose exports (the Build group, the image tag, the Incus bridge IP — all from the
+# settings file) ride in the bootstrap's own shell: its docker compose runs read the same
+# interpolation the task recipes export
+source deploy/config/settings-env.sh
 SETTINGS_FILE="$SETTINGS_CONFIG"
 ALIAS="$(setting_str BaseImageAlias)"
 require_setting "Incus:BaseImageAlias" "$ALIAS"
@@ -516,16 +521,12 @@ else
   echo "» Incus:BaseImageFingerprint is in sync ($base_fp)"
 fi
 
-if [ "$(env_value INCUS_BRIDGE_IP)" != "$bridge_ip" ]; then
-  upsert_env INCUS_BRIDGE_IP "$bridge_ip"
-  echo "» drift fixed: INCUS_BRIDGE_IP → $bridge_ip"
-else
-  echo "» INCUS_BRIDGE_IP is in sync ($bridge_ip)"
-fi
-# the settings mirror must carry the same bridge IP — the compose publish (INCUS_BRIDGE_IP)
-# and the .NET mirror (Incus:BridgeIp) stay paired, and no env line overrides the file anymore
+# the bridge IP's single home is the settings file (Incus:BridgeIp); the publish value
+# compose interpolates (INCUS_BRIDGE_IP) is exported from the file by settings-env.sh
+# above and re-exported here after a fix — the bootstrap's own compose runs read it
 if [ "$(setting_str BridgeIp)" != "$bridge_ip" ]; then
   sed -i "s|^\(    \"BridgeIp\": \"\).*\"|\1${bridge_ip}\"|" "$SETTINGS_CONFIG"
+  export INCUS_BRIDGE_IP="$bridge_ip"
   echo "» drift fixed: Incus:BridgeIp → $bridge_ip"
 else
   echo "» Incus:BridgeIp is in sync ($bridge_ip)"

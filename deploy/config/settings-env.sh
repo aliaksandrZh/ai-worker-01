@@ -68,6 +68,14 @@ _settings_env_export DOCKER_COMPOSE_IMAGE  '.Build.DockerComposeImage'
 _settings_env_export GH_VERSION            '.Build.GhVersion'
 _settings_env_export AGENT_IMAGE_TAG       '.RunWorker.ImageTag'
 
+# the Incus bridge's host-side IPv4 (Incus:BridgeIp) shapes the incus layer's port
+# publishes — compose interpolates ${INCUS_BRIDGE_IP:?} from here, from the settings
+# file, not from a .env variable (the file is the value's single home). Empty = the
+# publish interpolation itself fails closed naming the variable (direct mode never
+# reaches the incus layer; a broken BridgeIp is the incus stack's problem).
+_settings_bridge_ip="$(printf '%s' "$_settings_env_json" | jq -r '.Incus.BridgeIp // empty')"
+[ -n "$_settings_bridge_ip" ] && export INCUS_BRIDGE_IP="$_settings_bridge_ip"
+
 # the profile layers build FROM the shared runtime base at the configured tag — one
 # reference, both images built with it
 export AGENT_BASE_IMAGE="agent-runtime-base:${AGENT_IMAGE_TAG}"

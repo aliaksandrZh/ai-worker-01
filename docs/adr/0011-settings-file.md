@@ -23,8 +23,8 @@ stub levers, the provisioning posture, the Run Worker's bind targets) is a
 `deploy/config/settings.json` key in its own group, like every other setting. The
 committed file carries this machine's values; `deploy/.env` keeps only what compose
 itself consumes or interpolates (`POSTGRES_*`, the published host ports — paired with
-the settings mirror where one exists —, the bind paths `STORAGE_*`/`SECRETS_*`,
-`INCUS_BRIDGE_IP`, the Grafana admin credentials), and while compose still forwards
+the settings mirror where one exists —, the bind paths `STORAGE_*`/`SECRETS_*`, the
+Grafana admin credentials), and while compose still forwards
 `Section__Name` lines, those lines are *overrides*: the host loads the settings file
 UNDER the environment variables, so env wins only where the machine must differ. The
 agent containers' internal paths stay in the settings file's Bridge group (the worker

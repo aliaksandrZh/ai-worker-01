@@ -25,7 +25,7 @@ A host-run app host (`task dev-app`) overrides its paths through `dev/env/shared
 | `POSTGRES_DB/USER/PASSWORD/HOST_PORT` | postgres, connection strings | the DB itself |
 | `STORAGE_ROOT`, `STORAGE_HOST_ROOT` | the compose bind of the run tree | host paths; the file's `RunWorker:WorkspaceRoot`/`WorkspaceHostRoot` are the .NET mirrors — edit the bind pair and the file keys together (a host-run app host overrides them through shared.env) |
 | `SECRETS_DIR`, `SECRETS_HOST_DIR` | the compose bind of the secret files | the file's `RunWorker:SecretsDir`/`SecretsHostDir` are the .NET mirrors — same pairing |
-| `INCUS_BRIDGE_IP` | the app-host and registry publishes on the bridge | shapes the publishes; the file's `Incus:BridgeIp` is the .NET mirror — Bootstrap drift-repairs both |
+| `INCUS_BRIDGE_IP` | the app-host and registry publishes on the bridge | shapes the publishes; its value is exported from the settings file (`Incus:BridgeIp`) by `settings-env.sh` — no `.env` variable carries it |
 | `REGISTRY_HOST_PORT` | the registry publish | the file's `Incus:RegistryPort` is the .NET mirror |
 | `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | the observability publishes | |
 | `GRAFANA_ADMIN_USER/PASSWORD` | grafana | third-party image credentials |

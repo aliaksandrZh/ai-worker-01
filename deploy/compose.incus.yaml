@@ -6,10 +6,9 @@
 # Requires (the ADR-0011 amendment: every machine value is a settings-file key —
 # deploy/config/settings.json carries this machine's posture: RunWorker:ProvisionMode,
 # Incus:Endpoint/CertificateFile/Project/BridgeIp/ServerFingerprint/RegistryPort, and
-# Bootstrap re-syncs Incus:BaseImageFingerprint into the file after each rebuild):
-#   INCUS_BRIDGE_IP in deploy/.env — the managed bridge's host-side IPv4, e.g. 10.154.34.1
-#   (`incus network get incusbr0`); it shapes the port publishes below, and the file's
-#   Incus:BridgeIp must carry the same value (Bootstrap drift-repairs both)
+# Bootstrap re-syncs Incus:BaseImageFingerprint and Incus:BridgeIp into the file):
+#   the publishes below interpolate INCUS_BRIDGE_IP from the settings file
+#   (deploy/config/settings-env.sh exports it) — no .env variable carries it
 #
 # Requires the one-time hardened-transport setup (ticket #92):
 #   bash deploy/incus/projects/setup-azh-project.sh — creates the project `azh`, generates the client
