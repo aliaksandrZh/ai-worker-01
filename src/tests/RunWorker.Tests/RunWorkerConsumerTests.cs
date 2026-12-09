@@ -52,6 +52,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(new IncusOptions()),
             NullLogger<RunWorkerConsumer>.Instance);
@@ -63,6 +64,7 @@ public sealed class RunWorkerConsumerTests : IAsyncLifetime
         string? workspaceHostRoot = null, string? stubBehavior = null, IWorkflowVmManager? vmManager = null) =>
         new(new StaticProvisionerSource(_docker), _log, _log, _store, vmManager ?? NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o =>
             {
                 o.WorkspaceRoot = _workspace;

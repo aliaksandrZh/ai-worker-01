@@ -16,16 +16,22 @@ exceptions: profile secret *names* and `profile_resume_session` stay frozen into
 provisioning record as a fact — a mid-run mode flip must not move provisioning between
 the host daemon and the VM (ADR-0010's isolation).
 
-`deploy/.env` keeps only the **machine plane** — everything compose or the machine
-resolves before or without .NET: `POSTGRES_*`, published host ports *together with their
-.NET mirrors* (the registry port, the Incus callback port — a publish value and its
-mirror must not be editable in separate places), bind paths (`STORAGE_*`, `SECRETS_*`),
-`INCUS_BRIDGE_IP`, the Incus endpoint, certificate, server/base-image fingerprints and
-project, the PAT file paths, the Grafana admin credentials, the CI stub levers, the provisioning
-posture (ADR-0010's mode — it depends on what the machine has; CI has no Incus), and the
-container-internal bind targets the compose mounts pair with (`/var/lib/pi-agent/runs`,
-`/etc/pi-agent/secrets`). The posture is an agent-level knob in the larger picture — a
-repository/agent-scoped value later, not a system setting.
+**Amendment (the machine plane collapses into the file, ticket #132):** there is no
+separate machine plane — every machine value (the Incus endpoint, certificate path and
+fingerprints, the project, the bridge IP, the registry port, the PAT file paths, the
+stub levers, the provisioning posture, the Run Worker's bind targets) is a
+`deploy/config/settings.json` key in its own group, like every other setting. The
+committed file carries this machine's values; `deploy/.env` keeps only the credential
+pairs (`POSTGRES_USER/PASSWORD`, `GRAFANA_ADMIN_USER/PASSWORD` — each user name travels
+with its password), and `settings-env.sh` exports the file's compose-facing values (the
+bind sources, the published ports, the bridge IP, the build pins) for compose
+interpolation. The host loads the settings file
+UNDER the environment variables, so a host-run app host can still override through
+`dev/env/shared.env`. The
+agent containers' internal paths stay in the settings file's Bridge group (the worker
+injects them into the container, and they double as the container bind targets so mounts
+and runtime can never disagree). The posture is an agent-level knob in the larger
+picture — a repository/agent-scoped value later, not a system setting.
 
 The **repository registry is the only configuration that lives in Postgres**:
 `repositories.json` is deleted and the registry becomes rows

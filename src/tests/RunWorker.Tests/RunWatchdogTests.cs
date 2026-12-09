@@ -46,6 +46,7 @@ public sealed class RunWatchdogTests : IAsyncLifetime
         _consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o =>
                 o.WorkspaceRoot = Path.Combine(Path.GetTempPath(), "pi-watchdog-tests", Guid.NewGuid().ToString("N")))),
             Options.Create(new IncusOptions()),

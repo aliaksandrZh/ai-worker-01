@@ -77,5 +77,5 @@ it.
 | Knob | Meaning |
 |---|---|
 | `Workers:Publisher:Enabled` | run the publisher on this instance |
-| `PI_AGENT_GITHUB_WRITE_PAT_FILE` | the Publisher's write credential — the mounted read-only secret file path (`PI_AGENT_GITHUB_PAT_FILE` is the sync-side read credential) |
+| `GitHub:WritePatFile` | the Publisher's write credential — the mounted read-only secret file path (`GitHub:SyncPatFile` is the sync-side read credential); settings-file keys (ADR-0011), the values stay in the host-managed files |
 | `VisibilityTimeout`, `MaxAttempts`, `Batch` | inherited from the EventLog contract |

@@ -68,7 +68,16 @@ public sealed class IncusSettingsTests
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
               "WorkspaceRoot": "/vm/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """);
 
@@ -82,6 +91,15 @@ public sealed class IncusSettingsTests
         Assert.Equal(13, options.VmAgentBootTimeoutSeconds);
         Assert.Equal("/vm/workspaces", options.WorkspaceRoot);
         Assert.Equal("40-tcp-listener.conf", options.DaemonDropInName);
+        Assert.Equal("incusbr0", options.BridgeNetwork);
+        Assert.Equal(2375, options.DockerDaemonPort);
+        Assert.Equal("azh-run-base", options.BaseImageAlias);
+        Assert.Equal("azh-img-build", options.BaseImageBuildVm);
+        Assert.Equal(600, options.OperationWaitSeconds);
+        Assert.Equal(5, options.ConnectTimeoutSeconds);
+        Assert.Equal(3, options.ReadinessTimeoutSeconds);
+        Assert.Equal(1, options.AgentBootPollIntervalSeconds);
+        Assert.Equal(1, options.DaemonPollIntervalSeconds);
         // the machine plane rides in through env, not the file
         Assert.Equal("https://127.0.0.1:8443", options.Endpoint);
         Assert.Equal("10.154.34.1", options.BridgeIp);
@@ -102,7 +120,16 @@ public sealed class IncusSettingsTests
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
               "WorkspaceRoot": "/vm/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """));
 
@@ -123,7 +150,16 @@ public sealed class IncusSettingsTests
               "DaemonRestartTimeoutSeconds": 12,
               "VmAgentBootTimeoutSeconds": 13,
               "WorkspaceRoot": "/vm/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """));
 
@@ -149,7 +185,16 @@ public sealed class IncusSettingsTests
                   "DaemonRestartTimeoutSeconds": 12,
                   "VmAgentBootTimeoutSeconds": 13,
                   "WorkspaceRoot": "/vm/workspaces",
-                  "DaemonDropInName": "{{bad}}"
+                  "DaemonDropInName": "{{bad}}",
+                  "BridgeNetwork": "incusbr0",
+                  "DockerDaemonPort": 2375,
+                  "BaseImageAlias": "azh-run-base",
+                  "BaseImageBuildVm": "azh-img-build",
+                  "OperationWaitSeconds": 600,
+                  "ConnectTimeoutSeconds": 5,
+                  "ReadinessTimeoutSeconds": 3,
+                  "AgentBootPollIntervalSeconds": 1,
+                  "DaemonPollIntervalSeconds": 1
                 }
                 """));
 

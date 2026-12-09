@@ -16,10 +16,10 @@ tasks:
     desc: 'Run the pi-agent control plane (postgres, one-shot migrator, app-host with all EventLog consumers, logging stack; uses deploy/.env)'
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up migrator
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml up migrator
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait loki alloy grafana
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait --no-deps app-host
 
   run-incus:
     desc: 'The incus-mode stack (task run layered with deploy/compose.incus.yaml — the bridge-only port publications and the Incus transport knobs; requires `task incus-setup-azh` once). Verbatim short form of the documented layered command'
@@ -27,33 +27,35 @@ tasks:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
       # the registry is a runtime dependency in incus mode: the VM daemons pull the agent
       # images through it at container create (the base `run` does not need it)
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait registry
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait postgres
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up migrator
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait loki alloy grafana
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait --no-deps app-host
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait registry
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait postgres
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up migrator
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait loki alloy grafana
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait --no-deps app-host
 
   rebuild:
     desc: Rebuild control-plane images from current src/ (build only — starts nothing; run `task run` after)
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml build
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml build
 
   log:
     desc: Follow control-plane logs
     cmds:
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml logs -f --tail=50
+      # compose parses the whole file (incl. the Build-group image refs), so even a logs
+      # command needs the settings-exported interpolation values
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml logs -f --tail=50
 
   down:
     desc: Stop the control plane (volumes kept)
     cmds:
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml down
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml down
 
   dev-db:
     desc: Start the host-run debugging infra (postgres only, published on 127.0.0.1:5432)
     cmds:
       - test -f deploy/.env || cp deploy/.env.example deploy/.env
-      - docker compose --env-file deploy/.env -f deploy/compose.yaml up -d postgres --wait
+      - source deploy/config/settings-env.sh && docker compose --env-file deploy/.env -f deploy/compose.yaml up -d postgres --wait
 
   dev-app:
     desc: Run the app host on the host (apply EF migrations first)
@@ -63,9 +65,9 @@ tasks:
       PI_AGENT_CONFIG_DIR: deploy/config
       PI_AGENT_GITHUB_PAT_FILE: secrets/github-sync-pat.txt
       PI_AGENT_GITHUB_WRITE_PAT_FILE: secrets/github-write-pat.txt
-      Publisher__PatFile: secrets/github-write-pat.txt
+      # the machine plane only: the app settings (incl. RunWorker:CallbackBaseUrl) come
+      # from the settings file above; RunWorker stays off on the host (below)
       RunWorker__WorkspaceRoot: runtime/runs
-      RunWorker__CallbackBaseUrl: http://localhost:8080
       Workers__Orchestrator__Enabled: "true"
       Workers__Publisher__Enabled: "true"
       Workers__GithubSync__Enabled: "true"
@@ -75,26 +77,38 @@ tasks:
       - dotnet run --project src/Hosts/AppHost --no-launch-profile
 
   build-agents:
-    desc: 'Build the shared agent runtime base, then every agent profile image (agent-<profile>:latest, idempotent :latest overwrite) the Run Worker starts; pushes them to the local registry for the Incus VM daemons'
+    desc: 'Build the shared agent runtime base, then every agent profile image (agent-<profile>:<RunWorker:ImageTag>) the Run Worker starts; pushes them to the local registry for the Incus VM daemons. The image pins and the tag come from deploy/config/settings.json (Build group + RunWorker:ImageTag, ticket #132 — exported by deploy/config/settings-env.sh)'
     cmds:
       - cmd: |
           set -e
           # the local registry the VM daemons mirror (ticket #85): the VM daemon pulls the
           # plain image name and the mirror serves it — Docker Hub-shaped references resolve
-          # under library/, so the push path is 127.0.0.1:5000/library/agent-<profile>
+          # under library/, so the push path is 127.0.0.1:<REGISTRY_HOST_PORT>/library/agent-<profile>
           test -f deploy/.env || cp deploy/.env.example deploy/.env
+          # the build plane (the settings file's Build group + the agent image tag) — the
+          # Dockerfiles take the pins as build args, nothing duplicates them
+          source deploy/config/settings-env.sh
           # layered: in incus mode the bridge publish on the registry is a runtime
           # dependency (the VM daemons' mirror) — the base-only command recreated the
           # service without it and degraded a running stack (observed)
           docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.incus.yaml up -d --wait registry
           REGISTRY="127.0.0.1:${REGISTRY_HOST_PORT:-5000}"
-          docker build -t agent-runtime-base:latest agents/_runtime
+          docker build \
+            --build-arg NODE_IMAGE="$NODE_IMAGE" \
+            --build-arg PI_VERSION="$PI_VERSION" \
+            -t "agent-runtime-base:${AGENT_IMAGE_TAG}" agents/_runtime
           for p in agents/*/; do
             n=$(basename "$p")
             [ "$n" = "_runtime" ] && continue
-            docker build -t "agent-$n:latest" "$p" || exit 1
-            docker tag "agent-$n:latest" "$REGISTRY/library/agent-$n:latest"
-            docker push "$REGISTRY/library/agent-$n:latest"
+            docker build \
+              --build-arg AGENT_BASE_IMAGE="$AGENT_BASE_IMAGE" \
+              --build-arg DOTNET_SDK_IMAGE="$DOTNET_SDK_IMAGE" \
+              --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMAGE" \
+              --build-arg DOCKER_COMPOSE_IMAGE="$DOCKER_COMPOSE_IMAGE" \
+              --build-arg GH_VERSION="$GH_VERSION" \
+              -t "agent-$n:${AGENT_IMAGE_TAG}" "$p" || exit 1
+            docker tag "agent-$n:${AGENT_IMAGE_TAG}" "$REGISTRY/library/agent-$n:${AGENT_IMAGE_TAG}"
+            docker push "$REGISTRY/library/agent-$n:${AGENT_IMAGE_TAG}"
           done
 
   incus-base-image:

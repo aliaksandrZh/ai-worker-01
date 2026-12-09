@@ -82,6 +82,16 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "AwaitingUserLabel": "awaiting-user",
                 "ProfileResumeSession": { "azh-worker": true }
               },
+              "GithubSync": {
+                "PollIntervalSeconds": 60,
+                "BotLogin": "jsxhuz",
+                "PageSize": 100
+              },
+              "GitHub": {
+                "HttpTimeoutSeconds": 30,
+                "SyncPatFile": "/etc/pi-agent/secrets/github-sync-pat.txt",
+                "WritePatFile": "/etc/pi-agent/secrets/github-write-pat.txt"
+              },
               "RunWorker": {
                 "RunTimeoutSeconds": 14400,
                 "StopGraceSeconds": 60,
@@ -90,7 +100,77 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
                 "IdleVmStopMinutes": 10,
                 "AgentNetwork": "pi-agent-net",
                 "CallbackBaseUrl": "http://app-host:8080",
-                "ImageTag": "latest"
+                "ImageTag": "latest",
+                "WorkspaceRoot": "/var/lib/pi-agent/runs",
+                "WorkspaceHostRoot": "/var/lib/pi-agent/runs",
+                "SecretsDir": "/etc/pi-agent/secrets",
+                "SecretsHostDir": "/etc/pi-agent/secrets",
+                "ProvisionMode": "direct",
+                "StubBehavior": "succeed",
+                "StubSpecApproval": false,
+                "IncusCallbackPort": 8080,
+                "ContainerStartTimeoutSeconds": 30,
+                "ContainerStatusPollIntervalSeconds": 1,
+                "WatchdogPollIntervalSeconds": 30
+              },
+              "Docker": {
+                "SocketPath": "/var/run/docker.sock",
+                "SocketConnectTimeoutSeconds": 5,
+                "ReadinessConnectTimeoutSeconds": 2,
+                "ReadinessRequestTimeoutSeconds": 3
+              },
+              "Bridge": {
+                "HttpDeliveryTimeoutSeconds": 30,
+                "RetryBackoffSeconds": [1, 2, 4, 8, 16, 30],
+                "TerminalRetryIntervalSeconds": 30,
+                "EmptySpoolPollIntervalMs": 200,
+                "RpcCommandTimeoutMs": 60000,
+                "StopSettleWaitMs": 30000,
+                "StdinGraceMs": 10000,
+                "SigtermGraceMs": 5000,
+                "ChildProcessPollIntervalMs": 250,
+                "ChildProcessWaitIntervalMs": 3000,
+                "InputFile": "/run/input.json",
+                "Workspace": "/workspace",
+                "SessionDir": "/session",
+                "LogsDir": "/logs",
+                "SpoolDir": "/spool",
+                "MaxLogMb": 50,
+                "GitAuthorName": "pi-coder-agent",
+                "GitAuthorEmail": "pi-coder-agent@users.noreply.github.com",
+                "AgentManifest": "/opt/pi-agent/profile/agent.json",
+                "CcCompletionGuard": "",
+                "StubStayAlive": false
+              },
+              // the Incus group is registered with the worker in both postures; direct mode
+              // never reads it — the keys ride along so the fixture file mirrors the committed one
+              "Incus": {
+                "Endpoint": "https://127.0.0.1:8443",
+                "CertificateFile": "/etc/pi-agent/secrets/incus-client.pem",
+                "Project": "azh",
+                "ServerFingerprint": "",
+                "BaseImageFingerprint": "",
+                "BridgeIp": "10.154.34.1",
+                "RegistryPort": 5000,
+                "VmCpu": 6,
+                "VmMemory": "6GiB",
+                "MaxActiveVms": 3,
+                "DaemonPortBase": 23000,
+                "DaemonPortRange": 200,
+                "VmStartTimeoutSeconds": 120,
+                "DaemonRestartTimeoutSeconds": 30,
+                "VmAgentBootTimeoutSeconds": 60,
+                "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
+                "DaemonDropInName": "40-tcp-listener.conf",
+                "BridgeNetwork": "incusbr0",
+                "DockerDaemonPort": 2375,
+                "BaseImageAlias": "azh-run-base",
+                "BaseImageBuildVm": "azh-img-build",
+                "OperationWaitSeconds": 600,
+                "ConnectTimeoutSeconds": 5,
+                "ReadinessTimeoutSeconds": 3,
+                "AgentBootPollIntervalSeconds": 1,
+                "DaemonPollIntervalSeconds": 1
               }
             }
             """);
@@ -102,7 +182,9 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:RunWorker:Enabled"] = "true",
             ["Workers:Publisher:Enabled"] = "true",
+            ["Workers:GithubSync:Enabled"] = "false",
             ["RunWorker:WorkspaceRoot"] = _workspaceRoot,
+            ["RunWorker:WorkspaceHostRoot"] = _workspaceRoot,
             ["RunWorker:SecretsDir"] = "",
             ["RunWorker:SecretsHostDir"] = "",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
@@ -1229,7 +1311,7 @@ public sealed class WorkflowRunWorkerPipelineTests : IAsyncLifetime
         }
 
         public Task<bool> StartAndWaitRunningAsync(
-            string container, TimeSpan timeout, CancellationToken cancellationToken) =>
+            string container, TimeSpan timeout, TimeSpan pollInterval, CancellationToken cancellationToken) =>
             Task.FromResult(StartReturnsRunning);
 
         public Task<ContainerSnapshot> GetContainerStateAsync(

@@ -14,10 +14,14 @@
 #   2. Transport repair — when the `azh` project or the client certificate is missing,
 #      the idempotent deploy/incus/projects/setup-azh-project.sh is invoked (it fails
 #      closed on trust drift and names both remedies).
-#   3. Drift convergence — Incus is the source of truth: the base image fingerprint
-#      (`Incus__BaseImageFingerprint`, readiness checks the fingerprint, never the alias)
-#      and the bridge IP (`INCUS_BRIDGE_IP`) are rewritten in deploy/.env when they
-#      diverge, each fix printed. Everything else is only reported. A note on
+#   3. Drift convergence — Incus is the source of truth: the base image fingerprint is
+#      rewritten into deploy/config/settings.json (Incus:BaseImageFingerprint — the
+#      readiness gate checks the fingerprint, never the alias; the legacy .env line, if
+#      one survived from the pre-settings layout, is removed — an env override would
+#      fight the file's drift repair) and the bridge IP (`Incus:BridgeIp`) are rewritten
+#      in deploy/config/settings.json when they diverge (the publishes interpolate the
+#      bridge IP from the settings-env export), each fix printed. Everything else is only
+#      reported. A note on
 #      POSTGRES_PASSWORD: a real password must be set BEFORE the first postgres volume
 #      initialization — compose applies it at volume init only, so `change-me` on an
 #      already-initialized volume is harmless and is NOT treated as a missing value.
@@ -47,7 +51,16 @@ ENV_EXAMPLE="deploy/.env.example"
 SETTINGS_CONFIG="deploy/config/settings.json"
 SECRETS_DIR="secrets"
 PROJECT="azh"
-ALIAS="azh-run-base"
+# the base image identity is the settings file's Incus group (ticket #132; the shared
+# readers live in deploy/config/settings-read.sh)
+source deploy/config/settings-read.sh
+# the compose exports (the Build group, the image tag, the Incus bridge IP — all from the
+# settings file) ride in the bootstrap's own shell: its docker compose runs read the same
+# interpolation the task recipes export
+source deploy/config/settings-env.sh
+SETTINGS_FILE="$SETTINGS_CONFIG"
+ALIAS="$(setting_str BaseImageAlias)"
+require_setting "Incus:BaseImageAlias" "$ALIAS"
 COMPOSE="docker compose --env-file deploy/.env -f deploy/compose.yaml"
 COMPOSE_INCUS="$COMPOSE -f deploy/compose.incus.yaml"
 COMPOSE_PROJECT="pi-agent-control-plane"
@@ -195,14 +208,39 @@ def resumemap($p):   # Orchestrator:ProfileResumeSession — profile → boolean
     | flatten
   end;
 
+def posints($p):   # a non-empty array of positive integers (Bridge:RetryBackoffSeconds)
+  if (type == "array") and (length > 0) and ([.[] | (type == "number") and (. > 0) and (. == floor)] | all)
+  then [] else e($p; "must be a non-empty sequence of positive integers") end;
+
+def boolean($p):   # a JSON boolean (Bridge:StubStayAlive)
+  if type == "boolean" then [] else e($p; "must be a boolean") end;
+
+def stringish($p):   # a JSON string, possibly empty (Bridge:CcCompletionGuard — empty = off)
+  if type == "string" then [] else e($p; "must be a string (empty = off)") end;
+
+def gates($p):   # Workers:<Name>:Enabled — the per-worker gate object
+  if type != "object" then e($p; "must be a gate object")
+  elif has("Enabled") | not then e($p + ":Enabled"; "is missing from the settings file")
+  elif (.Enabled | type) != "boolean" then e($p + ":Enabled"; "must be a boolean")
+  else [] end;
+
+def mode($p):   # RunWorker:ProvisionMode — the provisioning posture (ADR-0010)
+  if (type == "string") and ((["direct", "incus"] | index(.)) != null)
+  then [] else e($p; "must be direct or incus") end;
+
 def valid($spec; $p):
   if $spec[0] == "posint" then posint($p)
   elif $spec[0] == "nonnegint" then nonnegint($p)
   elif $spec[0] == "nonempty" then nonempty($spec[1]; $p)
+  elif $spec[0] == "gates" then gates($p)
+  elif $spec[0] == "mode" then mode($p)
   elif $spec[0] == "perm" then perm($p)
   elif $spec[0] == "names" then names($p)
   elif $spec[0] == "labels" then labels($p)
   elif $spec[0] == "resumemap" then resumemap($p)
+  elif $spec[0] == "posints" then posints($p)
+  elif $spec[0] == "boolean" then boolean($p)
+  elif $spec[0] == "stringish" then stringish($p)
   else [] end;
 
 def group($name; $spec):
@@ -226,7 +264,17 @@ def group($name; $spec):
     Batch: ["posint"] }),
   group("GithubSync"; {
     PollIntervalSeconds: ["posint"],
-    BotLogin: ["nonempty", "login"] }),
+    BotLogin: ["nonempty", "login"],
+    PageSize: ["posint"] }),
+  group("GitHub"; {
+    HttpTimeoutSeconds: ["posint"],
+    SyncPatFile: ["nonempty", "secret file path"],
+    WritePatFile: ["nonempty", "secret file path"] }),
+  group("Workers"; {
+    Orchestrator: ["gates"],
+    Publisher: ["gates"],
+    GithubSync: ["gates"],
+    RunWorker: ["gates"] }),
   group("Orchestrator"; {
     MinCommandPermission: ["perm"],
     WorkerProfile: ["nonempty", "profile name"],
@@ -237,6 +285,13 @@ def group($name; $spec):
     AwaitingUserLabel: ["nonempty", "label"],
     ProfileResumeSession: ["resumemap"] }),
   group("Incus"; {
+    Endpoint: ["nonempty", "daemon endpoint"],
+    CertificateFile: ["stringish"],
+    Project: ["nonempty", "project name"],
+    ServerFingerprint: ["stringish"],
+    BaseImageFingerprint: ["stringish"],
+    BridgeIp: ["stringish"],
+    RegistryPort: ["posint"],
     VmCpu: ["posint"],
     VmMemory: ["nonempty", "memory limit"],
     MaxActiveVms: ["nonnegint"],
@@ -245,7 +300,63 @@ def group($name; $spec):
     VmStartTimeoutSeconds: ["posint"],
     DaemonRestartTimeoutSeconds: ["posint"],
     VmAgentBootTimeoutSeconds: ["posint"],
-    WorkspaceRoot: ["nonempty", "VM-internal path"] }),
+    WorkspaceRoot: ["nonempty", "VM-internal path"],
+    BridgeNetwork: ["nonempty", "network name"],
+    DockerDaemonPort: ["posint"],
+    BaseImageAlias: ["nonempty", "image alias"],
+    BaseImageBuildVm: ["nonempty", "VM name"],
+    OperationWaitSeconds: ["posint"],
+    ConnectTimeoutSeconds: ["posint"],
+    ReadinessTimeoutSeconds: ["posint"],
+    AgentBootPollIntervalSeconds: ["posint"],
+    DaemonPollIntervalSeconds: ["posint"] }),
+  group("Docker"; {
+    SocketPath: ["nonempty", "socket path"],
+    SocketConnectTimeoutSeconds: ["posint"],
+    ReadinessConnectTimeoutSeconds: ["posint"],
+    ReadinessRequestTimeoutSeconds: ["posint"] }),
+  group("Bridge"; {
+    HttpDeliveryTimeoutSeconds: ["posint"],
+    RetryBackoffSeconds: ["posints"],
+    TerminalRetryIntervalSeconds: ["posint"],
+    EmptySpoolPollIntervalMs: ["posint"],
+    RpcCommandTimeoutMs: ["posint"],
+    StopSettleWaitMs: ["posint"],
+    StdinGraceMs: ["posint"],
+    SigtermGraceMs: ["posint"],
+    ChildProcessPollIntervalMs: ["posint"],
+    ChildProcessWaitIntervalMs: ["posint"],
+    InputFile: ["nonempty", "container path"],
+    Workspace: ["nonempty", "container path"],
+    SessionDir: ["nonempty", "container path"],
+    LogsDir: ["nonempty", "container path"],
+    SpoolDir: ["nonempty", "container path"],
+    MaxLogMb: ["posint"],
+    GitAuthorName: ["nonempty", "git author name"],
+    GitAuthorEmail: ["nonempty", "git author email"],
+    AgentManifest: ["nonempty", "manifest path"],
+    CcCompletionGuard: ["stringish"],
+    StubStayAlive: ["boolean"] }),
+  group("Deploy"; {
+    PostgresDb: ["nonempty", "database name"],
+    PostgresHostPort: ["posint"],
+    LokiHostPort: ["posint"],
+    GrafanaHostPort: ["posint"] }),
+  group("Build"; {
+    PiVersion: ["nonempty", "version pin"],
+    NodeImage: ["nonempty", "image pin"],
+    DotnetSdkImage: ["nonempty", "image pin"],
+    DotnetAspnetImage: ["nonempty", "image pin"],
+    DockerCliImage: ["nonempty", "image pin"],
+    DockerComposeImage: ["nonempty", "image pin"],
+    GhVersion: ["nonempty", "version pin"],
+    DockerCeVersion: ["nonempty", "version pin"],
+    LazydockerVersion: ["nonempty", "version pin"],
+    PostgresImage: ["nonempty", "image pin"],
+    RegistryImage: ["nonempty", "image pin"],
+    LokiImage: ["nonempty", "image pin"],
+    AlloyImage: ["nonempty", "image pin"],
+    GrafanaImage: ["nonempty", "image pin"] }),
   group("RunWorker"; {
     RunTimeoutSeconds: ["posint"],
     StopGraceSeconds: ["nonnegint"],
@@ -254,7 +365,18 @@ def group($name; $spec):
     IdleVmStopMinutes: ["posint"],
     AgentNetwork: ["nonempty", "network name"],
     CallbackBaseUrl: ["nonempty", "base URL"],
-    ImageTag: ["nonempty", "tag"] }) ]
+    ImageTag: ["nonempty", "tag"],
+    WorkspaceRoot: ["nonempty", "run-tree root"],
+    WorkspaceHostRoot: ["stringish"],
+    SecretsDir: ["stringish"],
+    SecretsHostDir: ["stringish"],
+    ProvisionMode: ["mode"],
+    StubBehavior: ["nonempty", "stub lever"],
+    StubSpecApproval: ["boolean"],
+    IncusCallbackPort: ["posint"],
+    ContainerStartTimeoutSeconds: ["posint"],
+    ContainerStatusPollIntervalSeconds: ["posint"],
+    WatchdogPollIntervalSeconds: ["posint"] }) ]
 | flatten | .[]
 ';
 
@@ -294,29 +416,12 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
   dedup_env
-  # the values Bootstrap cannot repair: presence + non-placeholder
-  # (fingerprint and bridge IP are repaired later, so they are not checked here)
-  for key in POSTGRES_DB POSTGRES_USER POSTGRES_HOST_PORT STORAGE_ROOT STORAGE_HOST_ROOT \
-             SECRETS_DIR SECRETS_HOST_DIR RunWorker__ProvisionMode Incus__Endpoint \
-             REGISTRY_HOST_PORT LOKI_HOST_PORT GRAFANA_HOST_PORT GRAFANA_ADMIN_USER \
-             GRAFANA_ADMIN_PASSWORD; do
+  # deploy/.env carries ONLY the credential pairs (ADR-0001) — the values Bootstrap
+  # cannot repair: presence + non-placeholder. Every other value is a settings-file key,
+  # validated by the schema check below.
+  for key in POSTGRES_USER POSTGRES_PASSWORD GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD; do
     if missing_value "$(env_value "$key")"; then
       problem "$ENV_FILE: '$key' is missing or a placeholder" "set a real value in $ENV_FILE (see the comment next to it in $ENV_EXAMPLE)"
-    fi
-  done
-
-  # the *_HOST_* values must be ABSOLUTE and match their compose bind source
-  for pair in "STORAGE_ROOT:../runtime/runs:STORAGE_HOST_ROOT" "SECRETS_DIR:../secrets:SECRETS_HOST_DIR"; do
-    IFS=: read -r rel rel_default abs <<< "$pair"
-    relv="$(env_value "$rel")"; relv="${relv:-$rel_default}"   # fall back to the compose default
-    absv="$(env_value "$abs")"
-    if [ -n "$absv" ]; then
-      rel_abs="$(cd "$(dirname "$ENV_FILE")" && realpath -m "$relv" 2>/dev/null || true)"
-      if [ "$absv" != "$rel_abs" ]; then
-        problem "$ENV_FILE: '$abs' ($absv) does not match the absolute path of '$rel' ($relv)" "set '$abs' to the absolute host path of '$rel' resolved from deploy/ (the Run Worker resolves these paths on the host)"
-      fi
-    else
-      problem "$ENV_FILE: '$abs' is missing" "set '$abs' to the absolute host path of '$rel' (resolved from deploy/: $relv)"
     fi
   done
 fi
@@ -386,20 +491,33 @@ if [ "$REBUILD_BASE" = 1 ]; then
 fi
 
 base_fp="$(incus image list --format json "$ALIAS" | jq -r '.[0].fingerprint')"
-bridge_ip="$(incus network get incusbr0 ipv4.address | cut -d/ -f1)"
+# the managed bridge's name is the settings file's Incus:BridgeNetwork (ticket #132)
+BRIDGE_NETWORK="$(setting_str BridgeNetwork)"
+require_setting "Incus:BridgeNetwork" "$BRIDGE_NETWORK"
+bridge_ip="$(incus network get "$BRIDGE_NETWORK" ipv4.address | cut -d/ -f1)"
 
-if [ "$(env_value Incus__BaseImageFingerprint)" != "$base_fp" ]; then
-  upsert_env Incus__BaseImageFingerprint "$base_fp"
-  echo "» drift fixed: Incus__BaseImageFingerprint → $base_fp"
+if [ -n "$(env_value Incus__BaseImageFingerprint)" ]; then
+  # the fingerprint moved into the settings file (Incus:BaseImageFingerprint): drop the
+  # legacy .env line — an env override would forever shadow the file's drift repair
+  sed -i '/^Incus__BaseImageFingerprint=/d' "$ENV_FILE"
+  echo "» legacy Incus__BaseImageFingerprint removed from $ENV_FILE (the key lives in $SETTINGS_CONFIG now)"
+fi
+if [ "$(setting_str BaseImageFingerprint)" != "$base_fp" ]; then
+  sed -i "s|^\(    \"BaseImageFingerprint\": \"\).*\"|\1${base_fp}\"|" "$SETTINGS_CONFIG"
+  echo "» drift fixed: Incus:BaseImageFingerprint → $base_fp"
 else
-  echo "» Incus__BaseImageFingerprint is in sync ($base_fp)"
+  echo "» Incus:BaseImageFingerprint is in sync ($base_fp)"
 fi
 
-if [ "$(env_value INCUS_BRIDGE_IP)" != "$bridge_ip" ]; then
-  upsert_env INCUS_BRIDGE_IP "$bridge_ip"
-  echo "» drift fixed: INCUS_BRIDGE_IP → $bridge_ip"
+# the bridge IP's single home is the settings file (Incus:BridgeIp); the publish value
+# compose interpolates (INCUS_BRIDGE_IP) is exported from the file by settings-env.sh
+# above and re-exported here after a fix — the bootstrap's own compose runs read it
+if [ "$(setting_str BridgeIp)" != "$bridge_ip" ]; then
+  sed -i "s|^\(    \"BridgeIp\": \"\).*\"|\1${bridge_ip}\"|" "$SETTINGS_CONFIG"
+  export INCUS_BRIDGE_IP="$bridge_ip"
+  echo "» drift fixed: Incus:BridgeIp → $bridge_ip"
 else
-  echo "» INCUS_BRIDGE_IP is in sync ($bridge_ip)"
+  echo "» Incus:BridgeIp is in sync ($bridge_ip)"
 fi
 
 # ── 4. build everything ─────────────────────────────────────────────────────────────
@@ -417,14 +535,18 @@ fi
 echo "── 5/5 end-state ────────────────────────────────────────────────"
 FAILURES=0
 
-# every agent profile image (agents/<profile>/ → agent-<profile>:latest)
+# the agent image tag is the settings file's RunWorker:ImageTag (ticket #132)
+AGENT_IMAGE_TAG="$(setting_str ImageTag)"
+require_setting "RunWorker:ImageTag" "$AGENT_IMAGE_TAG"
+
+# every agent profile image (agents/<profile>/ → agent-<profile>:<ImageTag>)
 for dir in agents/*/; do
   profile="$(basename "$dir")"
   [ "$profile" = "_runtime" ] && continue
-  if docker image inspect "agent-${profile}:latest" >/dev/null 2>&1; then
-    echo "» agent image present: agent-${profile}:latest"
+  if docker image inspect "agent-${profile}:${AGENT_IMAGE_TAG}" >/dev/null 2>&1; then
+    echo "» agent image present: agent-${profile}:${AGENT_IMAGE_TAG}"
   else
-    echo "✗ agent image missing: agent-${profile}:latest" >&2
+    echo "✗ agent image missing: agent-${profile}:${AGENT_IMAGE_TAG}" >&2
     FAILURES=$((FAILURES + 1))
   fi
 done
@@ -442,7 +564,7 @@ done
 
 # the local registry (up after build-agents' layered `up registry`; in --fast mode a
 # down registry is a note, not a failure — Bootstrap started nothing)
-registry_port="$(env_value REGISTRY_HOST_PORT)"
+registry_port="$(setting_str RegistryPort)"
 registry_port="${registry_port:-5000}"
 if curl -fsS --max-time 5 "http://127.0.0.1:${registry_port}/v2/_catalog?n=100" >/dev/null 2>&1; then
   echo "» local registry answers on 127.0.0.1:${registry_port}"
@@ -472,7 +594,7 @@ fi
 
 echo
 echo "═══════════════════════════════════════════════════════════════════"
-echo "» converged. provision mode: $(env_value RunWorker__ProvisionMode)"
+echo "» converged. provision mode: $(setting_str ProvisionMode) (the settings file)"
 echo "» base image fingerprint: $base_fp"
 echo "» bridge IP: $bridge_ip"
 echo "» next: task run-incus"

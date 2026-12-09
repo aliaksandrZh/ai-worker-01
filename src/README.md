@@ -44,7 +44,9 @@ Outside `src/` (repo root):
 ```sh
 task run                  # postgres → migrator → app-host + logging stack; --wait gates a green start
                           # after any src/ change: task rebuild first, then task run
-docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
+# compose parses the whole file, so even an exec needs the settings-exported build values
+source deploy/config/settings-env.sh \
+  && docker compose --env-file deploy/.env -f deploy/compose.yaml exec app-host curl -sf localhost:8080/healthz
 task log                  # each service logs JSON lines
 open http://localhost:3000 # the same logs in one place: "Pi Agent Logs" dashboard (admin / GRAFANA_ADMIN_PASSWORD)
 task down
@@ -114,9 +116,9 @@ The shared runtime is assembled once as `agent-runtime-base` from `agents/_runti
 entry; OCI label `pi.version`). Each profile is a slim layer over it: `agent.json` + the
 baked prompt + the baked skills (+ the .NET SDK for the azh-worker); `mcp.json` is
 generated from the manifest at build. The stub agent (also on the base) drives the
-failure/human levers (`RunWorker__StubBehavior`: `succeed | no_completion | escalate |
-bad_payload | … | worker_loop`) and the worker_loop lever's spec-approval gate
-(`RunWorker__StubSpecApproval`).
+failure/human levers (`RunWorker:StubBehavior` in the settings file — `succeed |
+no_completion | escalate | bad_payload | … | worker_loop`) and the worker_loop lever's
+spec-approval gate (`RunWorker:StubSpecApproval`).
 
 ## A Run end-to-end
 

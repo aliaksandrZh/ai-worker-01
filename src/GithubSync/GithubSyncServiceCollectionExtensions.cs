@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PiAgent.Events.Delivery;
 using PiAgent.Persistence;
 using PiAgent.Platform.Config;
@@ -38,7 +39,11 @@ public static class GithubSyncServiceCollectionExtensions
             };
         });
 
-        if (configuration.GetValue<bool?>("Workers:GithubSync:Enabled") is not true)
+        services.AddSettingsGroup<GitHubOptions>(configuration, GitHubOptions.SectionName, GitHubOptions.Validate);
+
+        // the gate is a registration-time decision (WorkersOptions, ADR-0011): read once
+        // here — a missing key fails naming Workers:GithubSync:Enabled
+        if (!configuration.ReadSettingsSection<WorkersOptions>(WorkersOptions.SectionName).GithubSync.Enabled)
             return services;
 
         // the GithubSync Settings group (ADR-0011): reload-aware, a missing or invalid key
@@ -48,13 +53,15 @@ public static class GithubSyncServiceCollectionExtensions
 
         services.AddSingleton<IGithubReadApi>(sp =>
         {
-            var pat = PatFile.Read(configuration["PI_AGENT_GITHUB_PAT_FILE"], "PI_AGENT_GITHUB_PAT_FILE",
+            var github = sp.GetRequiredService<IOptionsMonitor<GitHubOptions>>().CurrentValue;
+            var sync = sp.GetRequiredService<IOptionsMonitor<GithubSyncOptions>>().CurrentValue;
+            var pat = PatFile.Read(github.SyncPatFile, "GitHub:SyncPatFile",
                 "the sync polls with a fine-grained read-only PAT");
             return new RestGithubReadApi(GitHubHttp.Initialize(new HttpClient
             {
                 BaseAddress = new Uri("https://api.github.com/"),
-                Timeout = TimeSpan.FromSeconds(30),
-            }, pat, "pi-agent-sync"));
+                Timeout = TimeSpan.FromSeconds(github.HttpTimeoutSeconds),
+            }, pat, "pi-agent-sync"), sync.PageSize);
         });
         services.AddHostedService<GithubSyncWorker>();
         return services;

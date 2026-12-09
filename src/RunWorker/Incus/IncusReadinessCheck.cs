@@ -15,9 +15,6 @@ namespace PiAgent.RunWorker.Incus;
 /// </summary>
 public sealed class IncusReadinessCheck : IReadinessCheck
 {
-    /// <summary>One check's ceiling (connect is bounded separately by the TLS transport).</summary>
-    private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(3);
-
     private readonly Func<HttpClient> _clientFactory;
     private readonly IOptions<IncusOptions> _options;
 
@@ -48,7 +45,9 @@ public sealed class IncusReadinessCheck : IReadinessCheck
         {
             using var http = _clientFactory(); // built per check: an unreadable certificate file is reported, not thrown
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(CheckTimeout);
+            // one check's ceiling (Incus:ReadinessTimeoutSeconds; connect is bounded
+            // separately by the TLS transport)
+            timeout.CancelAfter(TimeSpan.FromSeconds(settings.ReadinessTimeoutSeconds));
             using var daemon = await http.GetAsync("/1.0", timeout.Token);
             if (!daemon.IsSuccessStatusCode)
                 return ReadinessResult.NotReady($"incus daemon /1.0 responded {(int)daemon.StatusCode}");

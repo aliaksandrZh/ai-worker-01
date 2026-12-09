@@ -21,14 +21,16 @@ public static class RunWorkerServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddRunWorker(this IServiceCollection services, IConfiguration configuration)
     {
-        // the machine-plane knobs stay on the plain configuration bind (ADR-0011: the host
-        // bind sources, the CI stub levers and the callback port mirror live in env)
-        services.AddOptions<RunWorkerEnvOptions>().Bind(configuration.GetSection(RunWorkerOptions.SectionName));
         // the Settings group (ADR-0011): reload-aware, no defaults — a missing or invalid key
         // errors naming RunWorker:<Key> when the group is first read (startup for the
-        // startup-read consumers)
+        // startup-read consumers). Every key of the group — including the provisioning
+        // plane's paths, posture and the stub levers — lives in the settings file like the
+        // rest; env remains the override channel while compose still forwards it.
         services.AddSettingsGroup<RunWorkerOptions>(
             configuration, RunWorkerOptions.SectionName, RunWorkerOptions.Validate);
+        // the container's operational settings, injected into agent containers as env —
+        // no defaults; the consumer reads it when the first Run is provisioned
+        services.AddSettingsGroup<BridgeOptions>(configuration, BridgeOptions.SectionName, BridgeOptions.Validate);
         services.AddDockerSocket(configuration);
         // the Incus Settings group (ADR-0011, ticket #120): the provisioning knobs come from
         // the settings file, the machine-plane values from env — no defaults, validated on
@@ -43,16 +45,15 @@ public static class RunWorkerServiceCollectionExtensions
         // same Docker API in both postures — only the daemon endpoint differs (ticket #85:
         // incus mode provisions the agent container on the workflow VM's daemon, and direct
         // mode still needs the host daemon for the agent containers' substrate).
-        // One parse of the mode key is the authority — the machine-plane options are pinned to
-        // it so the registration gate and every later ProvisionMode reader can never disagree.
-        // The key is machine-plane env (ADR-0011): the posture depends on what the machine
-        // has (CI has no Incus); a missing value is an explicit registration error, an
-        // unknown value fails the parse.
+        // One parse of the mode key is the authority — the pinned PostConfigure keeps the
+        // registration parse and every later ProvisionMode reader in the group in lockstep:
+        // a mid-run edit of the file (or an env override arriving later) must not move
+        // provisioning between the host daemon and the VM (ADR-0010).
         var provisionMode = configuration.GetValue<ProvisionMode?>(
-            $"{RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)}")
+            $"{RunWorkerOptions.SectionName}:{nameof(RunWorkerOptions.ProvisionMode)}")
             ?? throw new ConfigException(
-                $"configuration error: {RunWorkerEnvOptions.SectionName}:{nameof(RunWorkerEnvOptions.ProvisionMode)} is missing from the environment");
-        services.PostConfigure<RunWorkerEnvOptions>(options => options.ProvisionMode = provisionMode);
+                $"configuration error: {RunWorkerOptions.SectionName}:ProvisionMode is missing");
+        services.PostConfigure<RunWorkerOptions>(options => options.ProvisionMode = provisionMode);
         services.AddSingleton<IContainerProvisioner, DockerProvisioningClient>();
         if (provisionMode == ProvisionMode.Incus)
         {
@@ -83,7 +84,9 @@ public static class RunWorkerServiceCollectionExtensions
             configuration.GetConnectionString("DefaultDb")
             ?? throw new InvalidOperationException("ConnectionStrings:DefaultDb is not configured")));
 
-        if (configuration.GetValue<bool?>($"Workers:RunWorker:Enabled") is not true)
+        // the gate is a registration-time decision (WorkersOptions, ADR-0011): read once
+        // here — a missing key fails naming Workers:RunWorker:Enabled
+        if (!configuration.ReadSettingsSection<WorkersOptions>(WorkersOptions.SectionName).RunWorker.Enabled)
             return services;
 
         // the consumer runs in both postures; the VM manager seam no-ops in direct mode

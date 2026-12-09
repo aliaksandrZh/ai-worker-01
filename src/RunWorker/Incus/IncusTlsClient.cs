@@ -26,10 +26,6 @@ public sealed class IncusConfigurationException(string message) : Exception(mess
 /// </summary>
 public static class IncusTlsClient
 {
-    /// <summary>The connect ceiling — a dev-machine daemon on host-loopback connects in
-    /// milliseconds; anything longer is an outage, not a wait.</summary>
-    private const int ConnectTimeoutSeconds = 5;
-
     public static HttpClient Create(IncusOptions options, HttpMessageHandler? inner = null)
     {
         if (string.IsNullOrWhiteSpace(options.Project))
@@ -52,7 +48,9 @@ public static class IncusTlsClient
                     RemoteCertificateValidationCallback = (_, serverCertificate, _, _) =>
                         ServerCertAccepted(serverCertificate as X509Certificate2, options.ServerFingerprint),
                 },
-                ConnectTimeout = TimeSpan.FromSeconds(ConnectTimeoutSeconds),
+                // the connect ceiling (Incus:ConnectTimeoutSeconds) — a dev-machine daemon
+                // on host-loopback connects in milliseconds; anything longer is an outage
+                ConnectTimeout = TimeSpan.FromSeconds(options.ConnectTimeoutSeconds),
             };
         }
         else

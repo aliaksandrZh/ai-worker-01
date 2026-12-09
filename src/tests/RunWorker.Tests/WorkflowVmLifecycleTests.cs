@@ -45,7 +45,9 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         _manager = new WorkflowVmManager(
             _vm, _probe, _store, incusOptions, envOptions, runOptions, NullLogger<WorkflowVmManager>.Instance);
         _consumer = new RunWorkerConsumer(
-            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions, envOptions, incusOptions, NullLogger<RunWorkerConsumer>.Instance);
+            new StaticProvisionerSource(_docker), _log, _log, _store, _manager, runOptions,
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()), envOptions, incusOptions,
+            NullLogger<RunWorkerConsumer>.Instance);
     }
 
     public Task InitializeAsync() => _fx.ResetAsync();
@@ -123,13 +125,22 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
               "DaemonRestartTimeoutSeconds": 30,
               "VmAgentBootTimeoutSeconds": 60,
               "WorkspaceRoot": "/var/lib/pi-agent/workspaces",
-              "DaemonDropInName": "40-tcp-listener.conf"
+              "DaemonDropInName": "40-tcp-listener.conf",
+              "BridgeNetwork": "incusbr0",
+              "DockerDaemonPort": 2375,
+              "BaseImageAlias": "azh-run-base",
+              "BaseImageBuildVm": "azh-img-build",
+              "OperationWaitSeconds": 600,
+              "ConnectTimeoutSeconds": 5,
+              "ReadinessTimeoutSeconds": 3,
+              "AgentBootPollIntervalSeconds": 1,
+              "DaemonPollIntervalSeconds": 1
             }
             """);
 
         var manager = new WorkflowVmManager(
             _vm, _probe, _store, Options.Create(incus),
-            Options.Create(new RunWorkerEnvOptions()),
+            Options.Create(TestRunWorkerSettings.CommittedGroup()),
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.CommittedGroup()),
             NullLogger<WorkflowVmManager>.Instance);
 
@@ -505,6 +516,7 @@ public sealed class WorkflowVmLifecycleTests : IAsyncLifetime
         var consumer = new RunWorkerConsumer(
             new StaticProvisionerSource(_docker), _log, _log, _store, NullWorkflowVmManager.Instance,
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
+            new FixedOptionsMonitor<BridgeOptions>(TestBridgeSettings.Group()),
             Options.Create(TestRunWorkerSettings.Env(o => o.WorkspaceRoot = _workspace)),
             Options.Create(TestIncus.Options()),
             NullLogger<RunWorkerConsumer>.Instance);
@@ -565,9 +577,9 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
     }
 
     private WorkflowVmManager Manager(IncusOptions? incus = null, RunWorkerOptions? run = null,
-        RunWorkerEnvOptions? env = null) =>
+        RunWorkerOptions? env = null) =>
         new(_vm, _probe, _store, Options.Create(incus ?? TestIncus.Options()),
-            Options.Create(env ?? new RunWorkerEnvOptions()),
+            Options.Create(env ?? TestRunWorkerSettings.CommittedGroup()),
             new FixedOptionsMonitor<RunWorkerOptions>(run ?? TestRunWorkerSettings.CommittedGroup()),
             NullLogger<WorkflowVmManager>.Instance);
 
@@ -716,7 +728,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         var manager = Manager(
             incus: new IncusOptions { Endpoint = "https://127.0.0.1:8443", CertificateFile = "/etc/pi-agent/secrets/incus-client.pem", Project = "azh", BridgeIp = "10.154.34.1", BaseImageFingerprint = "fpr", RegistryPort = 5000, VmCpu = 6, VmMemory = "6GiB", MaxActiveVms = 3, DaemonPortBase = 23000, DaemonPortRange = 200, VmStartTimeoutSeconds = 120, DaemonRestartTimeoutSeconds = 30, VmAgentBootTimeoutSeconds = 60, WorkspaceRoot = "/var/lib/pi-agent/workspaces" },
             run: TestRunWorkerSettings.Group(),
-            env: new RunWorkerEnvOptions { WorkspaceRoot = "/host/runs", SecretsDir = "" });
+            env: new RunWorkerOptions { WorkspaceRoot = "/host/runs", SecretsDir = "" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
@@ -732,7 +744,7 @@ public sealed class WorkflowVmManagerTests : IAsyncLifetime
         var manager = Manager(
             incus: new IncusOptions { Endpoint = "https://127.0.0.1:8443", CertificateFile = "/etc/pi-agent/secrets/incus-client.pem", Project = "azh", BridgeIp = "10.154.34.1", BaseImageFingerprint = "fpr", RegistryPort = 5000, VmCpu = 6, VmMemory = "6GiB", MaxActiveVms = 3, DaemonPortBase = 23000, DaemonPortRange = 200, VmStartTimeoutSeconds = 120, DaemonRestartTimeoutSeconds = 30, VmAgentBootTimeoutSeconds = 60, WorkspaceRoot = "/var/lib/pi-agent/workspaces" },
             run: TestRunWorkerSettings.Group(),
-            env: new RunWorkerEnvOptions { WorkspaceRoot = "/var/lib/pi-agent/runs", WorkspaceHostRoot = "/host/runs" });
+            env: new RunWorkerOptions { WorkspaceRoot = "/var/lib/pi-agent/runs", WorkspaceHostRoot = "/host/runs" });
 
         await manager.EnsureRunningAsync(TestWorkflowIds.Two, CancellationToken.None);
 
@@ -774,7 +786,7 @@ public sealed class WorkflowVmAllocationTests : IAsyncLifetime
     private WorkflowVmManager Manager() =>
         new(_vm, _probe, _store,
             Options.Create(new IncusOptions { Endpoint = "https://127.0.0.1:8443", CertificateFile = "/etc/pi-agent/secrets/incus-client.pem", Project = "azh", BridgeIp = "10.154.34.1", BaseImageFingerprint = "fpr", RegistryPort = 5000, VmCpu = 6, VmMemory = "6GiB", MaxActiveVms = 3, DaemonPortBase = 23790, DaemonPortRange = 20, VmStartTimeoutSeconds = 120, DaemonRestartTimeoutSeconds = 30, VmAgentBootTimeoutSeconds = 60, WorkspaceRoot = "/var/lib/pi-agent/workspaces" }),
-            Options.Create(new RunWorkerEnvOptions { WorkspaceRoot = "/host/runs", WorkspaceHostRoot = "/host/runs" }),
+            Options.Create(new RunWorkerOptions { WorkspaceRoot = "/host/runs", WorkspaceHostRoot = "/host/runs" }),
             new FixedOptionsMonitor<RunWorkerOptions>(TestRunWorkerSettings.Group()),
             NullLogger<WorkflowVmManager>.Instance);
 

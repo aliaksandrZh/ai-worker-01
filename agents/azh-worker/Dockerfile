@@ -13,9 +13,12 @@
 # bump this ARG = a profile image bump. Copied from the official image, never a curl|bash
 # install script at build time. (.NET 10 publishes no Debian-slim variants: the official SDK
 # image is Ubuntu noble; the SDK ships its own bits, only its libc deps are installed below.)
-ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
-ARG DOCKER_CLI_IMAGE=docker:29.10.1-cli
-ARG DOCKER_COMPOSE_IMAGE=docker:29.10.1-dind
+# Build plane (ticket #132): every pin is the Build group of deploy/config/settings.json,
+# passed as build args by the task recipes (deploy/config/settings-env.sh) — no defaults.
+ARG AGENT_BASE_IMAGE
+ARG DOTNET_SDK_IMAGE
+ARG DOCKER_CLI_IMAGE
+ARG DOCKER_COMPOSE_IMAGE
 
 FROM ${DOTNET_SDK_IMAGE} AS dotnet
 
@@ -36,11 +39,12 @@ FROM ${DOTNET_SDK_IMAGE} AS dotnet
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli
 FROM ${DOCKER_COMPOSE_IMAGE} AS docker-compose
 
-FROM agent-runtime-base:latest
+FROM ${AGENT_BASE_IMAGE}
 # gh CLI: the worker's one GitHub API interface (it already holds the push carve-out credential).
 # Pinned upstream .deb from the official cli/cli release, checksum-verified at build — never a
-# curl|bash of an unversioned script. A new gh feature the worker needs = bump this ARG.
-ARG GH_VERSION=2.106.1
+# curl|bash of an unversioned script. A new gh feature the worker needs = bump the pin in
+# the settings file's Build group (Build:GhVersion).
+ARG GH_VERSION
 ARG TARGETARCH
 # The .NET runtime dependencies (libicu/ICU data, libstdc++, zlib) the copied SDK needs on
 # bookworm-slim (libssl3/libgcc-s1/libc6 already ship in the base).

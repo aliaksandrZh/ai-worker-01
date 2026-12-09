@@ -52,7 +52,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
-                "BotLogin": "workflow-bot"
+                "BotLogin": "workflow-bot",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",
@@ -94,6 +95,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:Orchestrator:Enabled"] = "true",
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 
@@ -164,6 +167,9 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
         using var host = SyncHostBuilder(configRoot, settings).Build();
@@ -189,7 +195,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 0,
-                "BotLogin": "workflow-bot"
+                "BotLogin": "workflow-bot",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",
@@ -208,6 +215,9 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
             ["Workers:GithubSync:Enabled"] = "true",
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = configRoot,
         };
         using var host = SyncHostBuilder(configRoot, settings).Build();
@@ -240,7 +250,8 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
               },
               "GithubSync": {
                 "PollIntervalSeconds": 1,
-                "BotLogin": "workflow-bot-2"
+                "BotLogin": "workflow-bot-2",
+                "PageSize": 100,
               },
               "Orchestrator": {
                 "MinCommandPermission": "write",
@@ -449,6 +460,10 @@ public sealed class WorkflowGithubSyncPipelineTests : IAsyncLifetime
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultDb"] = _fx.ConnectionString,
+            ["Workers:Orchestrator:Enabled"] = "false",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:GithubSync:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
             ["PI_AGENT_CONFIG_DIR"] = _configRoot,
         };
 

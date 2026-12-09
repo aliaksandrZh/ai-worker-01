@@ -6,12 +6,22 @@
 # generated at build from agent.json by the generator baked below (mcp/generate-mcpjson.mjs).
 # Non-root posture: the base stays root — each profile layer bakes its profile files, chowns
 # /opt/pi-agent/profile and drops to USER node.
-ARG PI_VERSION=1.6.0
+# Build plane (ticket #132): the pins are the Build group of deploy/config/settings.json,
+# passed as build args by the task recipes (deploy/config/settings-env.sh) — no defaults
+# here: an unpinned build fails loudly.
+ARG NODE_IMAGE
+ARG PI_VERSION
 
 # Builder: the MCP server and its manifest generator. Both are bundled so profile builds
 # never need node_modules in the final image. No GitHub MCP server ships: `gh` is the
 # agent's one GitHub interface (the communication tools ride this bundle's MCP transport).
-FROM node:24-bookworm-slim AS runtime-build
+FROM ${NODE_IMAGE} AS runtime-build
+# global ARGs do not cross the FROM boundary — re-declared per stage to consume
+ARG NODE_IMAGE
+ARG PI_VERSION
+# fail loudly on an unset pin (empty ARGs would otherwise build an unpinned image)
+RUN test -n "$NODE_IMAGE" || { echo "NODE_IMAGE build arg required (settings.json Build:NodeImage)" >&2; exit 1; } \
+    && test -n "$PI_VERSION" || { echo "PI_VERSION build arg required (settings.json Build:PiVersion)" >&2; exit 1; }
 COPY package.json package-lock.json /build/runtime/
 COPY tools.json /build/runtime/tools.json
 WORKDIR /build/runtime
@@ -19,7 +29,7 @@ RUN npm ci
 COPY src/mcp /build/runtime/src/mcp
 RUN npm run build
 
-FROM node:24-bookworm-slim
+FROM ${NODE_IMAGE}
 ARG PI_VERSION
 # bash/ca-certificates/git/ripgrep + the distro Python (bookworm's python3, pip and venv —
 # pinned by the distro; a new Python major = a base image bump, same policy as the Node pin).
@@ -42,11 +52,12 @@ WORKDIR /workspace
 RUN mkdir -p /opt/pi-agent/profile \
     && chmod +x /usr/local/bin/agent-entry
 
-# The baked bridge env contract (the image is the sole source of the runtime configuration;
-# the publication/outcome-mandate flags of the old world are deleted, not muted): the agent
-# binary and its fixed flags, the ONE completion mandate's nudge budget
-# (PI_COMPLETION_NUDGES), the /mcp probe deadline, and the callback cadences. Per-Run env
-# (PI_RUN_ID, PI_RUN_TOKEN, ...) is injected by the worker.
+# The baked bridge env contract — the image-level constants only (ticket #132 moved the
+# Bridge's operational settings to the central settings file: the Run Worker injects the
+# container paths, timings, budgets and identity env per Run; the bridge fails loudly when
+# one is missing): the agent binary and its fixed flags, the ONE completion mandate's nudge
+# budget (PI_COMPLETION_NUDGES), the /mcp probe deadline, and the callback cadences.
+# Per-Run env (PI_RUN_ID, PI_RUN_TOKEN, ...) is injected by the worker.
 ENV PI_CODING_AGENT_DIR=/opt/pi-agent/profile \
     PI_AGENT_BIN=pi \
     PI_AGENT_ARGS="--mode rpc" \

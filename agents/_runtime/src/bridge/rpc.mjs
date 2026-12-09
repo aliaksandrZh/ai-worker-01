@@ -8,9 +8,12 @@
 export class RpcCorrelator {
   /**
    * @param send one framed command line to the agent's stdin (`(line: string) => void`)
-   * @param timeoutMs per-command wait budget; a timeout rejects (the Bridge turns it into the failure path)
+   * @param timeoutMs per-command wait budget, required; a timeout rejects (the Bridge turns
+   *   it into the failure path)
    */
-  constructor(send, timeoutMs = 60_000) {
+  constructor(send, timeoutMs) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+      throw new Error("RpcCorrelator: timeoutMs is required");
     this.sequence = 0;
     this.pending = new Map(); // id → {resolve, reject, timer}
     this.send = send;

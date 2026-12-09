@@ -12,10 +12,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/// Wait budget for `agent_settled` after the abort RPCs (spec: ~30 s).
-export const SETTLE_WAIT_MS = 30_000;
-export const STDIN_GRACE_MS = 10_000;
-export const SIGTERM_GRACE_MS = 5_000;
+// The stop-sequence budgets are the caller's (the Bridge injects them from the central
+// settings) — no code defaults here either.
 
 /**
  * Builds the terminal `cancelled` spool entry (step 7). Deterministic id, scoped by the pi session
@@ -52,10 +50,16 @@ export async function gracefulStopSequence({
   isSettled,
   waitForExit,
   log,
-  settleWaitMs = SETTLE_WAIT_MS,
-  stdinGraceMs = STDIN_GRACE_MS,
-  sigtermGraceMs = SIGTERM_GRACE_MS,
+  settleWaitMs,
+  stdinGraceMs,
+  sigtermGraceMs,
+  childProcessPollIntervalMs,
+  childProcessWaitIntervalMs,
 }) {
+  if (![settleWaitMs, stdinGraceMs, sigtermGraceMs, childProcessPollIntervalMs, childProcessWaitIntervalMs]
+      .every((value) => Number.isFinite(value) && value > 0))
+    throw new Error("gracefulStopSequence: the stop budgets (settleWaitMs, stdinGraceMs, " +
+      "sigtermGraceMs, childProcessPollIntervalMs, childProcessWaitIntervalMs) are required positive numbers");
   log("stop sequence: clear_queue, abort/abort_bash, then settle wait\n");
 
   // (1) clear_queue first — abort alone can continue queued messages (rpc-commands.md)
@@ -64,8 +68,8 @@ export async function gracefulStopSequence({
   await safeRpc("abort");
   await safeRpc("abort_bash");
 
-  // (3) wait up to ~30 s for `agent_settled` (mapped to the RunEvent stream by the normal path)
-  await waitFor(() => isSettled(), settleWaitMs, "agent_settled");
+  // (3) wait up to the settle budget for `agent_settled` (mapped to the RunEvent stream by the normal path)
+  await waitFor(() => isSettled(), settleWaitMs, "agent_settled", childProcessPollIntervalMs);
 
   // (4) close stdin for a graceful exit, (5) SIGTERM then SIGKILL
   const children = listChildPids(agent.pid); // snapshot before the tree is disturbed
@@ -74,7 +78,7 @@ export async function gracefulStopSequence({
   agent.kill("SIGTERM");
   await waitForExit(sigtermGraceMs, "SIGTERM");
   agent.kill("SIGKILL");
-  await waitForExit(5_000, "SIGKILL");
+  await waitForExit(5_000, "SIGKILL"); // an implementation constant, not a setting
 
   // (6) verify child processes stopped: SIGKILL any survivor of the snapshotted tree, then confirm
   for (const pid of children.filter(pidAlive)) {
@@ -82,8 +86,8 @@ export async function gracefulStopSequence({
     try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
   }
   for (const pid of children) {
-    for (let waited = 0; pidAlive(pid) && waited < 3_000; waited += 100)
-      await sleep(100);
+    for (let waited = 0; pidAlive(pid) && waited < childProcessWaitIntervalMs; waited += childProcessPollIntervalMs)
+      await sleep(childProcessPollIntervalMs);
     if (pidAlive(pid)) log(`stop sequence: child pid ${pid} still alive after SIGKILL (container stop will own it)\n`);
   }
   log("stop sequence complete — agent process tree verified stopped\n");
@@ -123,10 +127,12 @@ export function listChildPids(ppid) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(predicate, budgetMs, label) {
+async function waitFor(predicate, budgetMs, label, pollIntervalMs) {
+  if (!(Number.isFinite(pollIntervalMs) && pollIntervalMs > 0))
+    throw new Error("waitFor: pollIntervalMs is required");
   const deadline = Date.now() + budgetMs;
   while (!predicate() && Date.now() < deadline)
-    await sleep(250);
+    await sleep(pollIntervalMs);
   if (!predicate())
     return false; // the caller falls through to stdin close / SIGTERM
   return true;

@@ -23,6 +23,24 @@ import { completedTerminal, gitFacts } from "../../src/bridge/terminal.mjs";
 // The stub CLI lives in the stub profile (only agent that bakes it); cross-reference kept explicit.
 const AGENT = fileURLToPath(new URL("../../../stub/stub-agent/pi-stub.mjs", import.meta.url));
 
+
+// The Bridge-group env the Run Worker injects in production (deploy/config/settings.json's
+// `Bridge` group, ticket #132): the committed settings' values as one spreadable baseline —
+// the bridge reads every one of them from env and fails loudly when one is missing.
+const BRIDGE_SETTINGS_ENV = {
+  PI_MAX_LOG_MB: "50",
+  BRIDGE_HTTP_DELIVERY_TIMEOUT_SECONDS: "30",
+  BRIDGE_RETRY_BACKOFF_SECONDS: "1,2,4,8,16,30",
+  BRIDGE_TERMINAL_RETRY_INTERVAL_SECONDS: "30",
+  BRIDGE_EMPTY_SPOOL_POLL_INTERVAL_MS: "200",
+  BRIDGE_RPC_COMMAND_TIMEOUT_MS: "60000",
+  BRIDGE_STOP_SETTLE_WAIT_MS: "30000",
+  BRIDGE_STDIN_GRACE_MS: "10000",
+  BRIDGE_SIGTERM_GRACE_MS: "5000",
+  BRIDGE_CHILD_PROCESS_POLL_INTERVAL_MS: "250",
+  BRIDGE_CHILD_PROCESS_WAIT_INTERVAL_MS: "3000",
+};
+
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
@@ -662,6 +680,7 @@ test("bridge end-to-end stop: signal observed → clear_queue/abort settle → t
       PI_SESSION_DIR: sessionDir,
       PI_LOGS_DIR: logsDir,
       PI_SPOOL_DIR: spoolDir,
+      ...BRIDGE_SETTINGS_ENV,
       PI_AGENT_BIN: process.execPath,
       PI_AGENT_ARGS: AGENT,
       STUB_BEHAVIOR: "hang",
@@ -729,6 +748,7 @@ function spawnE2eBridge({ runId, dirs, port, behavior, forwardEvents = [],
       PI_SESSION_DIR: dirs.sessionDir,
       PI_LOGS_DIR: dirs.logsDir,
       PI_SPOOL_DIR: dirs.spoolDir,
+      ...BRIDGE_SETTINGS_ENV,
       PI_AGENT_BIN: process.execPath,
       PI_AGENT_ARGS: AGENT,
       STUB_BEHAVIOR: behavior,
@@ -1024,7 +1044,9 @@ test("bridge end-to-end completion mandate: a settle without report_completion i
     runId, dirs, port, behavior: "no_completion",
     forwardEvents: ["agent_settled"], // the nudge-loop assertion observes the settles on route `events`
     extraEnv: {
-      STUB_STAY_ALIVE: "1", // answer the Bridge's follow-up prompt deterministically
+      // Bridge:StubStayAlive's injected spelling ("true") — the stub stays alive to answer
+      // the Bridge's follow-up prompt deterministically instead of racing its 200 ms exit
+      STUB_STAY_ALIVE: "true",
       PI_COMPLETION_NUDGES: "1",
     },
   }));
@@ -1197,6 +1219,7 @@ test("bridge MCP probe: a failed server fails the run before the task prompt, wi
       PI_SESSION_DIR: sessionDir,
       PI_LOGS_DIR: logsDir,
       PI_SPOOL_DIR: spoolDir,
+      ...BRIDGE_SETTINGS_ENV,
       PI_AGENT_BIN: process.execPath,
       PI_AGENT_ARGS: AGENT,
       STUB_BEHAVIOR: "mcp_failed",

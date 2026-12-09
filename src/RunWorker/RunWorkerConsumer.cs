@@ -20,7 +20,8 @@ public sealed class RunWorkerConsumer(
     RunRegistryStore registryStore,
     IWorkflowVmManager vmManager,
     IOptionsMonitor<RunWorkerOptions> settings,
-    IOptions<RunWorkerEnvOptions> envOptions,
+    IOptionsMonitor<BridgeOptions> bridgeSettings,
+    IOptions<RunWorkerOptions> pinnedOptions,
     IOptions<IncusOptions> incusOptions,
     ILogger<RunWorkerConsumer> logger) : IEventConsumer
 {
@@ -50,6 +51,39 @@ public sealed class RunWorkerConsumer(
         }
     }
 
+    /// <summary>The Runtime Bridge env the container runs on (Bridge group → env; ticket #132).
+    /// The guard value stays unset when the settings leave it empty (deliberate: the
+    /// azh-worker's clarify/spec runs settle without a pushed branch).</summary>
+    private static IEnumerable<string> BridgeEnv(BridgeOptions bridge)
+    {
+        var env = new List<string>
+        {
+            $"PI_INPUT_FILE={bridge.InputFile}",
+            $"PI_WORKSPACE={bridge.Workspace}",
+            $"PI_SESSION_DIR={bridge.SessionDir}",
+            $"PI_LOGS_DIR={bridge.LogsDir}",
+            $"PI_SPOOL_DIR={bridge.SpoolDir}",
+            $"PI_MAX_LOG_MB={bridge.MaxLogMb}",
+            $"GIT_AUTHOR_NAME={bridge.GitAuthorName}",
+            $"GIT_AUTHOR_EMAIL={bridge.GitAuthorEmail}",
+            $"AGENT_MANIFEST={bridge.AgentManifest}",
+            $"STUB_STAY_ALIVE={(bridge.StubStayAlive ? "true" : "false")}",
+            $"BRIDGE_HTTP_DELIVERY_TIMEOUT_SECONDS={bridge.HttpDeliveryTimeoutSeconds}",
+            $"BRIDGE_RETRY_BACKOFF_SECONDS={string.Join(",", bridge.RetryBackoffSeconds)}",
+            $"BRIDGE_TERMINAL_RETRY_INTERVAL_SECONDS={bridge.TerminalRetryIntervalSeconds}",
+            $"BRIDGE_EMPTY_SPOOL_POLL_INTERVAL_MS={bridge.EmptySpoolPollIntervalMs}",
+            $"BRIDGE_RPC_COMMAND_TIMEOUT_MS={bridge.RpcCommandTimeoutMs}",
+            $"BRIDGE_STOP_SETTLE_WAIT_MS={bridge.StopSettleWaitMs}",
+            $"BRIDGE_STDIN_GRACE_MS={bridge.StdinGraceMs}",
+            $"BRIDGE_SIGTERM_GRACE_MS={bridge.SigtermGraceMs}",
+            $"BRIDGE_CHILD_PROCESS_POLL_INTERVAL_MS={bridge.ChildProcessPollIntervalMs}",
+            $"BRIDGE_CHILD_PROCESS_WAIT_INTERVAL_MS={bridge.ChildProcessWaitIntervalMs}",
+        };
+        if (bridge.CcCompletionGuard.Length > 0)
+            env.Add($"CC_COMPLETION_GUARD={bridge.CcCompletionGuard}");
+        return env;
+    }
+
     private async Task StartRunAsync(RunScheduled scheduled, long causationId, CancellationToken ct)
     {
         var runId = scheduled.RunId ?? throw new PermanentDeliveryException("run_scheduled carries no runId");
@@ -63,8 +97,12 @@ public sealed class RunWorkerConsumer(
         // also never reads the Incus group: it validates on first read (ADR-0011) and a
         // direct-mode host carries no Incus env — the mode gate comes first.
         var runOptions = settings.CurrentValue; // point of use: an edited settings file applies to the next event
-        var machinePlane = envOptions.Value;
-        if (machinePlane.ProvisionMode == ProvisionMode.Incus)
+        // the posture is PINNED at registration (ADR-0010) — the pinned snapshot, never the
+        // reload-aware monitor: a mid-run edit of the file must not move provisioning
+        var pinned = pinnedOptions.Value;
+        // the same pinned snapshot carries the provisioning plane's paths and the stub levers
+        var machinePlane = pinned;
+        if (pinned.ProvisionMode == ProvisionMode.Incus)
         {
             var incus = incusOptions.Value;
             if (incus.MaxActiveVms > 0)
@@ -148,11 +186,18 @@ public sealed class RunWorkerConsumer(
             // azh-worker profile setting `require_spec_approval`
             $"STUB_SPEC_APPROVAL={(machinePlane.StubSpecApproval ? "true" : "false")}",
         };
+        // the Bridge settings read once per Run (point of use: an edited settings file
+        // applies to the next event) — one snapshot drives BOTH the injected env and the
+        // container binds, so a mid-Run file edit can never split them
+        var bridge = bridgeSettings.CurrentValue;
+        // the Runtime Bridge's operational settings (Bridge group, ticket #132): injected
+        // here so the image carries no second copy — the bridge, entry, MCP server and
+        // stub read env and fail loudly when a value is missing.
+        env.AddRange(BridgeEnv(bridge));
         if (scheduled.Input.ReviewHeadSha is { } headSha)
             env.Add($"REVIEW_HEAD_SHA={headSha}");
         if (scheduled.Input.PrNumber is { } prNumber)
             env.Add($"REVIEW_PR_NUMBER={prNumber}");
-
         // session-continuation (profile's resume_session: continue): the run input names the
         // session-home run — its tree's session directory is mounted so pi reopens the
         // inherited session by id. The home tree's provisioning name travels in the input
@@ -208,12 +253,14 @@ public sealed class RunWorkerConsumer(
                 Env: [.. env],
                 Binds:
                 [
-                    $"{workspaceSource}:/workspace",
-                    $"{bindsHostRoot}/{sessionDirName}/session:/session",
-                    $"{bindsHostRoot}/{runDirName}/logs:/logs",
-                    $"{bindsHostRoot}/{runDirName}/spool:/spool",
+                    // the container-side targets are the Bridge group's paths (ticket #132):
+                    // the runtime reads exactly these mounts, so they can never disagree
+                    $"{workspaceSource}:{bridge.Workspace}",
+                    $"{bindsHostRoot}/{sessionDirName}/session:{bridge.SessionDir}",
+                    $"{bindsHostRoot}/{runDirName}/logs:{bridge.LogsDir}",
+                    $"{bindsHostRoot}/{runDirName}/spool:{bridge.SpoolDir}",
                     // the run input (pointers v2): one file, the Bridge renders the prompt from it
-                    $"{bindsHostRoot}/{runDirName}/input.json:/run/input.json:ro",
+                    $"{bindsHostRoot}/{runDirName}/input.json:{bridge.InputFile}:ro",
                     .. secretBinds,
                 ],
                 Labels: new Dictionary<string, string> { ["pi.run.id"] = runKey },
@@ -242,7 +289,9 @@ public sealed class RunWorkerConsumer(
 
             var created = await docker.CreateContainerAsync(plan, ct)
                 ?? throw new DockerProvisioningException($"container {containerName} could not be created");
-            if (!await docker.StartAndWaitRunningAsync(created, TimeSpan.FromSeconds(30), ct))
+            if (!await docker.StartAndWaitRunningAsync(created,
+                    TimeSpan.FromSeconds(runOptions.ContainerStartTimeoutSeconds),
+                    TimeSpan.FromSeconds(runOptions.ContainerStatusPollIntervalSeconds), ct))
                 throw new DockerProvisioningException($"container {containerName} did not reach running");
 
             await log.AppendAsync(new RunProcessing

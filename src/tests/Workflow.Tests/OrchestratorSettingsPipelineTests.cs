@@ -246,6 +246,9 @@ public sealed class OrchestratorSettingsPipelineTests : IAsyncLifetime
             ["EventLog:MaxAttempts"] = "3",
             ["EventLog:Batch"] = "10",
             ["Workers:Orchestrator:Enabled"] = "true",
+            ["Workers:Publisher:Enabled"] = "false",
+            ["Workers:GithubSync:Enabled"] = "false",
+            ["Workers:RunWorker:Enabled"] = "false",
         };
 
         _host = Host.CreateDefaultBuilder()

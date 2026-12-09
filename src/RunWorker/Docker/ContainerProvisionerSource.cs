@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PiAgent.Platform.Http;
 using PiAgent.RunWorker.Incus;
 
@@ -35,6 +36,7 @@ public sealed class DirectContainerProvisionerSource(IContainerProvisioner host)
 /// </summary>
 public sealed class IncusContainerProvisionerSource(
     IWorkflowVmManager vmManager,
+    IOptions<DockerOptions> dockerOptions,
     ILoggerFactory loggerFactory) : IContainerProvisionerSource
 {
     // the endpoint is resolved from the registry on every call (one cheap query): the key
@@ -49,7 +51,8 @@ public sealed class IncusContainerProvisionerSource(
             new DockerProvisioningClient(
                 // the same Docker client class over a TCP-routed HttpClient: the URLs stay
                 // `http://localhost/...` and the connect callback delivers to the VM's proxy
-                SocketHttpClient.CreateTcp(endpoint.BridgeIp, endpoint.Port),
+                SocketHttpClient.CreateTcp(endpoint.BridgeIp, endpoint.Port,
+                    dockerOptions.Value.SocketConnectTimeoutSeconds),
                 loggerFactory.CreateLogger<DockerProvisioningClient>()));
     }
 }

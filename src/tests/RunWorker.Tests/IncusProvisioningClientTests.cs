@@ -19,7 +19,9 @@ public sealed class IncusProvisioningClientTests
     private static IncusProvisioningClient Client(FakeIncusHandler handler, int agentBootTimeoutMs = 5_000)
     {
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://127.0.0.1:8443") };
-        return new(http, agentBootTimeoutMs, NullLogger<IncusProvisioningClient>.Instance);
+        // the committed settings' operation wait (600s) and agent-boot poll (1s)
+        return new(http, agentBootTimeoutMs, operationWaitSeconds: 600, agentBootPollIntervalMs: 1_000,
+            NullLogger<IncusProvisioningClient>.Instance);
     }
 
     [Fact]

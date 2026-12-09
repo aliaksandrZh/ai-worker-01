@@ -4,7 +4,10 @@
 # agent process runs with cwd = the workspace, a relative arg would miss from there).
 # Runs as the image's non-root `node` user (uid 1000); the Run Worker chowns the per-Run
 # mounts to it.
-FROM agent-runtime-base:latest
+# The base image reference is the Build plane (ticket #132): the task recipes pass
+# agent-runtime-base:<RunWorker:ImageTag from deploy/config/settings.json> — no default.
+ARG AGENT_BASE_IMAGE
+FROM ${AGENT_BASE_IMAGE}
 
 COPY agent.json /opt/pi-agent/profile/
 RUN node /opt/agent-runtime/mcp/generate-mcpjson.mjs \

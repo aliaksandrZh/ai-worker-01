@@ -37,7 +37,9 @@ public static class OrchestrationServiceCollectionExtensions
 
         services.AddSingleton<Orchestrator>();
 
-        if (configuration.GetValue<bool?>($"Workers:Orchestrator:Enabled") is not true)
+        // the gate is a registration-time decision (WorkersOptions, ADR-0011): read once
+        // here — a missing key fails naming Workers:Orchestrator:Enabled
+        if (!configuration.ReadSettingsSection<WorkersOptions>(WorkersOptions.SectionName).Orchestrator.Enabled)
             return services;
 
         // concrete + interface registrations: the runner resolves the concrete consumer
