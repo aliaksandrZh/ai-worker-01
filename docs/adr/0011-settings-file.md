@@ -21,12 +21,13 @@ separate machine plane — every machine value (the Incus endpoint, certificate 
 fingerprints, the project, the bridge IP, the registry port, the PAT file paths, the
 stub levers, the provisioning posture, the Run Worker's bind targets) is a
 `deploy/config/settings.json` key in its own group, like every other setting. The
-committed file carries this machine's values; `deploy/.env` keeps only what compose
-itself consumes or interpolates (`POSTGRES_*`, the published host ports — paired with
-the settings mirror where one exists —, the bind paths `STORAGE_*`/`SECRETS_*`, the
-Grafana admin credentials), and while compose still forwards
-`Section__Name` lines, those lines are *overrides*: the host loads the settings file
-UNDER the environment variables, so env wins only where the machine must differ. The
+committed file carries this machine's values; `deploy/.env` keeps only the credential
+pairs (`POSTGRES_USER/PASSWORD`, `GRAFANA_ADMIN_USER/PASSWORD` — each user name travels
+with its password), and `settings-env.sh` exports the file's compose-facing values (the
+bind sources, the published ports, the bridge IP, the build pins) for compose
+interpolation. The host loads the settings file
+UNDER the environment variables, so a host-run app host can still override through
+`dev/env/shared.env`. The
 agent containers' internal paths stay in the settings file's Bridge group (the worker
 injects them into the container, and they double as the container bind targets so mounts
 and runtime can never disagree). The posture is an agent-level knob in the larger
