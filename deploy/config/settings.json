@@ -79,7 +79,7 @@
     "CertificateFile": "/etc/pi-agent/secrets/incus-client.pem",
     "Project": "azh",
     "ServerFingerprint": "",
-    "BaseImageFingerprint": "0f667cf9c3c07517fce999768724784c9e71d16fb2ae0005670b5dd79daedeaa",
+    "BaseImageFingerprint": "",
     // the host-side IPv4 of the managed bridge (the INCUS_BRIDGE_IP compose publishes
     // shape): the NAT-proxy listen address, the daemon endpoint's host and the callback
     // base's host — read from configuration, not from the daemon (a restricted certificate
