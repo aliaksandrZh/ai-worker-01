@@ -9,7 +9,7 @@ under the environment variables, so a host-run app host can still override throu
 `dev/env/shared.env`); **repo-table** moves into the repository registry in Postgres,
 **—** is dead or not a Setting.
 
-## deploy/.env (the two secrets)
+## deploy/.env (the credential pairs)
 
 Every setting — application, RunWorker, Incus, Runtime Bridge, the machine values, the
 compose stack's identity (the `Deploy` group) and the build pins — lives in the settings
@@ -27,21 +27,6 @@ committed file; each user name travels with its password):
 |---|---|
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | postgres, the connection strings |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | grafana |
-
-Removed from `.env` (all of them settings-file keys now, exported by `settings-env.sh`):
-`POSTGRES_DB`/`POSTGRES_HOST_PORT` (`Deploy`), the bind sources `STORAGE_ROOT`/
-`SECRETS_DIR` (`RunWorker:WorkspaceHostRoot`/`SecretsHostDir` — one value for the
-compose bind source and the .NET mirror), `REGISTRY_HOST_PORT` (`Incus:RegistryPort`),
-`LOKI/GRAFANA_HOST_PORT` (`Deploy`), `INCUS_BRIDGE_IP` (`Incus:BridgeIp`), the
-app-configuration keys of earlier states (the worker gates, the
-stub levers, `RunWorker__ProvisionMode`, the `Incus__*` transport keys, the
-`PI_AGENT_GITHUB_*_PAT_FILE` paths → `GitHub:SyncPatFile`/`WritePatFile`), and the
-dead `Publisher__PatFile` DTO key.
-
-The pinned service images and build-tool versions (Build group) reach docker compose
-interpolation and docker build args through `deploy/config/settings-env.sh`, sourced by
-the task recipes — compose carries `${VAR:?...}` references naming the settings key,
-the Dockerfiles take the pins as build args with no defaults.
 
 ## deploy/config/settings.json — the full matrix
 
@@ -128,38 +113,22 @@ Not settings (the env that remains, and why):
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | `.env` → compose interpolation | the grafana image env | the dashboard credential pair |
 | `dev/env/shared.env` overrides | env (host-run only) | the .NET config (env sits above the file) | a host-run app host's repo-relative paths, PAT paths and the off worker gate |
 
-## Deferred: the Incus helper scripts' ENV variables (ticket #132, pending agreement)
+## The Incus project scripts' command-level variables
 
-The two base-image build version ENV knobs were later agreed INTO the settings file (the
-owner's call after the initial deferral): they are now `Build:DockerCeVersion` and
-`Build:LazydockerVersion` — the build script renders them into the install script's pins
-and the published image description, and no longer accepts script-level overrides.
-
-Still deferred, semantics unchanged, pending a separate decision:
-
-| Variable | Script | Today's default / consumer | Purpose |
+| Variable | Script | Default | Purpose |
 |---|---|---|---|
-| `PROJECT` | `deploy/incus/projects/setup-azh-project.sh`, `teardown-azh-project.sh`, `bootstrap.sh` | default `azh` in each script | the Incus project the hardened transport is scoped to (the machine plane carries the same value as `Incus:Project` via compose) |
-| `FORCE` | `deploy/incus/projects/teardown-azh-project.sh` | default off (`0`) | stops and deletes the project's instances before deleting a non-empty project |
+| `PROJECT` | `deploy/incus/projects/setup-azh-project.sh`, `teardown-azh-project.sh`, `bootstrap.sh` | `azh` | the Incus project the hardened transport is scoped to (`Incus:Project` in the settings file carries the same value) |
+| `FORCE` | `deploy/incus/projects/teardown-azh-project.sh` | off (`0`) | stops and deletes the project's instances before deleting a non-empty project |
 
-## deploy/config/repositories.json → Postgres (repo-table)
+## The repository registry (Postgres rows, not configuration)
 
-| Key | Destination |
-|---|---|
-| `repositories[]` (owner/name/enabled) | **repo-table** |
-| `repositories[].allowlist` | **repo-table** |
-| `repositories[].default_branch` | **repo-table** |
-
-## deploy/config/system.json → deleted
-
-| Key | Destination |
-|---|---|
-| `github.bot_login`, `poll_interval` | file (`GithubSync`) |
-| `profile_secrets`, `profile_resume_session` | file (`Orchestrator`) |
-| `poll_overlap`, `per_page`, `max_concurrent_runs`, `startup_timeout`, `idle_timeout`, `max_run_duration`, `heartbeat_interval`, `max_log_size`, `max_artifact_size` | **—** dead — declared, never read (`per_page` now lives in the file as `GithubSync:PageSize`); drop, or re-create deliberately if a consumer wants it |
+The registered repositories live in the `repositories` table (the repository registry,
+ticket #116): `owner`/`name`/`enabled`, the optional `allowlist`, and the optional
+`default_branch` (the per-repository PR base branch — the fallback is
+`Orchestrator:DefaultBranchFallback`). The sync polls the enabled, well-formed rows.
 
 ## Not settings (stays as is)
 
-- Secret **values** in `secrets/` (never enter the file or DB), Grafana admin creds.
+- Secret **values** in `secrets/` and the `deploy/.env` credential pairs (never enter the settings file or the DB).
 - Agent settings: profiles, Agent packages, Skills, baked image content — out of scope.
 - `Taskfile.yml`, compose service topology, logging pipeline config in `deploy/logging/`.
