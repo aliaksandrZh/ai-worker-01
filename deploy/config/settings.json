@@ -84,10 +84,12 @@
     // shape): the NAT-proxy listen address, the daemon endpoint's host and the callback
     // base's host — read from configuration, not from the daemon (a restricted certificate
     // sees a redacted network config, observed on Incus 6.0.7).
+    // export: INCUS_BRIDGE_IP
     "BridgeIp": "10.154.34.1",
     // the local Docker registry's port (ticket #85): `build-agents` pushes profile images
     // to 127.0.0.1:<this>, and every VM's daemon.json mirror points at the same port on
     // the bridge — one value, the compose publish and the .NET mirror stay paired.
+    // export: REGISTRY_HOST_PORT
     "RegistryPort": 5000,
     "VmCpu": 6,
     "VmMemory": "6GiB",
@@ -144,6 +146,7 @@
     "IdleVmStopMinutes": 10,
     "AgentNetwork": "pi-agent-net",
     "CallbackBaseUrl": "http://app-host:8080",
+    // export: AGENT_IMAGE_TAG
     "ImageTag": "latest",
     // the worker's own view of the per-Run tree and the host-managed secret files —
     // the compose bind targets the agent containers' mounts use. The *HostRoot keys are
@@ -153,8 +156,10 @@
     // mounts are not configured (secrets — a Run carrying secret names then fails
     // closed at provisioning).
     "WorkspaceRoot": "/var/lib/pi-agent/runs",
+    // export: STORAGE_ROOT (the compose bind source — the same value the worker binds from)
     "WorkspaceHostRoot": "/home/azh/Documents/Projects/ai-worker-01/runtime/runs",
     "SecretsDir": "/etc/pi-agent/secrets",
+    // export: SECRETS_DIR (the compose bind source — the same value the worker binds from)
     "SecretsHostDir": "/home/azh/Documents/Projects/ai-worker-01/secrets",
     // the provisioning posture (ADR-0010): direct (the host Docker daemon) or incus (one
     // VM per Workflow). Compose still forwards the machine's choice as an override.
@@ -227,30 +232,48 @@
   // POSTGRES_USER+PASSWORD, GRAFANA_ADMIN_USER+PASSWORD — stay in deploy/.env: the user
   // names travel with their passwords (ADR-0001: secrets never enter the committed file).
   "Deploy": {
+    // export: POSTGRES_DB
     "PostgresDb": "pi_agent",
+    // export: POSTGRES_HOST_PORT
     "PostgresHostPort": 5432,
+    // export: LOKI_HOST_PORT
     "LokiHostPort": 3100,
+    // export: GRAFANA_HOST_PORT
     "GrafanaHostPort": 3000
   },
   // the deployment/build plane (ticket #132): the pinned images and versions the
   // Dockerfiles and compose interpolate — read by the task recipes (settings-env helper)
   // and passed on as build args / image refs. Nothing duplicates them elsewhere.
   "Build": {
+    // export: PI_VERSION (agent Dockerfile build args)
     "PiVersion": "1.6.0",
+    // export: NODE_IMAGE (agent Dockerfile build args)
     "NodeImage": "node:24-bookworm-slim",
+    // export: DOTNET_SDK_IMAGE (control-plane Dockerfile build args)
     "DotnetSdkImage": "mcr.microsoft.com/dotnet/sdk:10.0",
+    // export: DOTNET_ASPNET_IMAGE (control-plane Dockerfile build args)
     "DotnetAspnetImage": "mcr.microsoft.com/dotnet/aspnet:10.0",
+    // export: DOCKER_CLI_IMAGE (agent Dockerfile build args)
     "DockerCliImage": "docker:29.10.1-cli",
+    // export: DOCKER_COMPOSE_IMAGE (agent Dockerfile build args)
     "DockerComposeImage": "docker:29.10.1-dind",
+    // export: GH_VERSION (agent Dockerfile build args)
     "GhVersion": "2.106.1",
     // the azh-run-base VM image's package pins — the build script renders them into the
     //   install script and the published image description (a bump = an image rebuild).
+    // read from the file by the base-image build script (deploy/incus/images/build-azh-run-base.sh) — not an env export
     "DockerCeVersion": "5:29.10.1-1~ubuntu.24.04~noble",
+    // read from the file by the base-image build script (deploy/incus/images/build-azh-run-base.sh) — not an env export
     "LazydockerVersion": "0.25.2",
+    // export: POSTGRES_IMAGE (compose interpolation)
     "PostgresImage": "postgres:17",
+    // export: REGISTRY_IMAGE (compose interpolation)
     "RegistryImage": "registry:2",
+    // export: LOKI_IMAGE (compose interpolation)
     "LokiImage": "grafana/loki:3.6.22",
+    // export: ALLOY_IMAGE (compose interpolation)
     "AlloyImage": "grafana/alloy:v1.22.0",
+    // export: GRAFANA_IMAGE (compose interpolation)
     "GrafanaImage": "grafana/grafana:13.3.1"
   }
 }
