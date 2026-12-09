@@ -9,37 +9,34 @@ or interpolates, and while compose still forwards `Section__Name` lines those li
 variables — env wins only where the machine must differ); **repo-table** moves into the
 repository registry in Postgres, **—** is dead or not a Setting.
 
-## deploy/.env (the compose infrastructure plane)
+## deploy/.env (the two secrets)
 
-Every application, RunWorker, Incus, Runtime Bridge and deployment/build setting —
-including every machine value — lives in the settings file; **compose forwards no app
-settings** (the ADR-0011 amendment). The app host's `environment:` is exactly two keys:
+Every setting — application, RunWorker, Incus, Runtime Bridge, the machine values, the
+compose stack's identity (the `Deploy` group) and the build pins — lives in the settings
+file; `deploy/config/settings-env.sh` exports it for docker compose interpolation and
+docker build args. The app host's `environment:` is exactly two keys:
 `PI_AGENT_CONFIG_DIR` (the config plane's location — the one thing the settings file
-cannot carry itself) and the secret-bearing `ConnectionStrings__DefaultDb`. The port
-publishes pair with the settings-file mirrors — keep them in step when changing a port.
-A host-run app host (`task dev-app`) overrides its paths through `dev/env/shared.env`
-(that is the override channel: env sits above the file).
+cannot carry itself) and the secret-bearing `ConnectionStrings__DefaultDb`. A host-run
+app host (`task dev-app`) overrides its paths through `dev/env/shared.env` (that is the
+override channel: env sits above the file).
 
-| Variable | Feeds | Note |
-|---|---|---|
-| `POSTGRES_DB/USER/PASSWORD/HOST_PORT` | postgres, connection strings | the DB itself |
-| `STORAGE_ROOT`, `STORAGE_HOST_ROOT` | the compose bind of the run tree | host paths; the file's `RunWorker:WorkspaceRoot`/`WorkspaceHostRoot` are the .NET mirrors — edit the bind pair and the file keys together (a host-run app host overrides them through shared.env) |
-| `SECRETS_DIR`, `SECRETS_HOST_DIR` | the compose bind of the secret files | the file's `RunWorker:SecretsDir`/`SecretsHostDir` are the .NET mirrors — same pairing |
-| `INCUS_BRIDGE_IP` | the app-host and registry publishes on the bridge | shapes the publishes; its value is exported from the settings file (`Incus:BridgeIp`) by `settings-env.sh` — no `.env` variable carries it |
-| `REGISTRY_HOST_PORT` | the registry publish | the file's `Incus:RegistryPort` is the .NET mirror |
-| `LOKI_HOST_PORT`, `GRAFANA_HOST_PORT` | the observability publishes | |
-| `GRAFANA_ADMIN_USER/PASSWORD` | grafana | third-party image credentials |
+deploy/.env carries ONLY the secret-bearing values (ADR-0001 — secrets never enter the
+committed file):
 
-Removed from `.env` (all of them settings-file keys now, compose forwards nothing):
-`RunWorker__IdleSweepSeconds`, `RunWorker__IdleVmStopMinutes`, the stub levers
-(`RunWorker__StubBehavior`/`StubSpecApproval`), `RunWorker__ProvisionMode`,
-`RunWorker__IncusCallbackPort`, `Incus__Endpoint`, `Incus__Project`,
-`Incus__ServerFingerprint`, `Incus__RegistryPort`, `Incus__CertificateFile`, and —
-with the machine-plane collapse — the `PI_AGENT_GITHUB_PAT_FILE`/
-`PI_AGENT_GITHUB_WRITE_PAT_FILE` env keys (the paths became `GitHub:SyncPatFile`/
-`WritePatFile`) and the `Incus__BaseImageFingerprint` env line (Bootstrap re-syncs
-`Incus:BaseImageFingerprint` into the file; an empty-default override would blank the
-file's value for every stack that leaves it unset).
+| Variable | Feeds |
+|---|---|
+| `POSTGRES_PASSWORD` | postgres, the connection strings |
+| `GRAFANA_ADMIN_PASSWORD` | grafana |
+
+Removed from `.env` (all of them settings-file keys now, exported by `settings-env.sh`):
+`POSTGRES_DB/USER/HOST_PORT` (`Deploy`), the bind sources `STORAGE_ROOT`/`SECRETS_DIR`
+(`RunWorker:WorkspaceHostRoot`/`SecretsHostDir` — one value for the compose bind source
+and the .NET mirror), `REGISTRY_HOST_PORT` (`Incus:RegistryPort`),
+`LOKI/GRAFANA_HOST_PORT`, `GRAFANA_ADMIN_USER` (`Deploy`), `INCUS_BRIDGE_IP`
+(`Incus:BridgeIp`), the app-configuration keys of earlier states (the worker gates, the
+stub levers, `RunWorker__ProvisionMode`, the `Incus__*` transport keys, the
+`PI_AGENT_GITHUB_*_PAT_FILE` paths → `GitHub:SyncPatFile`/`WritePatFile`), and the
+dead `Publisher__PatFile` DTO key.
 
 The pinned service images and build-tool versions (Build group) reach docker compose
 interpolation and docker build args through `deploy/config/settings-env.sh`, sourced by
@@ -102,6 +99,7 @@ Dockerfile ENV, Taskfile, compose or shell scripts):
 | `Bridge:AgentManifest` (`/opt/pi-agent/profile/agent.json`) | worker-injected |
 | `Bridge:CcCompletionGuard` (empty = off) | deliberately off — the azh-worker's clarify/spec runs settle without a pushed branch |
 | `Bridge:StubStayAlive` (false) | test switch |
+| `Deploy:PostgresDb` (`pi_agent`), `PostgresUser`, `PostgresHostPort` (5432), `LokiHostPort` (3100), `GrafanaHostPort` (3000), `GrafanaAdminUser` (`admin`) | the compose stack's identity plane — exported for compose interpolation by `settings-env.sh` (the passwords stay in `deploy/.env`) |
 | `Build:PiVersion` (1.6.0), `NodeImage`, `DotnetSdkImage`, `DotnetAspnetImage`, `DockerCliImage`, `DockerComposeImage`, `GhVersion` | build args from `settings-env.sh` |
 | `Build:PostgresImage`, `RegistryImage`, `LokiImage`, `AlloyImage`, `GrafanaImage` | compose interpolation from `settings-env.sh` |
 | `Build:DockerCeVersion` (5:29.10.1-1~ubuntu.24.04~noble), `Build:LazydockerVersion` (0.25.2) | rendered into the install script's pins and the published image description |

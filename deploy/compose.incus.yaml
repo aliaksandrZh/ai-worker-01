@@ -38,4 +38,4 @@ services:
   registry:
     ports:
       # the VM daemons' mirror target — bridge interface only, like the app host surface
-      - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${REGISTRY_HOST_PORT:-5000}:5000"
+      - "${INCUS_BRIDGE_IP:?set INCUS_BRIDGE_IP to the incus bridge host IP}:${REGISTRY_HOST_PORT:?REGISTRY_HOST_PORT comes from settings.json Incus:RegistryPort — run through task}:5000"

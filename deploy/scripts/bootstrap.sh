@@ -337,6 +337,13 @@ def group($name; $spec):
     AgentManifest: ["nonempty", "manifest path"],
     CcCompletionGuard: ["stringish"],
     StubStayAlive: ["boolean"] }),
+  group("Deploy"; {
+    PostgresDb: ["nonempty", "database name"],
+    PostgresUser: ["nonempty", "database user"],
+    PostgresHostPort: ["posint"],
+    LokiHostPort: ["posint"],
+    GrafanaHostPort: ["posint"],
+    GrafanaAdminUser: ["nonempty", "grafana admin user"] }),
   group("Build"; {
     PiVersion: ["nonempty", "version pin"],
     NodeImage: ["nonempty", "image pin"],
@@ -411,29 +418,12 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
   dedup_env
-  # the values Bootstrap cannot repair: presence + non-placeholder
-  # (fingerprint and bridge IP are repaired later, so they are not checked here)
-  for key in POSTGRES_DB POSTGRES_USER POSTGRES_HOST_PORT STORAGE_ROOT STORAGE_HOST_ROOT \
-             SECRETS_DIR SECRETS_HOST_DIR \
-             REGISTRY_HOST_PORT LOKI_HOST_PORT GRAFANA_HOST_PORT GRAFANA_ADMIN_USER \
-             GRAFANA_ADMIN_PASSWORD; do
+  # deploy/.env carries ONLY the secrets (ADR-0001) — the values Bootstrap cannot repair:
+  # presence + non-placeholder. Every other value is a settings-file key, validated by the
+  # schema check below.
+  for key in POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD; do
     if missing_value "$(env_value "$key")"; then
       problem "$ENV_FILE: '$key' is missing or a placeholder" "set a real value in $ENV_FILE (see the comment next to it in $ENV_EXAMPLE)"
-    fi
-  done
-
-  # the *_HOST_* values must be ABSOLUTE and match their compose bind source
-  for pair in "STORAGE_ROOT:../runtime/runs:STORAGE_HOST_ROOT" "SECRETS_DIR:../secrets:SECRETS_HOST_DIR"; do
-    IFS=: read -r rel rel_default abs <<< "$pair"
-    relv="$(env_value "$rel")"; relv="${relv:-$rel_default}"   # fall back to the compose default
-    absv="$(env_value "$abs")"
-    if [ -n "$absv" ]; then
-      rel_abs="$(cd "$(dirname "$ENV_FILE")" && realpath -m "$relv" 2>/dev/null || true)"
-      if [ "$absv" != "$rel_abs" ]; then
-        problem "$ENV_FILE: '$abs' ($absv) does not match the absolute path of '$rel' ($relv)" "set '$abs' to the absolute host path of '$rel' resolved from deploy/ (the Run Worker resolves these paths on the host)"
-      fi
-    else
-      problem "$ENV_FILE: '$abs' is missing" "set '$abs' to the absolute host path of '$rel' (resolved from deploy/: $relv)"
     fi
   done
 fi
@@ -576,7 +566,7 @@ done
 
 # the local registry (up after build-agents' layered `up registry`; in --fast mode a
 # down registry is a note, not a failure — Bootstrap started nothing)
-registry_port="$(env_value REGISTRY_HOST_PORT)"
+registry_port="$(setting_str RegistryPort)"
 registry_port="${registry_port:-5000}"
 if curl -fsS --max-time 5 "http://127.0.0.1:${registry_port}/v2/_catalog?n=100" >/dev/null 2>&1; then
   echo "» local registry answers on 127.0.0.1:${registry_port}"

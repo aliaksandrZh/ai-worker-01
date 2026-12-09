@@ -153,9 +153,9 @@
     // mounts are not configured (secrets — a Run carrying secret names then fails
     // closed at provisioning).
     "WorkspaceRoot": "/var/lib/pi-agent/runs",
-    "WorkspaceHostRoot": "/var/lib/pi-agent/runs",
+    "WorkspaceHostRoot": "/home/azh/Documents/Projects/ai-worker-01/runtime/runs",
     "SecretsDir": "/etc/pi-agent/secrets",
-    "SecretsHostDir": "/etc/pi-agent/secrets",
+    "SecretsHostDir": "/home/azh/Documents/Projects/ai-worker-01/secrets",
     // the provisioning posture (ADR-0010): direct (the host Docker daemon) or incus (one
     // VM per Workflow). Compose still forwards the machine's choice as an override.
     "ProvisionMode": "incus",
@@ -219,6 +219,22 @@
     "CcCompletionGuard": "",
     // test switch: keeps the stub process alive after a scenario settles (tests only).
     "StubStayAlive": false
+  },
+  // the compose stack's identity plane (ticket #132): the values docker compose consumes
+  // itself — the database identity and the published ports of the third-party images.
+  // Exported for compose interpolation by deploy/config/settings-env.sh (the same
+  // JSON→compose bridge the Build group rides); no .NET consumer reads them — the
+  // settings file is their single home because the export script fails on a missing key,
+  // not because the app does. The SECRET-bearing values (POSTGRES_PASSWORD,
+  // GRAFANA_ADMIN_PASSWORD) stay in deploy/.env — secrets never enter the committed file
+  // (ADR-0001).
+  "Deploy": {
+    "PostgresDb": "pi_agent",
+    "PostgresUser": "pi_agent",
+    "PostgresHostPort": 5432,
+    "LokiHostPort": 3100,
+    "GrafanaHostPort": 3000,
+    "GrafanaAdminUser": "admin"
   },
   // the deployment/build plane (ticket #132): the pinned images and versions the
   // Dockerfiles and compose interpolate — read by the task recipes (settings-env helper)
