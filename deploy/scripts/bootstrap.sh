@@ -339,11 +339,9 @@ def group($name; $spec):
     StubStayAlive: ["boolean"] }),
   group("Deploy"; {
     PostgresDb: ["nonempty", "database name"],
-    PostgresUser: ["nonempty", "database user"],
     PostgresHostPort: ["posint"],
     LokiHostPort: ["posint"],
-    GrafanaHostPort: ["posint"],
-    GrafanaAdminUser: ["nonempty", "grafana admin user"] }),
+    GrafanaHostPort: ["posint"] }),
   group("Build"; {
     PiVersion: ["nonempty", "version pin"],
     NodeImage: ["nonempty", "image pin"],
@@ -418,10 +416,10 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
   dedup_env
-  # deploy/.env carries ONLY the secrets (ADR-0001) — the values Bootstrap cannot repair:
-  # presence + non-placeholder. Every other value is a settings-file key, validated by the
-  # schema check below.
-  for key in POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD; do
+  # deploy/.env carries ONLY the credential pairs (ADR-0001) — the values Bootstrap
+  # cannot repair: presence + non-placeholder. Every other value is a settings-file key,
+  # validated by the schema check below.
+  for key in POSTGRES_USER POSTGRES_PASSWORD GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD; do
     if missing_value "$(env_value "$key")"; then
       problem "$ENV_FILE: '$key' is missing or a placeholder" "set a real value in $ENV_FILE (see the comment next to it in $ENV_EXAMPLE)"
     fi

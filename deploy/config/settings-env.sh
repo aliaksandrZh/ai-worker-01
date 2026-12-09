@@ -68,21 +68,21 @@ _settings_env_export DOCKER_COMPOSE_IMAGE  '.Build.DockerComposeImage'
 _settings_env_export GH_VERSION            '.Build.GhVersion'
 _settings_env_export AGENT_IMAGE_TAG       '.RunWorker.ImageTag'
 
-# the compose stack's identity plane (the Deploy group) and the bind sources: every value
-# docker compose interpolates comes from the settings file — deploy/.env keeps only the
-# secret-bearing values (POSTGRES_PASSWORD, GRAFANA_ADMIN_PASSWORD, ADR-0001). The bind
-# sources are the Run Worker's ABSOLUTE HOST paths (RunWorker:WorkspaceHostRoot /
-# SecretsHostDir) — one value for the compose bind source and the .NET mirror, both
-# resolved by the host daemon.
-_settings_env_export POSTGRES_DB           '.Deploy.PostgresDb'
-_settings_env_export POSTGRES_USER         '.Deploy.PostgresUser'
-_settings_env_export POSTGRES_HOST_PORT    '.Deploy.PostgresHostPort'
+# the compose bind sources come from the Run Worker's ABSOLUTE HOST paths
+# (RunWorker:WorkspaceHostRoot / SecretsHostDir — the settings-file keys that replaced
+# the RunWorker__WorkspaceHostRoot / SecretsHostDir env forwarding): one value for the
+# compose bind source and the .NET mirror, both resolved by the host daemon.
+# REGISTRY_HOST_PORT exports from the Incus group's RegistryPort (the publish and its
+# .NET mirror stay paired). The Deploy group exports the stack's identity — the database
+# NAME and the published ports; the CREDENTIAL pairs (POSTGRES_USER+PASSWORD,
+# GRAFANA_ADMIN_USER+PASSWORD) stay in deploy/.env with their secrets.
 _settings_env_export STORAGE_ROOT          '.RunWorker.WorkspaceHostRoot'
 _settings_env_export SECRETS_DIR           '.RunWorker.SecretsHostDir'
 _settings_env_export REGISTRY_HOST_PORT    '.Incus.RegistryPort'
+_settings_env_export POSTGRES_DB           '.Deploy.PostgresDb'
+_settings_env_export POSTGRES_HOST_PORT    '.Deploy.PostgresHostPort'
 _settings_env_export LOKI_HOST_PORT        '.Deploy.LokiHostPort'
 _settings_env_export GRAFANA_HOST_PORT     '.Deploy.GrafanaHostPort'
-_settings_env_export GRAFANA_ADMIN_USER    '.Deploy.GrafanaAdminUser'
 
 # the Incus bridge's host-side IPv4 (Incus:BridgeIp) shapes the incus layer's port
 # publishes — compose interpolates ${INCUS_BRIDGE_IP:?} from here, from the settings

@@ -20,20 +20,20 @@ cannot carry itself) and the secret-bearing `ConnectionStrings__DefaultDb`. A ho
 app host (`task dev-app`) overrides its paths through `dev/env/shared.env` (that is the
 override channel: env sits above the file).
 
-deploy/.env carries ONLY the secret-bearing values (ADR-0001 — secrets never enter the
-committed file):
+deploy/.env carries ONLY the credential pairs (ADR-0001 — secrets never enter the
+committed file; each user name travels with its password):
 
 | Variable | Feeds |
 |---|---|
-| `POSTGRES_PASSWORD` | postgres, the connection strings |
-| `GRAFANA_ADMIN_PASSWORD` | grafana |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | postgres, the connection strings |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | grafana |
 
 Removed from `.env` (all of them settings-file keys now, exported by `settings-env.sh`):
-`POSTGRES_DB/USER/HOST_PORT` (`Deploy`), the bind sources `STORAGE_ROOT`/`SECRETS_DIR`
-(`RunWorker:WorkspaceHostRoot`/`SecretsHostDir` — one value for the compose bind source
-and the .NET mirror), `REGISTRY_HOST_PORT` (`Incus:RegistryPort`),
-`LOKI/GRAFANA_HOST_PORT`, `GRAFANA_ADMIN_USER` (`Deploy`), `INCUS_BRIDGE_IP`
-(`Incus:BridgeIp`), the app-configuration keys of earlier states (the worker gates, the
+`POSTGRES_DB`/`POSTGRES_HOST_PORT` (`Deploy`), the bind sources `STORAGE_ROOT`/
+`SECRETS_DIR` (`RunWorker:WorkspaceHostRoot`/`SecretsHostDir` — one value for the
+compose bind source and the .NET mirror), `REGISTRY_HOST_PORT` (`Incus:RegistryPort`),
+`LOKI/GRAFANA_HOST_PORT` (`Deploy`), `INCUS_BRIDGE_IP` (`Incus:BridgeIp`), the
+app-configuration keys of earlier states (the worker gates, the
 stub levers, `RunWorker__ProvisionMode`, the `Incus__*` transport keys, the
 `PI_AGENT_GITHUB_*_PAT_FILE` paths → `GitHub:SyncPatFile`/`WritePatFile`), and the
 dead `Publisher__PatFile` DTO key.
@@ -99,7 +99,7 @@ Dockerfile ENV, Taskfile, compose or shell scripts):
 | `Bridge:AgentManifest` (`/opt/pi-agent/profile/agent.json`) | worker-injected |
 | `Bridge:CcCompletionGuard` (empty = off) | deliberately off — the azh-worker's clarify/spec runs settle without a pushed branch |
 | `Bridge:StubStayAlive` (false) | test switch |
-| `Deploy:PostgresDb` (`pi_agent`), `PostgresUser`, `PostgresHostPort` (5432), `LokiHostPort` (3100), `GrafanaHostPort` (3000), `GrafanaAdminUser` (`admin`) | the compose stack's identity plane — exported for compose interpolation by `settings-env.sh` (the passwords stay in `deploy/.env`) |
+| `Deploy:PostgresDb` (`pi_agent`), `PostgresHostPort` (5432), `LokiHostPort` (3100), `GrafanaHostPort` (3000) | the compose stack's identity plane — exported for compose interpolation by `settings-env.sh` (the credential pairs stay in `deploy/.env`) |
 | `Build:PiVersion` (1.6.0), `NodeImage`, `DotnetSdkImage`, `DotnetAspnetImage`, `DockerCliImage`, `DockerComposeImage`, `GhVersion` | build args from `settings-env.sh` |
 | `Build:PostgresImage`, `RegistryImage`, `LokiImage`, `AlloyImage`, `GrafanaImage` | compose interpolation from `settings-env.sh` |
 | `Build:DockerCeVersion` (5:29.10.1-1~ubuntu.24.04~noble), `Build:LazydockerVersion` (0.25.2) | rendered into the install script's pins and the published image description |

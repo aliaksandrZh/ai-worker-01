@@ -12,10 +12,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB comes from settings.json Deploy:PostgresDb — run through task}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER comes from settings.json Deploy:PostgresUser — run through task}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
     ports:
-      - "127.0.0.1:${POSTGRES_HOST_PORT:?POSTGRES_HOST_PORT comes from settings.json Deploy:PostgresHostPort — run through task}:5432" # development-only, pgAdmin
+      - "127.0.0.1:${POSTGRES_HOST_PORT:?POSTGRES_HOST_PORT comes from settings.json Deploy:PostgresHostPort — run through task}:5432" # development-only, pgAdmin # development-only, pgAdmin
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -36,7 +36,7 @@ services:
         DOTNET_ASPNET_IMAGE: ${DOTNET_ASPNET_IMAGE:?DOTNET_ASPNET_IMAGE comes from settings.json Build:DotnetAspnetImage — run through task}
     restart: "no"
     environment:
-      ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:?};Username=${POSTGRES_USER:?};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:?};Username=${POSTGRES_USER:?};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,7 +52,7 @@ services:
     init: true   # PID1 = docker-init: unhandled exceptions must terminate (signal semantics)
     restart: unless-stopped
     environment:
-      ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:?};Username=${POSTGRES_USER:?};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__DefaultDb: Host=postgres;Database=${POSTGRES_DB:?};Username=${POSTGRES_USER:?};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
       # the config plane's location — the one env key the settings file cannot carry itself
       PI_AGENT_CONFIG_DIR: /etc/pi-agent/config
       # Every setting — application, worker gates, the Run Worker provisioning plane, the
@@ -139,7 +139,7 @@ services:
       # the one log lake UI: http://localhost:3000 → dashboard "Pi Agent Logs"
       - "127.0.0.1:${GRAFANA_HOST_PORT:?GRAFANA_HOST_PORT comes from settings.json Deploy:GrafanaHostPort — run through task}:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?GRAFANA_ADMIN_USER comes from settings.json Deploy:GrafanaAdminUser — run through task}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER in deploy/.env}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in deploy/.env}
     volumes:
       - ./logging/grafana/provisioning:/etc/grafana/provisioning:ro

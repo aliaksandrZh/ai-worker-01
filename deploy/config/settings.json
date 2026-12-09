@@ -221,20 +221,16 @@
     "StubStayAlive": false
   },
   // the compose stack's identity plane (ticket #132): the values docker compose consumes
-  // itself — the database identity and the published ports of the third-party images.
-  // Exported for compose interpolation by deploy/config/settings-env.sh (the same
-  // JSON→compose bridge the Build group rides); no .NET consumer reads them — the
-  // settings file is their single home because the export script fails on a missing key,
-  // not because the app does. The SECRET-bearing values (POSTGRES_PASSWORD,
-  // GRAFANA_ADMIN_PASSWORD) stay in deploy/.env — secrets never enter the committed file
-  // (ADR-0001).
+  // itself and nothing in the app reads — the database NAME and the published ports of the
+  // third-party images. Exported for compose interpolation by deploy/config/settings-env.sh
+  // (the same JSON→compose bridge the Build group rides). The CREDENTIAL pairs —
+  // POSTGRES_USER+PASSWORD, GRAFANA_ADMIN_USER+PASSWORD — stay in deploy/.env: the user
+  // names travel with their passwords (ADR-0001: secrets never enter the committed file).
   "Deploy": {
     "PostgresDb": "pi_agent",
-    "PostgresUser": "pi_agent",
     "PostgresHostPort": 5432,
     "LokiHostPort": 3100,
-    "GrafanaHostPort": 3000,
-    "GrafanaAdminUser": "admin"
+    "GrafanaHostPort": 3000
   },
   // the deployment/build plane (ticket #132): the pinned images and versions the
   // Dockerfiles and compose interpolate — read by the task recipes (settings-env helper)
